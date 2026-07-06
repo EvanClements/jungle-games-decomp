@@ -2,9 +2,16 @@
 """Render type-1 sprite resources from 7L .BIN containers to PNG.
 
 Sprite object layout (may start mid-resource and span multiple index chunks):
-  20-byte header: u16 0x0014 (header size), u16 width, u16 B (TBD, ~height),
-                  u16 count, u16 flags (0x8000), i16 hot_x, i16 hot_y,
+  20-byte header: u16 0x0014 (header size), u16 width, u16 dest_stride,
+                  u16 count, u16 flags (0x8000 = compressed; engine clears
+                  it after in-place expansion), i16 hot_x, i16 hot_y,
                   u16 uid, u32 zero
+
+Grammar verified instruction-for-instruction against the original decoder
+in JUNGR01.DLL at file offset 0xBC0 (reached via RESEXPANDBITMAP): control
+0 = end of row (second consecutive 0 = end of sprite), c<=0x7F run of next
+byte, else literal run of (c XOR 0xFF) bytes with 0xFF escaping an explicit
+count byte; output advances by (dest_stride - width) per row.
   count x u16    cumulative offset table, stored reversed: reading backwards,
                  entry[count-1] == 2*count (table size) and each previous
                  entry is the end offset of the next row, relative to table

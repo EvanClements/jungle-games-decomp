@@ -126,18 +126,26 @@ Sprite objects may start mid-chunk and span consecutive index chunks
 (reassemble the stream before parsing). Layout:
 
 ```
-20-byte header: u16 0x0014, u16 width, u16 B (TBD), u16 count,
+20-byte header: u16 0x0014, u16 width, u16 dest_stride, u16 count,
                 u16 flags=0x8000, i16 hot_x, i16 hot_y, u16 uid, u32 0
 count × u16   : cumulative row-end offsets, stored in REVERSE row order,
                 relative to table start (last entry == table size).
                 Stored rows = count − 1.
 row data      : RLE per row; every row decodes to exactly `width` px:
-                  0x00        end of row
+                  0x00        end of row (2nd consecutive 00 = end sprite)
                   0x01..0x7F  run: c copies of next byte
                   0x80..0xFE  literal run of (0xFF − c) bytes
                   0xFF NN     literal run of NN bytes
                 Transparent = runs of pixel 0.
 ```
+
+**Grammar verified against the original engine decoder** — JUNGR01.DLL file
+offset 0xBC0 (reached via `RESEXPANDBITMAP` → dispatcher at 0x1D5A → stream
+reader 0xCAA): every branch matches (`xor cl,0xFF` for literal counts, 0xFF
+escape → explicit count byte, `rep stosw` runs). The header's third word is
+the **destination stride** (decoder adds `stride − width` per row end), and
+flags bit 15 means "compressed" — the engine expands sprites in place and
+clears the bit (decompress-once cache).
 
 The sprite `uid` fields ascend across the container and are the IDs the
 directory/script stream references.

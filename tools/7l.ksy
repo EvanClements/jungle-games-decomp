@@ -135,8 +135,9 @@ types:
       relative to table start, and each earlier entry is the cumulative
       end offset of successive rows.
 
-      Row RLE grammar (each row decodes to exactly `width` pixels):
-        0x00        end of row
+      Row RLE grammar (each row decodes to exactly `width` pixels).
+      Verified against the original decoder in JUNGR01.DLL @ 0xBC0:
+        0x00        end of row (a second consecutive 0x00 = end of sprite)
         0x01..0x7f  run: c copies of the following byte
         0x80..0xfe  literal run of (0xff - c) bytes
         0xff NN     literal run of NN bytes
@@ -147,14 +148,21 @@ types:
         valid: 0x14
       - id: width
         type: u2
-      - id: unk_b
+      - id: dest_stride
         type: u2
-        doc: TBD - close to visual height but not equal to stored rows
+        doc: |
+          Destination row stride for the expanded bitmap. The original
+          decoder (JUNGR01.DLL, fn at file offset 0xBC0, reached via
+          RESEXPANDBITMAP) advances the output pointer by
+          (dest_stride - width) at each end-of-row.
       - id: num_offsets
         type: u2
       - id: flags
         type: u2
         valid: 0x8000
+        doc: |
+          bit 15 = "compressed"; the engine clears it after expanding
+          the sprite in place (decompress-once cache)
       - id: hot_x
         type: s2
       - id: hot_y
