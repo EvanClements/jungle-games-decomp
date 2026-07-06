@@ -1,0 +1,173 @@
+meta:
+  id: seventh_level_7l
+  title: 7th Level '7L' scene container (Timon & Pumbaa's Jungle Games, 1995)
+  file-extension: bin
+  endian: le
+  license: CC0-1.0
+
+doc: |
+  Scene container used by 7th Level's Runtime Player 1.2 (Win16).
+  One container per scene/minigame (JUNGMAIN.BIN, JUNGHIPP.BIN, ...).
+
+  Layout: fixed header, then a flat resource heap starting at 0x110,
+  then metadata sections (index, names, directory, palette) near EOF,
+  located via nine {offset,size} slots at header offset 0xBE.
+
+  Caveat: index entries are storage chunks, not object boundaries —
+  logical objects (e.g. sprites) may start mid-chunk and span several
+  consecutive chunks. To decode a sprite, reassemble the byte stream
+  from its header onward across chunks, then parse with `sprite`
+  (see seq of that type below). Verified against all 12 shipped
+  containers; fields marked TBD are not yet understood.
+
+seq:
+  - id: magic
+    contents: "7L"
+  - id: version
+    type: u2
+    doc: 0x011E in all shipped files
+  - id: unk04
+    type: u4
+    doc: 2 in all shipped files
+
+instances:
+  unk54:
+    pos: 0x54
+    type: u4
+    doc: 2 in all shipped files
+  directory_size_copy:
+    pos: 0x60
+    type: u4
+    doc: duplicates slots[5].size
+  slots:
+    pos: 0xbe
+    type: slot
+    repeat: expr
+    repeat-expr: 9
+    doc: |
+      [0] resource index, [1]-[2] unused, [3] small table (TBD, absent in
+      some files), [4] name table, [5] directory/command stream (scene
+      script, tagged records - semantics TBD), [6] palette, [7]-[8] unused
+  resource_index:
+    pos: slots[0].offset
+    size: slots[0].len
+    type: resource_index
+  name_table:
+    pos: slots[4].offset
+    size: slots[4].len
+    type: name_table
+    if: slots[4].len > 0
+  palette:
+    pos: slots[6].offset
+    size: slots[6].len
+    type: palette
+    if: slots[6].len > 0
+
+types:
+  slot:
+    seq:
+      - id: offset
+        type: u4
+      - id: len
+        type: u4
+
+  resource_index:
+    seq:
+      - id: entries
+        type: index_entry
+        repeat: eos
+
+  index_entry:
+    seq:
+      - id: type
+        type: u2
+        doc: |
+          1 = sprite/image chunks (RLE, see `sprite`), 7 = large blob
+          (likely audio), 14 = misc structs (first resource is a scene
+          descriptor), 9/10/13/15 = small-alphabet streams (TBD),
+          4/11/16 seen only in minigame containers
+      - id: offset
+        type: u4
+        doc: relative to heap base 0x110
+      - id: len
+        type: u4
+    instances:
+      body:
+        io: _root._io
+        pos: 0x110 + offset
+        size: len
+
+  name_table:
+    seq:
+      - id: names
+        type: strz
+        encoding: ASCII
+        repeat: eos
+    doc: WIN.INI profile keys, printf formats, key names
+
+  palette:
+    seq:
+      - id: colors
+        type: rgb0
+        repeat: eos
+    doc: |
+      Typically 236 entries - 256 minus the 20 reserved Windows system
+      colors. Pixel index 0 doubles as sprite transparency.
+
+  rgb0:
+    seq:
+      - id: r
+        type: u1
+      - id: g
+        type: u1
+      - id: b
+        type: u1
+      - id: zero
+        type: u1
+
+  sprite:
+    doc: |
+      Apply to a reassembled stream beginning at a sprite header
+      (scan type-1 chunks for u2 0x0014 with u2 0x8000 at +8).
+      Stored row count is num_offsets - 1. The offset table is stored
+      in REVERSE row order: read backwards, offsets[num_offsets-1]
+      equals the table size (2*num_offsets) = start of row 0's data
+      relative to table start, and each earlier entry is the cumulative
+      end offset of successive rows.
+
+      Row RLE grammar (each row decodes to exactly `width` pixels):
+        0x00        end of row
+        0x01..0x7f  run: c copies of the following byte
+        0x80..0xfe  literal run of (0xff - c) bytes
+        0xff NN     literal run of NN bytes
+      Transparency is encoded as runs of pixel 0.
+    seq:
+      - id: header_size
+        type: u2
+        valid: 0x14
+      - id: width
+        type: u2
+      - id: unk_b
+        type: u2
+        doc: TBD - close to visual height but not equal to stored rows
+      - id: num_offsets
+        type: u2
+      - id: flags
+        type: u2
+        valid: 0x8000
+      - id: hot_x
+        type: s2
+      - id: hot_y
+        type: s2
+      - id: uid
+        type: u2
+        doc: global resource UID, ascending across the container
+      - id: zero
+        type: u4
+      - id: row_offsets
+        type: u2
+        repeat: expr
+        repeat-expr: num_offsets
+      - id: row_data
+        size-eos: true
+        doc: rows sliced via reversed cumulative offsets; RLE per row

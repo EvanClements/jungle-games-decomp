@@ -112,14 +112,46 @@ at the end. Layout (all little-endian):
   are fixed 10 bytes with a resource-ID field; contains inter-scene references
   by filename (`jungmain.bin`, …). Almost certainly the scene script that
   Runtime Player interprets. **Semantics TBD** — biggest open reversing item.
-- **Resource types** observed: **1** = RLE sprite/image (dominant; partially
-  decoded — header with dims + hotspot, descending row-offset table, rows as
-  `u16 transparent-skip`, negative byte = literal pixel run, `00 00` row end);
+- **Resource types** observed: **1** = RLE sprites — **fully decoded and
+  verified** (118/118 sprites in OPTS render clean; see below);
   **7** = large high-entropy blobs (audio, likely compressed/ADPCM);
   **14** = misc structs (resource #0 is always a scene descriptor w/ dimensions,
   e.g. 800×600 for credits); **9/10/13/15** = small-alphabet byte streams
   (text in custom encoding, or sequence data — TBD); 4/11/16 appear only in
   minigame files.
+
+### Sprite format (type 1) — SOLVED (tools/render7l.py, spec in tools/7l.ksy)
+
+Sprite objects may start mid-chunk and span consecutive index chunks
+(reassemble the stream before parsing). Layout:
+
+```
+20-byte header: u16 0x0014, u16 width, u16 B (TBD), u16 count,
+                u16 flags=0x8000, i16 hot_x, i16 hot_y, u16 uid, u32 0
+count × u16   : cumulative row-end offsets, stored in REVERSE row order,
+                relative to table start (last entry == table size).
+                Stored rows = count − 1.
+row data      : RLE per row; every row decodes to exactly `width` px:
+                  0x00        end of row
+                  0x01..0x7F  run: c copies of next byte
+                  0x80..0xFE  literal run of (0xFF − c) bytes
+                  0xFF NN     literal run of NN bytes
+                Transparent = runs of pixel 0.
+```
+
+The sprite `uid` fields ascend across the container and are the IDs the
+directory/script stream references.
+
+### Static-analysis database: `ne_analysis.duckdb`
+
+DuckDB database with prior NE analysis of all 5 binaries: `segments`,
+`entry_points`, `exports` (incl. 252 named exports from nonresident name
+tables), `functions`, `pseudocode` (1,542 rows), `resources`, plus worked
+notes (`jump_table_787c`, `branch_map_12e3b`). Highlights: JUNGR01's real
+API names (RESOPENFILE, RESLOADRESOURCE, RESEXPANDBITMAP, RESLOADPALETTE,
+RESLOADNAMETABLE, RESCREATEWAVEEVENT, …) map directly onto the 7L sections;
+JUNGS01/JUNGA01/JUNGU01 export by ordinal only (S_/A_/U_ prefixes).
+Use this as the starting point for Phase 1 instead of re-deriving.
 
 ### Dead ends / red herrings
 
@@ -157,9 +189,9 @@ at the end. Layout (all little-endian):
       names, palette) — done; see format section above
 - [x] Write an extractor tool for .BIN archives (`tools/parse7l.py` — raw
       resource + palette extraction working)
-- [ ] Decode image/sprite format (type 1): RLE scheme partially understood —
-      verify by rendering a small sprite against the scene palette, then decode
-      header fields (dims/hotspot/row table) exactly
+- [x] Decode image/sprite format (type 1) — solved & verified (118/118 OPTS
+      sprites render; `tools/render7l.py`); Kaitai spec in `tools/7l.ksy`.
+      Remaining niggles: meaning of header field B; objects mid-chunk scan
 - [ ] Decode the directory/command stream (tags 0x4C, 0x3B, …) — scene script
       semantics; cross-reference with JUNGLE.EXE disassembly (Phase 1)
 - [ ] Identify types 9/10/13/15 (small-alphabet streams) and 4/7/11/16
