@@ -1,0 +1,6 @@
+# Copyrighted originals & period toolchains stay out of the repo
+JUNGLE/
+MS/
+borland_cpp_4_5/
+*.iso
+*.img

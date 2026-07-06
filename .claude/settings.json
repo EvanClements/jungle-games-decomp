@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(nm *)",
+      "Bash(pacman -Q *)",
+      "Bash(pacman -Qi *)",
+      "Bash(pacman -Si *)",
+      "Bash(paru -Si *)"
+    ]
+  }
+}
