@@ -45,7 +45,7 @@ Additional detail:
 | `JUNGA01.DLL` | Audio Library 2.2 |
 | `JUNGS01.DLL` | Sprite Library 1.2 |
 | `JUNGR01.DLL` | Resource Library 1.2 |
-| `JUNG*.BIN` (12 files, ~60 MB) | Game content archives, 7th Level container format, magic `7L` (`37 4C 1E 01 02 00...`). One per scene/minigame: MAIN, INT1/INT2 (intros), OPTS, SCOR, CRED, PRTY + minigames HIPP (Hippo Hop), BUGD (Bug Drop), BURP (Burper), PINB (Pinball), SHOT (Slingshooter) |
+| `JUNG*.BIN` (12 files, ~60 MB) | Scene containers, 7th Level `7L` format — **structure decoded, see below**. One per scene/minigame: MAIN, INT1/INT2 (intros), OPTS, SCOR, CRED, PRTY + minigames HIPP (Hippo Hop), BUGD (Bug Drop), BURP (Burper), PINB (Pinball), SHOT (Slingshooter) |
 | `JUNGLE.DIB` | splash bitmap |
 | `HYENA.TTF/.FOT` | game font |
 | `UNINSTAL.EXE`, `README.ICO` | installer leftovers |
@@ -84,6 +84,43 @@ at install time from model + math + WIN87EM libs, hence the explicit lib list.
 `NOQWIN.LIB` satisfies the crt0's QuickWin stubs. Always pass `/BATCH` or LINK
 hangs on an interactive prompt under DOSBox. Run dosbox with `SDL_VIDEODRIVER=dummy`.
 
+### 7L container format (decoded 2026-07-06; parser: `tools/parse7l.py`)
+
+Each `.BIN` is one scene: a header, a flat resource heap, then metadata sections
+at the end. Layout (all little-endian):
+
+```
+0x000  "7L", u16 version (0x011E in all files), u32 = 2
+0x054  u32 = 2
+0x060  u32 directory size (duplicates slot 5's size)
+0x0BE  9 x {u32 file_offset, u32 size} section slots, in file order:
+       [0] resource index  [3] small table (TBD, not always present)
+       [4] name table      [5] directory/command stream   [6] palette
+0x110  resource heap start
+```
+
+- **Resource index**: N × `{u16 type, u32 offset, u32 size}`; offsets relative to
+  0x110; entries are contiguous and end exactly at the index's own position.
+  Confirmed on all 12 files (279 resources in OPTS … 7,110 in HIPP).
+- **Name table**: NUL-separated strings — WIN.INI profile keys
+  (`Timon and Pumbaa's Jungle Games.HippoHop`), printf formats, key names.
+  (This table is also where the game title is spelled out.)
+- **Palette**: `{u8 r,g,b,0}` × ~236 entries (256 minus the 20 Windows system
+  colors — classic Win3.1 palette discipline). Per-scene palettes.
+- **Directory/command stream**: tagged records, *not* a passive directory —
+  tag 0x4C records are variable-length with explicit lengths; tag 0x3B records
+  are fixed 10 bytes with a resource-ID field; contains inter-scene references
+  by filename (`jungmain.bin`, …). Almost certainly the scene script that
+  Runtime Player interprets. **Semantics TBD** — biggest open reversing item.
+- **Resource types** observed: **1** = RLE sprite/image (dominant; partially
+  decoded — header with dims + hotspot, descending row-offset table, rows as
+  `u16 transparent-skip`, negative byte = literal pixel run, `00 00` row end);
+  **7** = large high-entropy blobs (audio, likely compressed/ADPCM);
+  **14** = misc structs (resource #0 is always a scene descriptor w/ dimensions,
+  e.g. 800×600 for credits); **9/10/13/15** = small-alphabet byte streams
+  (text in custom encoding, or sequence data — TBD); 4/11/16 appear only in
+  minigame files.
+
 ### Dead ends / red herrings
 
 - `borland_cpp_4_5/` is Disk 1 only (installer, no compiler) — and irrelevant anyway,
@@ -98,7 +135,7 @@ hangs on an interactive prompt under DOSBox. Run dosbox with `SDL_VIDEODRIVER=du
 - [x] Determine memory model (medium/large — far code; pin down M vs L later)
 - [x] Assemble working period toolchain under DOSBox (VC1.0 Pro)
 - [x] Rule out Borland C++ 4.5
-- [ ] Put the repo under git (currently not a git repository)
+- [x] Put the repo under git (originals + toolchains gitignored)
 
 ### Phase 1 — Static analysis of the engine
 
@@ -116,9 +153,16 @@ hangs on an interactive prompt under DOSBox. Run dosbox with `SDL_VIDEODRIVER=du
 
 ### Phase 2 — Content formats (can run in parallel with Phase 1)
 
-- [ ] Reverse the `7L` .BIN container: directory structure, entry types, compression
-- [ ] Write an extractor tool (modern C or Python) for .BIN archives
-- [ ] Decode image/sprite format (Sprite Library gives the in-engine view of it)
+- [x] Reverse the `7L` .BIN container outer structure (header, index, heap,
+      names, palette) — done; see format section above
+- [x] Write an extractor tool for .BIN archives (`tools/parse7l.py` — raw
+      resource + palette extraction working)
+- [ ] Decode image/sprite format (type 1): RLE scheme partially understood —
+      verify by rendering a small sprite against the scene palette, then decode
+      header fields (dims/hotspot/row table) exactly
+- [ ] Decode the directory/command stream (tags 0x4C, 0x3B, …) — scene script
+      semantics; cross-reference with JUNGLE.EXE disassembly (Phase 1)
+- [ ] Identify types 9/10/13/15 (small-alphabet streams) and 4/7/11/16
 - [ ] Decode audio format(s) (Audio Library 2.2; MMSYSTEM import suggests WAV/MIDI)
 - [ ] Decode animation/scene/script data driving each minigame
 - [ ] Converters: assets → open formats (PNG/WAV/JSON) for the rewrite, with
