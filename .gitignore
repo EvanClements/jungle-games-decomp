@@ -4,3 +4,5 @@ MS/
 borland_cpp_4_5/
 *.iso
 *.img
+__pycache__/
+*.duckdb
