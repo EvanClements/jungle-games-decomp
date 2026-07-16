@@ -110,6 +110,28 @@ for _tags, _sz in [
         RECORD_SIZES[_t] = _sz
 
 
+# Per-tag classification derived from the executor's per-tag handlers
+# (JUNGLE.EXE 0xD904 tag switch, table @ 0xD93A) + the imports each handler
+# calls (relocations x exports join in ne_analysis.duckdb; full notes in the
+# DB table `stream_tag_ops`). Sparse on purpose: only tags with a confident
+# subsystem/meaning. S_/A_ = JUNGS01 (sprite) / JUNGA01 (audio) ordinals.
+TAG_LABELS = {
+    0x00: "end-block", 0x01: "op1-var", 0x02: "CREATE-obj", 0x03: "DESTROY-obj",
+    0x05: "sprite", 0x08: "audio", 0x09: "audio", 0x0A: "sprite", 0x0B: "sprite",
+    0x0D: "cond-5aac", 0x0E: "audio", 0x0F: "audio", 0x12: "audio-file",
+    0x13: "timer", 0x19: "sprite", 0x1C: "sprite", 0x1D: "set-g14e6",
+    0x21: "debugstr", 0x23: "set-g14e8", 0x24: "sprite", 0x27: "sprite",
+    0x28: "sprite", 0x2A: "sprite", 0x2C: "END", 0x2D: "NOP", 0x2F: "window",
+    0x31: "getangle", 0x32: "math", 0x34: "file", 0x37: "sprite",
+    0x38: "alloc", 0x3B: "bind-res", 0x3C: "bind-res", 0x3E: "intersect",
+    0x3F: "sprite", 0x40: "set-g14e2", 0x41: "trig", 0x42: "trig",
+    0x44: "sprite", 0x45: "mmio", 0x47: "sprite", 0x48: "set-reg",
+    0x4B: "sprite", 0x4C: "DEFINE", 0x4D: "container", 0x4E: "scene-link",
+    0x50: "audio", 0x51: "audio", 0x5C: "audio", 0x5D: "audio-ctl",
+    0x60: "sprite", 0x61: "sprite", 0x6A: "set-g40b0", 0x77: "set-strbuf",
+}
+
+
 def record_size(s, i):
     """Total size of the record at s[i:], per the engine's RecordSize.
     Returns 0 for tags the engine also reports as 0 (compound/unknown)."""
@@ -154,7 +176,8 @@ def cmd_dir(path, maxrecs=None):
         hist[tag] += 1
         n += 1
         if maxrecs is None or n <= maxrecs:
-            print(f"  +{i:#08x}  tag {tag:#04x}  len {len(body):3d}  "
+            label = TAG_LABELS.get(tag, "")
+            print(f"  +{i:#08x}  tag {tag:#04x} {label:11s} len {len(body):3d}  "
                   f"{body[2:34].hex(' ')}")
     print(f"{path}: {n} records walked, tag histogram "
           f"{ {hex(k): v for k, v in sorted(hist.items())} }")

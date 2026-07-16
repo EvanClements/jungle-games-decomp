@@ -186,10 +186,46 @@ file offsets in JUNGLE.EXE (rizin maps NE at raw file offsets, `va:false`):
   naming the other .BIN scenes, then a 6-byte-stride tag-0x71 ref table.
   All 12 streams share an identical ~1.5 KB prologue containing it.
 
-Still open (the new Phase 2 frontier): per-tag record *semantics* (which tag
-draws/waits/branches/plays), layout of compound tags (0x59/0x4A/0x4F and the
-0x8000-flagged UID arrays), and how the loader builds the UID tables from
-slot-5 bytes at scene load.
+### Command-stream OPCODE semantics (first pass, 2026-07-16)
+
+The tag executor is **`0xD904` = ExecuteStreamRecord(u16\* out_size, record
+far\*)**: optional trace hook (`lcall [DS:0xe34]`), then a second 119-case tag
+switch (table at file `0xD93A`), one stub per tag (0xDA28–0xE18A) that sets
+`out_size` and calls a per-tag handler. **`0xD5F8` = RunStreamForUid(uid)** is
+the interpreter main loop: resolve descriptor, `ExecuteStreamRecord`, advance
+by out_size, stop on return 0 / size 0 / length exhausted.
+
+Full per-tag table (handler address, imports called, subsystem, notes) lives
+in DB table **`stream_tag_ops`** (94 rows); `parse7l.py dir` labels known
+tags. Confirmed highlights:
+
+| Tag | Semantics |
+|---|---|
+| 0x02 / 0x03 | **create / destroy object by UID** — both do uid→handle + RESGETTYPE, then feed the *create* dispatcher `0x787C` resp. the *destroy* dispatcher `0x7698` (a third per-type dispatcher sits at `0x79D3`) — a per-resource-type vtable trio |
+| 0x2C / 0x2D | **END** (returns size 0, stops interpreter) / **NOP** |
+| 0x1D, 0x23, 0x40, 0x6A | set engine globals (`[0x14E6]`, `[0x14E8]`, `[0x14E2]`, `[0x40B0]`) |
+| 0x48 | set indexed global array `[0x4064 + i*2] = v` — script "registers" |
+| 0x4C | DEFINE record `{u8 kind, u16 uid, u8 op, u16 param, u16}` |
+| 0x3B / 0x3C | bind uid → resource numbers (`0x8000`-flagged res indices) |
+| 0x13 | timer/wait (calls `timeGetTime`) |
+| 0x21 | debug print (`_DEBUGSTR`) |
+| 0x45 | file I/O (`mmioOpen`/`mmioClose` + MAKEFULLPATH) |
+| 0x31, 0x3E, 0x41/0x42, 0x32 | geometry ops (GETANGLE, GETINTERSECT, SINE/COSINE, NORMALIZEANGLE) — minigame physics |
+| 0x05, 0x0A/0x0B, 0x19, 0x1C, 0x24, 0x27, 0x28, 0x2A, 0x37, 0x3F, 0x44, 0x47, 0x4B, 0x60, 0x61 | sprite ops (single JUNGS01 `S_xxx` ordinals each) |
+| 0x08, 0x09, 0x0E, 0x0F, 0x12, 0x50, 0x51, 0x5C, 0x5D | audio ops (JUNGA01 `A_xxx`; 0x12 carries an 8.3 filename) |
+| 0x77 | copy record payload into global string buffer `DS:0x5AAC` |
+
+Method that produced this (reusable): per-tag handler address from the
+0xD93A jump-table stubs (16-bit near-call targets need `& 0xFFFF` wrap that
+rizin gets wrong), handler byte-range from `functions.size_bytes`, then
+`relocations × exports` join = imports per handler. All 68 handlers
+decompiled into `pseudocode` via `4_reseed_exe.py --seeds`.
+
+Still open: the ~32 tags marked `unknown` in `stream_tag_ops` (most call no
+imports — pure state-machine logic, need pseudocode reading); compound tags
+0x59/0x4A/0x4F layouts (trailing 0x8000-flagged UID arrays); S_/A_ ordinal
+meanings (needs JUNGS01/JUNGA01 internal analysis); and how the loader builds
+the UID tables from slot-5 bytes at scene load.
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 
@@ -262,8 +298,10 @@ Use this as the starting point for Phase 1 instead of re-deriving.
       sprites render; `tools/render7l.py`); Kaitai spec in `tools/7l.ksy`.
       Remaining niggles: meaning of header field B; objects mid-chunk scan
 - [~] Decode the directory/command stream — **framing + sub-stream
-      architecture done 2026-07-16** (see findings above); per-tag semantics
-      remain, cross-reference case bodies in DB with tag usage
+      architecture + first-pass opcode semantics done 2026-07-16** (62 of 94
+      tags classified in `stream_tag_ops`; executor/interpreter loop mapped);
+      remaining: 32 unknown tags, compound-record layouts, S_/A_ ordinal
+      semantics
 - [~] Identify types 9/10/13/15 (small-alphabet streams) and 4/7/11/16 —
       type 9 = script record sub-streams (confirmed via 0xE236)
 - [ ] Decode audio format(s) (Audio Library 2.2; MMSYSTEM import suggests WAV/MIDI)
