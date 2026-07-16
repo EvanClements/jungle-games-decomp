@@ -68,6 +68,98 @@ def parse_palette(d, slots):
     return [tuple(d[off + 4 * i:off + 4 * i + 3]) for i in range(size // 4)]
 
 
+# ---------------------------------------------------------------------------
+# Directory / command-stream records.
+#
+# Framing recovered from the engine's own record-size function, JUNGLE.EXE
+# file offset 0xD478 ("RecordSize"): {u16 tag} first, then a per-tag rule.
+# Sizes below are TOTAL record bytes including the tag word. Tags absent
+# from this table return size 0 in the engine (its callers treat 0 as
+# "stop"): those records are compound/context-dependent (e.g. 0x59, 0x4A,
+# 0x4F own trailing data such as 0x8000-flagged UID arrays) and are consumed
+# by higher-level code, not by the linear RecordSize walk.
+#
+# The stream is NOT one flat script: the engine partitions it into per-UID
+# sub-streams, each described by an 8-byte descriptor {far ptr, u16 len}
+# reached via UID lookup (UID < 0x13FE: table DS:0x151E; 0x13FE..0x159E:
+# reversed table DS:0x27FC; > 0x159E: +0x7531). See JUNGLE.EXE 0xD6FE
+# (record counter) and 0xE236 (nth-record fetch, verifies resource type 9).
+# ---------------------------------------------------------------------------
+RECORD_SIZES = {}
+for _tags, _sz in [
+    ((0x00,), 4),                                     # end-of-block + u16 id (empirical)
+    ((0x02, 0x03, 0x09, 0x0A, 0x0B, 0x0E, 0x15, 0x1D, 0x1F, 0x23, 0x25,
+      0x35, 0x40, 0x43, 0x51, 0x5D, 0x60, 0x6A), 4),
+    ((0x04, 0x12, 0x16, 0x17, 0x21), 18),
+    ((0x05, 0x0F, 0x1E, 0x24, 0x27, 0x28, 0x29, 0x2E, 0x34, 0x39, 0x3A,
+      0x3F, 0x55), 8),
+    ((0x06, 0x11, 0x5C), 14),
+    ((0x07, 0x22, 0x2A, 0x30, 0x3B, 0x3C, 0x46, 0x50, 0x53, 0x58), 10),
+    ((0x08,), 28),
+    ((0x0C, 0x13, 0x18, 0x31, 0x36, 0x37, 0x4B, 0x61), 12),
+    ((0x0D, 0x2C, 0x2D, 0x45), 2),
+    ((0x10,), 24),
+    ((0x14, 0x19, 0x1A, 0x1B, 0x1C, 0x20, 0x2F, 0x41, 0x42, 0x44, 0x47,
+      0x48, 0x49, 0x54, 0x57, 0x5E), 6),
+    ((0x32,), 20),
+    ((0x38,), 32),
+    ((0x3D, 0x52, 0x56, 0x77), 16),
+    ((0x3E,), 22),
+]:
+    for _t in _tags:
+        RECORD_SIZES[_t] = _sz
+
+
+def record_size(s, i):
+    """Total size of the record at s[i:], per the engine's RecordSize.
+    Returns 0 for tags the engine also reports as 0 (compound/unknown)."""
+    tag = struct.unpack_from("<H", s, i)[0]
+    if tag == 0x01:                       # variable: (byte[5] + 3) * 2
+        return (s[i + 5] + 3) * 2
+    if tag == 0x4C:                       # u16 total length at +2
+        return struct.unpack_from("<H", s, i + 2)[0]
+    if tag == 0x4D:                       # u16 total length at +4
+        return struct.unpack_from("<H", s, i + 4)[0]
+    if tag == 0x4E:                       # scene-linkage; u16 total at +6 (empirical)
+        return struct.unpack_from("<H", s, i + 6)[0]
+    return RECORD_SIZES.get(tag, 0)
+
+
+def walk_directory(d, slots):
+    """Yield (stream_offset, tag, record_bytes) for the directory stream.
+    Stops at the first size-0 (compound/unknown) tag."""
+    off, size = slots[5]
+    s = d[off:off + size]
+    i = 0
+    while i + 2 <= len(s):
+        tag = struct.unpack_from("<H", s, i)[0]
+        sz = record_size(s, i)
+        if sz < 2:
+            yield i, tag, None  # unknown: caller sees None body and stops
+            return
+        yield i, tag, s[i:i + sz]
+        i += sz
+
+
+def cmd_dir(path, maxrecs=None):
+    d = Path(path).read_bytes()
+    _, slots = parse_header(d)
+    n = 0
+    hist = Counter()
+    for i, tag, body in walk_directory(d, slots):
+        if body is None:
+            print(f"  +{i:#08x}  tag {tag:#06x}  <compound/unknown to RecordSize"
+                  f" — linear walk stops here>")
+            break
+        hist[tag] += 1
+        n += 1
+        if maxrecs is None or n <= maxrecs:
+            print(f"  +{i:#08x}  tag {tag:#04x}  len {len(body):3d}  "
+                  f"{body[2:34].hex(' ')}")
+    print(f"{path}: {n} records walked, tag histogram "
+          f"{ {hex(k): v for k, v in sorted(hist.items())} }")
+
+
 def cmd_info(path):
     d = Path(path).read_bytes()
     version, slots = parse_header(d)
@@ -103,11 +195,15 @@ def cmd_extract(path, outdir):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("info", "extract"):
-        print(f"usage: {sys.argv[0]} info FILE.BIN | extract FILE.BIN OUTDIR")
+    if len(sys.argv) < 3 or sys.argv[1] not in ("info", "extract", "dir"):
+        print(f"usage: {sys.argv[0]} info FILE.BIN | extract FILE.BIN OUTDIR"
+              f" | dir FILE.BIN [MAXRECS]")
         return 1
     if sys.argv[1] == "info":
         cmd_info(sys.argv[2])
+    elif sys.argv[1] == "dir":
+        cmd_dir(sys.argv[2],
+                int(sys.argv[3]) if len(sys.argv) > 3 else 40)
     else:
         cmd_extract(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "extracted")
     return 0

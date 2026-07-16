@@ -47,7 +47,29 @@ instances:
     doc: |
       [0] resource index, [1]-[2] unused, [3] small table (TBD, absent in
       some files), [4] name table, [5] directory/command stream (scene
-      script, tagged records - semantics TBD), [6] palette, [7]-[8] unused
+      script, tagged records - FRAMING SOLVED, see below), [6] palette,
+      [7]-[8] unused.
+
+      Directory/command stream framing (recovered from the engine's own
+      record-size routine, JUNGLE.EXE file offset 0xD478; sizes are total
+      bytes including the u16 tag):
+        tag 0x01: (byte[5] + 3) * 2       tag 0x4C: u16 total length at +2
+        tag 0x4D: u16 total length at +4  tag 0x4E: u16 total length at +6
+        fixed  2: 0D 2C 2D 45
+        fixed  4: 00 02 03 09 0A 0B 0E 15 1D 1F 23 25 35 40 43 51 5D 60 6A
+        fixed  6: 14 19 1A 1B 1C 20 2F 41 42 44 47 48 49 54 57 5E
+        fixed  8: 05 0F 1E 24 27 28 29 2E 34 39 3A 3F 55
+        fixed 10: 07 22 2A 30 3B 3C 46 50 53 58
+        fixed 12: 0C 13 18 31 36 37 4B 61
+        fixed 14: 06 11 5C          fixed 16: 3D 52 56 77
+        fixed 18: 04 12 16 17 21    fixed 20: 32
+        fixed 22: 3E                fixed 24: 10
+        fixed 28: 08                fixed 32: 38
+      All other tags size 0 in the engine (compound records consumed by
+      higher-level code, e.g. 0x59/0x4A/0x4F with trailing 0x8000-flagged
+      UID arrays). The stream is partitioned into per-UID sub-streams via
+      8-byte descriptors {far ptr, u16 len}; a full declarative spec is
+      therefore not attempted here - use parse7l.py walk_directory().
   resource_index:
     pos: slots[0].offset
     size: slots[0].len

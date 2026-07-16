@@ -107,11 +107,12 @@ at the end. Layout (all little-endian):
   (This table is also where the game title is spelled out.)
 - **Palette**: `{u8 r,g,b,0}` × ~236 entries (256 minus the 20 Windows system
   colors — classic Win3.1 palette discipline). Per-scene palettes.
-- **Directory/command stream**: tagged records, *not* a passive directory —
-  tag 0x4C records are variable-length with explicit lengths; tag 0x3B records
-  are fixed 10 bytes with a resource-ID field; contains inter-scene references
-  by filename (`jungmain.bin`, …). Almost certainly the scene script that
-  Runtime Player interprets. **Semantics TBD** — biggest open reversing item.
+- **Directory/command stream**: tagged records — **framing SOLVED 2026-07-16**
+  by decoding the engine's own record-size routine (JUNGLE.EXE `0xD478`, see
+  "Command-stream architecture" below). Per-tag sizes are in `tools/7l.ksy`
+  and `tools/parse7l.py` (`RECORD_SIZES` / `record_size()`;
+  `parse7l.py dir FILE.BIN` walks a stream). Record *semantics* (what each
+  tag does) remain the open item.
 - **Resource types** observed: **1** = RLE sprites — **fully decoded and
   verified** (118/118 sprites in OPTS render clean; see below);
   **7** = large high-entropy blobs (audio, likely compressed/ADPCM);
@@ -150,12 +151,72 @@ clears the bit (decompress-once cache).
 The sprite `uid` fields ascend across the container and are the IDs the
 directory/script stream references.
 
+### Command-stream architecture (decoded 2026-07-16)
+
+How JUNGLE.EXE consumes the directory/command stream — all addresses are
+file offsets in JUNGLE.EXE (rizin maps NE at raw file offsets, `va:false`):
+
+- **`0xD478` = RecordSize(record far\*)**: reads the record's leading u16 tag,
+  119-case jump table (table at file `0xD494`), returns total record size.
+  Variable tags: 0x01 → `(byte[5]+3)*2`; 0x4C → u16 at +2; 0x4D → u16 at +4.
+  Unknown/compound tags (0x4E, 0x59, 0x4A, 0x4F, …) return 0 = "stop".
+  Full size table transcribed into `tools/7l.ksy` + `tools/parse7l.py`.
+  Verified against all 12 .BINs: linear walks consume 90%+ of each stream,
+  every size matches observed record boundaries.
+- **Sub-stream model**: the stream is not one flat script. Each **UID** maps
+  to an 8-byte descriptor `{far ptr, u16 len}` = one records sub-stream.
+  UID classification (recurring idiom): `< 0x13FE` → table `DS:0x151E`;
+  `0x13FE..0x159E` → reversed table at `DS:0x27FC`; `> 0x159E` → `+0x7531`.
+  Descriptor fetch via `0x784A` (handle → slot in banked 8-byte-entry arrays
+  at `DS:0x10A4/0x10A6`, bank = handle/0x1FBD).
+- **`0xD6FE`** counts records in a UID's sub-stream (loop: RecordSize, advance,
+  until len exhausted). **`0xE236` = GetNthRecord(uid, n)** — first calls
+  `0x787C(uid, 9)`: sub-streams are resources of **type 9** (the
+  "small-alphabet byte streams" — now identified as script record streams).
+  Globals: `0x1512` current uid, `0x1514` nesting depth (max 30, error 0x6A).
+- **`0x787C` = per-resource-type dispatcher** (the old `jump_table_787c`
+  worked notes): maps uid → handle, calls JUNGR01 **RESGETTYPE** (import
+  fixup at site `0x78C0`), verifies expected type, then a 16-case switch on
+  type 1..16 — case indices are **7L resource types** (1=sprite, 7=audio, …),
+  matching the observed type set exactly. Case bodies now decompiled in the
+  DB (`functions.source = 'reseed'`).
+- **Tag 0x4E** (in-stream, size = u16 at +6): scene linkage — header
+  `{u16 tag, u16 0, u16 lenA, u16 lenB, u16 count}` then `count` × 22-byte
+  entries `{u16 0x12, char name[14] "jungXXXX.bin", u16 1, u16 0x25, u16 off}`
+  naming the other .BIN scenes, then a 6-byte-stride tag-0x71 ref table.
+  All 12 streams share an identical ~1.5 KB prologue containing it.
+
+Still open (the new Phase 2 frontier): per-tag record *semantics* (which tag
+draws/waits/branches/plays), layout of compound tags (0x59/0x4A/0x4F and the
+0x8000-flagged UID arrays), and how the loader builds the UID tables from
+slot-5 bytes at scene load.
+
+### NE relocation / inter-DLL call graph (added 2026-07-16)
+
+`5_relocs_to_db.py` parses NE per-segment relocation tables (chains expanded
+to every fixup site) into the `relocations` DB table — 1,875 sites across the
+5 binaries. This is the ground truth rizin lacks: non-additive NE fixup sites
+store the *chain pointer*, so raw disasm call operands are garbage (this is
+also why `aaa` mega-blobs happen). Join `relocations` × `exports` for the
+who-calls-what map, e.g. every RES\* call site in JUNGLE.EXE:
+scene-load cluster `0xC95B–0xCD2C` (RESLOADNAMETABLE, RESLOADPALETTE,
+RESOPENFILE, RESCOUNTRESOURCES…), case bodies calling
+RESLOADRESOURCE/RESSEEKRESOURCE/RESTELL/RESREADDATA around `0x8A9D–0x8FA5`.
+
+`4_reseed_exe.py` = worklist decompiler (fresh rizin per address, no `aaa`)
+for functions swallowed by the mega-blobs; wrote the 0x787C case bodies into
+`pseudocode` (`source='reseed'`). Note: rz-ghidra segfaults on the two
+segment-relative jump-table dispatchers themselves (`0x787C`, `0xD478`) —
+their semantics are captured in worked notes/disasm instead.
+
 ### Static-analysis database: `ne_analysis.duckdb`
 
 DuckDB database with prior NE analysis of all 5 binaries: `segments`,
 `entry_points`, `exports` (incl. 252 named exports from nonresident name
-tables), `functions`, `pseudocode` (1,542 rows), `resources`, plus worked
-notes (`jump_table_787c`, `branch_map_12e3b`). Highlights: JUNGR01's real
+tables), `functions`, `pseudocode` (1,542+ rows), `resources`,
+`relocations` (NE fixup sites = inter-DLL call graph, 2026-07-16), plus
+worked notes (`jump_table_787c`, `branch_map_12e3b`, `stream_tag_sizes`,
+`function_name_candidates`). Highlights: JUNGR01's real
 API names (RESOPENFILE, RESLOADRESOURCE, RESEXPANDBITMAP, RESLOADPALETTE,
 RESLOADNAMETABLE, RESCREATEWAVEEVENT, …) map directly onto the 7L sections;
 JUNGS01/JUNGA01/JUNGU01 export by ordinal only (S_/A_/U_ prefixes).
@@ -179,11 +240,11 @@ Use this as the starting point for Phase 1 instead of re-deriving.
 
 ### Phase 1 — Static analysis of the engine
 
-- [ ] Dump full NE metadata for all 5 binaries: segments, exported/imported entry
-      points, relocations (rizin handles NE; scripts > screenshots)
-- [ ] Name the inter-DLL API surface: JUNGU01/A01/S01/R01 exports and who calls what
-      (the DLL layering — U at the bottom, A/S/R above, EXE on top — mirrors a clean
-      engine architecture worth preserving in the rewrite)
+- [x] Dump full NE metadata for all 5 binaries: segments, exported/imported entry
+      points, relocations (`5_relocs_to_db.py` → `relocations` table, 2026-07-16)
+- [~] Name the inter-DLL API surface: JUNGU01/A01/S01/R01 exports and who calls what
+      — call-site data now in DB (`relocations` × `exports`); naming the
+      ordinal-only S_/A_/U_ surface from usage context still to do
 - [ ] Disassemble + annotate JUNGLE.EXE (Runtime Player): main loop, message pump,
       script/scene dispatch
 - [ ] Identify how the player loads and interprets `.BIN` content (keys: file I/O
@@ -200,9 +261,11 @@ Use this as the starting point for Phase 1 instead of re-deriving.
 - [x] Decode image/sprite format (type 1) — solved & verified (118/118 OPTS
       sprites render; `tools/render7l.py`); Kaitai spec in `tools/7l.ksy`.
       Remaining niggles: meaning of header field B; objects mid-chunk scan
-- [ ] Decode the directory/command stream (tags 0x4C, 0x3B, …) — scene script
-      semantics; cross-reference with JUNGLE.EXE disassembly (Phase 1)
-- [ ] Identify types 9/10/13/15 (small-alphabet streams) and 4/7/11/16
+- [~] Decode the directory/command stream — **framing + sub-stream
+      architecture done 2026-07-16** (see findings above); per-tag semantics
+      remain, cross-reference case bodies in DB with tag usage
+- [~] Identify types 9/10/13/15 (small-alphabet streams) and 4/7/11/16 —
+      type 9 = script record sub-streams (confirmed via 0xE236)
 - [ ] Decode audio format(s) (Audio Library 2.2; MMSYSTEM import suggests WAV/MIDI)
 - [ ] Decode animation/scene/script data driving each minigame
 - [ ] Converters: assets → open formats (PNG/WAV/JSON) for the rewrite, with
