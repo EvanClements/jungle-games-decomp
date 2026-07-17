@@ -339,8 +339,23 @@ variable tables. Complete uid lifecycle: bind record defines `v_uid` =
 object handle → scripts read it (token 0x02), call builtins on it, assign
 over it; locals (0x13FE+) are frame-relative.
 
-Still open: remaining quiet builtins (pseudocode in DB); S_/A_ ordinal
-meanings (JUNGS01/JUNGA01 internals); ~2% disassembler resync noise.
+**S_/A_ ordinal semantics (first pass, 2026-07-16)** — 44 exports annotated
+in DB table **`dll_export_notes`** from their decompiled bodies. JUNGS01 is
+an object system: many exports are tiny field accessors on a sprite-object
+struct (status byte `+0x4E`, flag bytes `+0x50..+0x5E`, `+0xA7E..+0xA82`,
+coordinate word-pairs at `+0x08/+0x0A`, `+0x0C/+0x0E`, `+0x10/+0x12`,
+`+0x14/+0x16`, `+0x44C/+0x44E`, busy word `+0x45C`). Notable: **S_005 =
+SetPaletteEntries** (256×4 table at ctx+0x462 with dirty flags), **S_060 /
+S_054 = GetRect / GetPoint**, **S_072 = show/hide one-or-all sprites**
+(object list ctx+4, count ctx+0x87C) = hot builtin 108, **S_063 = get
+status byte** = hot builtin 68, S_067/S_069 → the 21-case sprite dispatcher
+0x6026 (builtins 90/91), S_015/017/019/020 = blit-family wrappers. JUNGA01
+is channel/event audio: **A_021 = is-playing**, **A_025 = play/trigger on
+active channel** (hot builtin 112), A_011/A_012 = per-object stop pair
+(wave/midi), A_017 = position query, A_026 = volume/param set.
+
+Still open: remaining quiet builtins (pseudocode in DB); deeper S_/A_
+internals (blit pipeline, channel structs); ~2% disassembler resync noise.
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 
