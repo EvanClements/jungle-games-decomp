@@ -48,7 +48,19 @@ python3 2_seed_and_decompile.py GAME.EXE --db ne_analysis.duckdb
 # Stage 3: review / export
 python3 3_review.py --db ne_analysis.duckdb --summary
 python3 3_review.py --db ne_analysis.duckdb --export-csv ./review/
+
+# Stage 4 (optional): recover functions that rizin's aaa merged into
+# mega-blob regions (notably JUNGLE.EXE) — worklist of per-address
+# function-local analysis that also harvests call targets as new seeds
+python3 4_reseed_exe.py JUNGLE/JUNGLE.EXE --db ne_analysis.duckdb
+
+# Stage 5: expand per-segment NE relocation chains into the `relocations`
+# table (inter-DLL call graph: every import/internal-ref fixup site)
+python3 5_relocs_to_db.py JUNGLE/*.EXE JUNGLE/*.DLL --db ne_analysis.duckdb
 ```
+
+The 7L content-format tools (scene containers, sprites) live in `tools/` —
+see `tools/parse7l.py` / `tools/render7l.py` docstrings and PROJECT.md.
 
 ## Why DuckDB
 
@@ -71,8 +83,9 @@ python3 3_review.py --db ne_analysis.duckdb --export-csv ./review/
 | `resources` | stage 1 | Resource table entries (type, id, offset, size) |
 | `exports` | stage 1 | Resident + non-resident names tables (function name ↔ ordinal) |
 | `entry_points` | stage 1 | Entry table bundles, decoded to segment:offset pairs |
-| `functions` | stage 2 | Every function Rizin found or was seeded with |
-| `pseudocode` | stage 2 | `pdg` output per function, plus success/failure status |
+| `functions` | stages 2, 4 | Every function Rizin found or was seeded with |
+| `pseudocode` | stages 2, 4 | `pdg` output per function, plus success/failure status |
+| `relocations` | stage 5 | Chain-expanded fixup sites: imports (module + ordinal/name), internal refs |
 
 ## TUI — browsing the results interactively
 
