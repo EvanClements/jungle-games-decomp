@@ -126,10 +126,75 @@ TAG_LABELS = {
     0x38: "alloc", 0x3B: "bind-res", 0x3C: "bind-res", 0x3E: "intersect",
     0x3F: "sprite", 0x40: "set-g14e2", 0x41: "trig", 0x42: "trig",
     0x44: "sprite", 0x45: "mmio", 0x47: "sprite", 0x48: "set-reg",
-    0x4B: "sprite", 0x4C: "DEFINE", 0x4D: "container", 0x4E: "scene-link",
+    0x4B: "sprite", 0x4C: "STMT", 0x4D: "IF", 0x4E: "scene-link",
+    0x4F: "IF2", 0x59: "EXPR", 0x2B: "switch-uid",
     0x50: "audio", 0x51: "audio", 0x5C: "audio", 0x5D: "audio-ctl",
     0x60: "sprite", 0x61: "sprite", 0x6A: "set-g40b0", 0x77: "set-strbuf",
 }
+
+
+# ---------------------------------------------------------------------------
+# Expression bytecode (RPN), evaluated by JUNGLE.EXE 0x2DD2 with a value
+# stack at DS:0x70E (index DS:0x40AC). Token dispatch: 39-case jump table at
+# file 0x2E0A (tokens 0x01..0x27, 0x00 terminates, result = top of stack).
+# Tags 0x4C (statement), 0x4D/0x4F (if), 0x59 (expr statement) carry this
+# bytecode; 0x4C prologue records decode to e.g. "v0001 = 0".
+# ---------------------------------------------------------------------------
+def decode_expr(b):
+    """Disassemble RPN expression bytecode to a readable string."""
+    out = []
+    i = 0
+    BIN = {0x11: "+", 0x12: "-", 0x13: "*", 0x14: "/", 0x15: "%",
+           0x16: "==", 0x17: "<=", 0x18: "<", 0x19: ">=", 0x1A: ">",
+           0x1B: "!=", 0x1C: "&&", 0x1D: "||", 0x1E: "&", 0x1F: "|",
+           0x20: "^"}
+    UN = {0x0E: "neg", 0x0F: "!", 0x10: "~", 0x21: "++pre", 0x22: "post++",
+          0x23: "--pre", 0x24: "post--", 0x27: "dup*"}
+    while i < len(b):
+        t = b[i]
+        if t == 0x00:
+            out.append(";")
+            i += 1
+        elif t in (0x01, 0x02, 0x04):
+            v = struct.unpack_from("<H", b, i + 1)[0]
+            out.append({0x01: str(v), 0x02: f"v{v:04x}",
+                        0x04: f"&v{v:04x}"}[t])
+            i += 3
+        elif t == 0x03:
+            out.append("arr[]")
+            i += 1
+        elif t == 0x05:
+            out.append("*")
+            i += 1
+        elif t == 0x06:
+            out.append("idx&")
+            i += 1
+        elif t == 0x08:
+            out.append("=")
+            i += 1
+        elif t in (0x0C, 0x0D):
+            # fn id is the stack value below the argc arguments; the first
+            # operand word is unused by the dispatcher (0x2CB4)
+            _, argc = struct.unpack_from("<HH", b, i + 1)
+            out.append(f"{'callfn' if t == 0x0C else 'callext'}"
+                       f"(argc={argc})")
+            i += 5
+        elif t in (0x25, 0x26):
+            skip = struct.unpack_from("<H", b, i + 1)[0]
+            out.append(f"{'||skip' if t == 0x25 else '&&skip'}{skip}")
+            i += 3
+        elif t in BIN:
+            out.append(BIN[t])
+            i += 1
+        elif t in UN:
+            out.append(UN[t])
+            i += 1
+        elif t in (0x07, 0x09, 0x0A, 0x0B):
+            i += 1  # no-ops in the engine
+        else:
+            out.append(f"?{t:02x}?")
+            i += 1
+    return " ".join(out)
 
 
 def record_size(s, i):
@@ -177,8 +242,18 @@ def cmd_dir(path, maxrecs=None):
         n += 1
         if maxrecs is None or n <= maxrecs:
             label = TAG_LABELS.get(tag, "")
+            if tag in (0x4C, 0x59):
+                detail = "RPN: " + decode_expr(body[4:])
+            elif tag == 0x4D:
+                skip = struct.unpack_from("<H", body, 2)[0]
+                detail = f"if-false-skip {skip}, RPN: " + decode_expr(body[6:])
+            elif tag == 0x4F:
+                skip = struct.unpack_from("<H", body, 2)[0]
+                detail = f"if-false-skip {skip}, RPN: " + decode_expr(body[6:])
+            else:
+                detail = body[2:34].hex(" ")
             print(f"  +{i:#08x}  tag {tag:#04x} {label:11s} len {len(body):3d}  "
-                  f"{body[2:34].hex(' ')}")
+                  f"{detail}")
     print(f"{path}: {n} records walked, tag histogram "
           f"{ {hex(k): v for k, v in sorted(hist.items())} }")
 

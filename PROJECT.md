@@ -161,8 +161,12 @@ file offsets in JUNGLE.EXE (rizin maps NE at raw file offsets, `va:false`):
   Variable tags: 0x01 → `(byte[5]+3)*2`; 0x4C → u16 at +2; 0x4D → u16 at +4.
   Unknown/compound tags (0x4E, 0x59, 0x4A, 0x4F, …) return 0 = "stop".
   Full size table transcribed into `tools/7l.ksy` + `tools/parse7l.py`.
-  Verified against all 12 .BINs: linear walks consume 90%+ of each stream,
-  every size matches observed record boundaries.
+  Verified against all 12 .BINs: every size matches observed record
+  boundaries. (Note: a *linear* walk covers small streams nearly fully
+  (CRED 94%) but only the head of large ones — most of a big stream is the
+  per-UID sub-stream heap plus variable-size records like 0x2B whose length
+  only the executor's handler computes; correct full parsing needs the
+  descriptor/index model, not a flat scan.)
 - **Sub-stream model**: the stream is not one flat script. Each **UID** maps
   to an 8-byte descriptor `{far ptr, u16 len}` = one records sub-stream.
   UID classification (recurring idiom): `< 0x13FE` → table `DS:0x151E`;
@@ -205,7 +209,7 @@ tags. Confirmed highlights:
 | 0x2C / 0x2D | **END** (returns size 0, stops interpreter) / **NOP** |
 | 0x1D, 0x23, 0x40, 0x6A | set engine globals (`[0x14E6]`, `[0x14E8]`, `[0x14E2]`, `[0x40B0]`) |
 | 0x48 | set indexed global array `[0x4064 + i*2] = v` — script "registers" |
-| 0x4C | DEFINE record `{u8 kind, u16 uid, u8 op, u16 param, u16}` |
+| 0x4C | statement record `{u16 size, RPN expr}` — see "Script expression VM" below |
 | 0x3B / 0x3C | bind uid → resource numbers (`0x8000`-flagged res indices) |
 | 0x13 | timer/wait (calls `timeGetTime`) |
 | 0x21 | debug print (`_DEBUGSTR`) |
@@ -221,11 +225,47 @@ rizin gets wrong), handler byte-range from `functions.size_bytes`, then
 `relocations × exports` join = imports per handler. All 68 handlers
 decompiled into `pseudocode` via `4_reseed_exe.py --seeds`.
 
-Still open: the ~32 tags marked `unknown` in `stream_tag_ops` (most call no
-imports — pure state-machine logic, need pseudocode reading); compound tags
-0x59/0x4A/0x4F layouts (trailing 0x8000-flagged UID arrays); S_/A_ ordinal
-meanings (needs JUNGS01/JUNGA01 internal analysis); and how the loader builds
-the UID tables from slot-5 bytes at scene load.
+### Script expression VM (decoded 2026-07-16)
+
+The scene script is a **compiled C-like language**. `0x2DD2 =
+EvalExpression`: an RPN bytecode VM with value stack at `DS:0x70E` (index
+`DS:0x40AC`), token dispatch via a 39-case jump table at file `0x2E0A`.
+Full token table in DB **`stream_expr_tokens`**; `parse7l.py` has
+`decode_expr()` and the `dir` command now disassembles script records:
+
+```
+tag 0x4c STMT  RPN: &v13a7 v138a = ;            // v13a7 = v138a
+tag 0x4d IF    if-false-skip 45, RPN: v13a7 ||skip9 v000c 53 <= || ;
+tag 0x4c STMT  RPN: &v000c 140 callfn(argc=0) = ;  // v000c = builtin_140()
+```
+
+Tokens: push imm/var/addr (0x01/0x02/0x04), array read/index (0x03/0x06),
+deref (0x05), store (0x08), full arithmetic/comparison/bitwise/logical set
+(0x0E–0x20), pre/post `++`/`--` (0x21–0x24), short-circuit `||`/`&&` as
+forward-skip tokens (0x25/0x26), and function calls (0x0C/0x0D → `0x2CB4`,
+fn id ≤ 0x8C dispatches into **`0x1E32` = the builtin-function library**, a
+114-case jump table at file `0x1E52` — that's the 31 KB "mega-blob").
+
+Record-level control flow (updated in `stream_tag_ops`): **0x4C =
+statement** `{u16 size, RPN}`; **0x4D / 0x4F = if** `{u16 skip_if_false,
+u16 size, RPN}` — the handler returns the consumed length, so taken/skipped
+branches fall out of the record walk itself; **0x59 = expression statement**
+(result → `DS:0x40AE`); **0x2B = switch-on-uid** with an embedded 3-word
+match table; **0x0C = event/handler binding** into a 256×11-byte table at
+`DS:0x4ADB` (the most frequent op, 208×). Slot 3 of the container = `{u16
+uid, u16 init}` variable-init pairs — init values are VK key codes (arrows,
+X/Z/C/1/2, OEM comma/period), i.e. the key-remap config the WIN.INI profile
+keys refer to.
+
+This answers the roadmap's open question: JUNGLE.EXE embeds a full script VM
+(7th Level's authoring runtime); minigame logic is data-driven script, not
+native C.
+
+Still open: the remaining `unknown` tags in `stream_tag_ops`; the 114
+builtin functions in `0x1E32` (map id → behavior — big win for the rewrite);
+0x4A and the `0x8000`-flagged UID array blocks; S_/A_ ordinal meanings
+(needs JUNGS01/JUNGA01 internal analysis); and the loader's descriptor-table
+construction from slot-5 bytes (needed to walk big streams fully).
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 
@@ -298,10 +338,11 @@ Use this as the starting point for Phase 1 instead of re-deriving.
       sprites render; `tools/render7l.py`); Kaitai spec in `tools/7l.ksy`.
       Remaining niggles: meaning of header field B; objects mid-chunk scan
 - [~] Decode the directory/command stream — **framing + sub-stream
-      architecture + first-pass opcode semantics done 2026-07-16** (62 of 94
-      tags classified in `stream_tag_ops`; executor/interpreter loop mapped);
-      remaining: 32 unknown tags, compound-record layouts, S_/A_ ordinal
-      semantics
+      architecture + opcode semantics + expression VM done 2026-07-16**
+      (`stream_tag_ops` + `stream_expr_tokens` in DB; executor/interpreter/
+      EvalExpression mapped; `parse7l.py dir` disassembles script records);
+      remaining: builtin-function library (114 fns @ 0x1E32), 0x4A/UID-array
+      blocks, S_/A_ ordinal semantics, descriptor-table construction
 - [~] Identify types 9/10/13/15 (small-alphabet streams) and 4/7/11/16 —
       type 9 = script record sub-streams (confirmed via 0xE236)
 - [ ] Decode audio format(s) (Audio Library 2.2; MMSYSTEM import suggests WAV/MIDI)
@@ -335,8 +376,10 @@ Use this as the starting point for Phase 1 instead of re-deriving.
 ### Open questions
 
 - Medium vs. large model — check how game code (not crt0) handles data pointers.
-- Does JUNGLE.EXE embed a script VM (TopGun-style authoring runtime) or is game
-  logic native C in the EXE? Determines how much of Phase 3 is "interpreter"
-  vs. "port the C".
+- ~~Does JUNGLE.EXE embed a script VM (TopGun-style authoring runtime) or is
+  game logic native C in the EXE?~~ **ANSWERED 2026-07-16: full script VM**
+  (record executor 0xD904 + RPN expression VM 0x2DD2 + 114-builtin library
+  0x1E32). Phase 3 is therefore mostly "reimplement the interpreter +
+  builtins"; minigame logic ships as data in the .BINs.
 - Legal: rewrite must be clean (no shipped assets in repo, no decompiled code
   verbatim); assets stay user-supplied from an original copy.
