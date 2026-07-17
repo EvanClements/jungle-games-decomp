@@ -217,6 +217,14 @@ def record_size(s, i):
         return struct.unpack_from("<H", s, i + 4)[0]
     if tag == 0x4E:                       # scene-linkage; u16 total at +6 (empirical)
         return struct.unpack_from("<H", s, i + 6)[0]
+    if tag == 0x4F:                       # if-variant: {skip@+2, size@+4, expr}
+        return struct.unpack_from("<H", s, i + 4)[0]
+    if tag == 0x59:                       # expression statement {size@+2, RPN}
+        return struct.unpack_from("<H", s, i + 2)[0]
+    if tag == 0x2B:                       # switch-on-uid: match table at +[+4],
+        tbl = struct.unpack_from("<H", s, i + 4)[0]     # count byte at +8,
+        cnt = s[i + 8]                                  # 6-byte entries
+        return tbl + 2 + cnt * 6
     return RECORD_SIZES.get(tag, 0)
 
 

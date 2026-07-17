@@ -286,11 +286,31 @@ Three call namespaces behind the two call tokens:
   handles are first-class values — scripts do `v = builtin_140(...)` then
   call through the variable.
 
-Still open: semantics of the ~40 unnamed builtins (case bodies now
-decompiled in `pseudocode`; ids 46–140 at handlers 0x1F36–0x2C9E); 0x4A and
-the `0x8000`-flagged UID array blocks; S_/A_ ordinal meanings (needs
-JUNGS01/JUNGA01 internal analysis); and the loader's descriptor-table
-construction from slot-5 bytes (needed to walk big streams fully).
+Named from pseudocode (in `stream_builtins`): 46 = random(min,max), 98 =
+abs, 135/136 = min/max, 110/130 = boolean-global setters, 105/129 =
+current-object get/swap on the `0x14E2`-family globals, 118 = string copy.
+
+**Control flow, unified model** (`0xDA4D` stub-tail family): the executor's
+consumed-size IS the branch mechanism. `0x25` = relative JMP (operand =
+distance), `0x4D`/`0x4F` = if (handler returns size@+4 taken / skip@+2 not
+taken), `0x2B` = switch-on-uid (header `{uid, table_ofs, default_dist,
+count}`, per-case RPN guard pool between header and 6-byte-entry match
+table, matched entry word = branch distance), `0x2C` = end. RecordSize's
+static values are the fall-through sizes — a full static listing of the big
+streams therefore needs a branch-following disassembler (linear scan covers
+CRED/JUNGLE ~90% but only the head of minigame streams, which continue with
+bare RPN pools and `0x4A` uid-collection blocks).
+
+**Descriptor build found** (scene-load cluster, `0xCC82` loop):
+RESCOUNTRESOURCES → allocate up to 2 banks × 0x1FBD × 8-byte zero-initialized
+descriptors at `DS:0x10A4` — one per .BIN resource; **handle = resource
+index**, descriptors filled lazily on first load.
+
+Still open: remaining quiet builtins (pseudocode in DB); who populates the
+external-function table (`DS:0xE4C`, 6-byte entries — only reader `0x2CF0`
+references it in code, so it's written via a pointer, likely EXTERNALCALL
+registration); branch-following stream disassembler; uid→handle binding
+records; S_/A_ ordinal meanings (JUNGS01/JUNGA01 internals).
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 
