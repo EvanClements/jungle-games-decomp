@@ -21,22 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from schema import connect
-
-
-def get_file_id(con, path: Path) -> int:
-    rows = con.execute(
-        "SELECT file_id, sha256 FROM files WHERE path = ? ORDER BY parsed_at DESC LIMIT 1",
-        [str(path)],
-    ).fetchall()
-    if not rows:
-        print(
-            f"ERROR: {path} has no entry in `files` table. "
-            f"Run 1_parse_to_db.py on it first.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    return rows[0][0]
+from schema import connect, get_file_id, rz, upsert_pseudocode
 
 
 def check_rizin_available() -> None:
@@ -62,21 +47,17 @@ def get_seed_addresses(con, file_id) -> list[int]:
     return [r[0] for r in rows]
 
 
-def build_rizin_script(binary: Path, seed_addrs: list[int], bits: int,
-                        funcs_json: Path, pseudo_dir: Path) -> str:
+def build_rizin_script(seed_addrs: list[int], bits: int, funcs_json: Path) -> str:
     """
     Build a single Rizin command string that:
       1. Seeds function starts at every known entry point (af @ addr)
       2. Runs aaa exactly once
       3. Dumps the function list as JSON
-      4. Iterates every discovered function, writing pdg output to its own file
 
     Doing this as ONE rizin invocation avoids re-running aaa per function,
     which is the slow, naive approach.
     """
-    pseudo_dir.mkdir(parents=True, exist_ok=True)
-
-    cmds = [f"e asm.arch=x86", f"e asm.bits={bits}", "e bin.relocs.apply=true"]
+    cmds = ["e asm.arch=x86", f"e asm.bits={bits}", "e bin.relocs.apply=true"]
 
     # Seed known entry points BEFORE aaa so auto-analysis has ground truth
     # to build outward from -- this matters a lot on segmented 16-bit code
@@ -87,10 +68,9 @@ def build_rizin_script(binary: Path, seed_addrs: list[int], bits: int,
     cmds.append("aaa")
     cmds.append(f"aflj > {funcs_json}")  # JSON function list, written to disk
 
-    # NOTE: the per-function pdg loop is generated dynamically in Python
-    # (see run_pipeline below) once we know the actual function addresses,
-    # since Rizin's own scripting can't easily loop over `afl` output and
-    # redirect each to a separate file in pure r2-command syntax.
+    # NOTE: the per-function pdg loop happens afterwards in main() via
+    # decompile_one_function, since Rizin's own scripting can't easily loop
+    # over `afl` output in pure r2-command syntax.
     return ";\n".join(cmds)
 
 
@@ -126,18 +106,13 @@ def decompile_one_function(binary: Path, addr: int, bits: int) -> tuple[str, str
         f"af @ 0x{addr:x}; "
         f"pdg @ 0x{addr:x}"
     )
-    try:
-        result = subprocess.run(
-            ["rizin", "-q", "-c", script, str(binary)],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        if result.returncode != 0 or not result.stdout.strip():
-            return "failed", result.stderr.strip() or "empty output"
-        return "ok", result.stdout
-    except subprocess.TimeoutExpired:
-        return "failed", "timeout after 60s"
+    rc, out, err = rz(binary, script)
+    if rc != 0 or not out.strip():
+        reason = err.strip() or "empty output"
+        if rc < 0 and rc != -99:
+            reason = f"rizin died (signal {-rc}): {reason}"
+        return "failed", reason
+    return "ok", out
 
 
 def main():
@@ -158,16 +133,19 @@ def main():
 
     con = connect(args.db)
     file_id = get_file_id(con, args.binary)
+    if file_id is None:
+        print(f"ERROR: {args.binary} has no entry in `files` table. "
+              f"Run 1_parse_to_db.py on it first.", file=sys.stderr)
+        sys.exit(1)
 
     seed_addrs = get_seed_addresses(con, file_id)
     print(f"[*] {len(seed_addrs)} seed addresses pulled from Kaitai-parsed entry table")
 
     args.workdir.mkdir(parents=True, exist_ok=True)
     funcs_json = args.workdir / "functions.json"
-    pseudo_dir = args.workdir / "pseudocode"
 
     print("[*] Running single Rizin pass: seeding + aaa + function list export ...")
-    script = build_rizin_script(args.binary, seed_addrs, args.bits, funcs_json, pseudo_dir)
+    script = build_rizin_script(seed_addrs, args.bits, funcs_json)
     run_rizin(args.binary, script)
 
     functions = get_function_list(funcs_json)
@@ -216,28 +194,10 @@ def main():
 
         if status == "ok":
             ok_count += 1
-            con.execute(
-                """
-                INSERT INTO pseudocode (file_id, address, status, code, error)
-                VALUES (?, ?, 'ok', ?, NULL)
-                ON CONFLICT (file_id, address) DO UPDATE SET
-                    status = 'ok', code = excluded.code, error = NULL,
-                    decompiled_at = current_localtimestamp()
-                """,
-                [file_id, addr_hex, output],
-            )
+            upsert_pseudocode(con, file_id, addr_hex, "ok", code=output)
         else:
             fail_count += 1
-            con.execute(
-                """
-                INSERT INTO pseudocode (file_id, address, status, code, error)
-                VALUES (?, ?, 'failed', NULL, ?)
-                ON CONFLICT (file_id, address) DO UPDATE SET
-                    status = 'failed', code = NULL, error = excluded.error,
-                    decompiled_at = current_localtimestamp()
-                """,
-                [file_id, addr_hex, output],
-            )
+            upsert_pseudocode(con, file_id, addr_hex, "failed", error=output)
 
         if i % 25 == 0 or i == len(functions):
             print(f"    ... {i}/{len(functions)}  (ok={ok_count} failed={fail_count})")

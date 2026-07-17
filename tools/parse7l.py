@@ -237,6 +237,20 @@ def record_size(s, i):
     return RECORD_SIZES.get(tag, 0)
 
 
+def chain_step_size(s, i, tag):
+    """Bytes to advance when walking a chain of records linearly. Branching
+    compound records step by their fall-through distance (0x4D/0x4F if:
+    length at +4; 0x26 if-compare and 0x2B switch: 10), everything else by
+    the engine's RecordSize. Returns 0 when the size can't be determined."""
+    if tag in (0x4D, 0x4F):
+        if i + 6 > len(s):
+            return 0
+        return struct.unpack_from("<H", s, i + 4)[0]
+    if tag in (0x26, 0x2B):
+        return 10
+    return record_size(s, i)
+
+
 def plausible_record(s, i, depth=3):
     """True if `depth` consecutive records with valid tags/sizes start at i
     (or the chain hits a clean terminator / end of stream)."""
@@ -250,18 +264,7 @@ def plausible_record(s, i, depth=3):
             return False
         if tag in (0x2C, 0x00):
             return True
-        if tag == 0x25:
-            sz = 4
-        elif tag in (0x4D, 0x4F):
-            if i + 6 > len(s):
-                return False
-            sz = struct.unpack_from("<H", s, i + 4)[0]
-        elif tag == 0x26:                 # IF-compare: fall-through size 10
-            sz = 10
-        elif tag == 0x2B:
-            sz = 10
-        else:
-            sz = record_size(s, i)
+        sz = chain_step_size(s, i, tag)
         if sz < 2 or i + sz > len(s):
             return False
         i += sz
@@ -284,16 +287,7 @@ def is_graze(s, i, min_records=5, max_records=12):
             return n < min_records and 0x8A <= (tag >> 8) <= 0x8C
         if tag in (0x2C, 0x00):
             return False
-        if tag == 0x25:
-            sz = 4
-        elif tag in (0x4D, 0x4F):
-            if i + 6 > len(s):
-                return False
-            sz = struct.unpack_from("<H", s, i + 4)[0]
-        elif tag in (0x26, 0x2B):
-            sz = 10
-        else:
-            sz = record_size(s, i)
+        sz = chain_step_size(s, i, tag)
         if sz < 2 or i + sz > len(s):
             return False
         n += 1

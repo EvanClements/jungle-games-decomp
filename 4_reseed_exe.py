@@ -29,24 +29,10 @@ Usage:
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 
-from schema import connect
-
-
-def rz(binary: Path, script: str, timeout: int = 60) -> tuple[int, str, str]:
-    """One fresh rizin invocation; returns (returncode, stdout, stderr).
-    Negative returncode = killed by signal (rz-ghidra segfaults happen)."""
-    try:
-        r = subprocess.run(
-            ["rizin", "-q", "-c", script, str(binary)],
-            capture_output=True, text=True, timeout=timeout,
-        )
-        return r.returncode, r.stdout, r.stderr
-    except subprocess.TimeoutExpired:
-        return -99, "", f"timeout after {timeout}s"
+from schema import connect, get_file_id, rz, upsert_pseudocode
 
 
 def analyze_one(binary: Path, addr: int, bits: int, max_size: int):
@@ -121,15 +107,11 @@ def main():
     args = ap.parse_args()
 
     con = connect(args.db)
-    row = con.execute(
-        "SELECT file_id FROM files WHERE path = ? ORDER BY parsed_at DESC LIMIT 1",
-        [str(args.binary)],
-    ).fetchone()
-    if not row:
+    file_id = get_file_id(con, args.binary)
+    if file_id is None:
         print(f"ERROR: {args.binary} not in `files` — run 1_parse_to_db.py first",
               file=sys.stderr)
         sys.exit(1)
-    file_id = row[0]
 
     seeds = args.seeds if args.seeds else default_seeds(con, file_id)
     if not seeds:
@@ -167,17 +149,10 @@ def main():
             """,
             [file_id, hex(addr), f"fcn.{addr:08x}", res["size"], res["nbbs"]],
         )
-        con.execute(
-            """
-            INSERT INTO pseudocode (file_id, address, status, code, error)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (file_id, address) DO UPDATE SET
-                status = excluded.status, code = excluded.code,
-                error = excluded.error, decompiled_at = current_localtimestamp()
-            """,
-            [file_id, hex(addr), res["pseudo_status"],
-             res["pseudo_text"] if res["ok"] else None,
-             None if res["ok"] else res["pseudo_text"]],
+        upsert_pseudocode(
+            con, file_id, hex(addr), res["pseudo_status"],
+            code=res["pseudo_text"] if res["ok"] else None,
+            error=None if res["ok"] else res["pseudo_text"],
         )
         ok += res["ok"]
         failed += not res["ok"]
