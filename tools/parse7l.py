@@ -172,12 +172,20 @@ def decode_expr(b):
         elif t == 0x08:
             out.append("=")
             i += 1
-        elif t in (0x0C, 0x0D):
-            # fn id is the stack value below the argc arguments; the first
-            # operand word is unused by the dispatcher (0x2CB4)
+        elif t == 0x0C:
+            # fn id = stack value below the argc args: 0x1B..0x8C = engine
+            # builtin (0x1E32), > 0x8C = external table (0x2CF0). First
+            # operand word unused by the dispatcher (0x2CB4).
             _, argc = struct.unpack_from("<HH", b, i + 1)
-            out.append(f"{'callfn' if t == 0x0C else 'callext'}"
-                       f"(argc={argc})")
+            out.append(f"callfn(argc={argc})")
+            i += 5
+        elif t == 0x0D:
+            # call script-defined function (0x2D3E): pushes a locals frame
+            # of frame_size words (locals = uid range 0x13FE..0x159E),
+            # copies argc args in, runs the callee sub-stream; tag 0x59's
+            # store to DS:0x40AE is the return value.
+            frame, argc = struct.unpack_from("<HH", b, i + 1)
+            out.append(f"callscript(frame={frame},argc={argc})")
             i += 5
         elif t in (0x25, 0x26):
             skip = struct.unpack_from("<H", b, i + 1)[0]

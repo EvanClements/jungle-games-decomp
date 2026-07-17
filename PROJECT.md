@@ -261,10 +261,35 @@ This answers the roadmap's open question: JUNGLE.EXE embeds a full script VM
 (7th Level's authoring runtime); minigame logic is data-driven script, not
 native C.
 
-Still open: the remaining `unknown` tags in `stream_tag_ops`; the 114
-builtin functions in `0x1E32` (map id → behavior — big win for the rewrite);
-0x4A and the `0x8000`-flagged UID array blocks; S_/A_ ordinal meanings
-(needs JUNGS01/JUNGA01 internal analysis); and the loader's descriptor-table
+### Script functions, builtins, and calling convention (decoded 2026-07-16)
+
+Three call namespaces behind the two call tokens:
+
+- **Token 0x0C, id 0x1B–0x8C → engine builtins** (`0x1E32`, table at file
+  `0x1E52`, ids offset by −0x1B; 52 distinct bodies for 114 ids, the rest
+  return-only). Fingerprinted table in DB **`stream_builtins`**: math ops
+  map 1:1 onto JUNGU01 exports (49=GETANGLE, 65/66=COS/SIN, 124=COLLIDE,
+  126=DISTANCE, 127=REFLECTANGLE, 128=SQUAREROOT, 133=GETQUADRANT), string
+  ops on KERNEL.88/90 (lstrcpy/lstrlen family), sprite/audio ops on
+  S_xxx/A_xxx. Hot in shipped scripts: 108 (S_072), 109, 112 (A_025),
+  68 (S_063), 90 (S_067+create).
+- **Token 0x0C, id > 0x8C → external-function table** (`0x2CF0`): 6-byte
+  stride entries in DS — the EXTERNALCALL/DLL bridge.
+- **Token 0x0D → script-defined functions** (`0x2D3E`), full calling
+  convention: operand `{u16 frame_size, u16 argc}`; pushes a locals frame
+  (`DS:0x10AC -= frame_size*2`), copies argc args from the expr stack into
+  locals, zeroes `DS:0x40AE`, runs the callee's record sub-stream
+  (`0xE1C2`), pushes `[0x40AE]` as the call result, pops the frame.
+  Corollaries: **uid range 0x13FE–0x159E = frame-pointer-relative locals /
+  parameters** (that's why the 0x27FC table is indexed off `[0x10AC]`), and
+  **tag 0x59's store to 0x40AE is the `return` statement**. Function
+  handles are first-class values — scripts do `v = builtin_140(...)` then
+  call through the variable.
+
+Still open: semantics of the ~40 unnamed builtins (case bodies now
+decompiled in `pseudocode`; ids 46–140 at handlers 0x1F36–0x2C9E); 0x4A and
+the `0x8000`-flagged UID array blocks; S_/A_ ordinal meanings (needs
+JUNGS01/JUNGA01 internal analysis); and the loader's descriptor-table
 construction from slot-5 bytes (needed to walk big streams fully).
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
