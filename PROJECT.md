@@ -459,8 +459,12 @@ Use this as the starting point for Phase 1 instead of re-deriving.
       script/scene dispatch
 - [ ] Identify how the player loads and interprets `.BIN` content (keys: file I/O
       calls, `7L` magic checks)
-- [ ] Decide matching-decomp depth: full matching source vs. behavioral reference
-      only (matching gives certainty; behavioral is faster to a playable port)
+- [x] Decide matching-decomp depth: **behavioral reference** (decided
+      2026-07-17). Rationale: the game logic is data-driven script, so
+      correctness lives in VM/builtin/library behavior verified side-by-side
+      against the original, not in instruction-level matching. Corollary:
+      pinning medium vs large memory model is moot; the period toolchain is
+      kept for verification experiments only.
 
 ### Phase 2 — Content formats (can run in parallel with Phase 1)
 

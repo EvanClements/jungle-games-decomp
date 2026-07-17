@@ -96,6 +96,9 @@ the quick status board. Dates are completion dates.
       side-by-side verification vs original
 
 ### Decisions / housekeeping
-- [ ] Matching-decomp depth: full matching source vs behavioral reference
-      (script-VM discovery favors behavioral)
-- [ ] Pin medium vs large memory model (only matters for matching builds)
+- [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
+      script-VM discovery favors it — game logic is data-driven script, so
+      correctness = VM/builtin behavior + side-by-side verification, not
+      instruction-level matching)
+- [x] Medium vs large memory model: moot under behavioral decision; period
+      toolchain kept only for verification experiments
