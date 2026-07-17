@@ -330,10 +330,17 @@ consequence: only the 114 builtins need reimplementing. (Likely target of
 GetProcAddress when used: JUNGLE.EXE's own generic `RT_001`–`RT_040`
 exports.)
 
-Still open: remaining quiet builtins (pseudocode in DB); uid→handle binding
-record details (0x3B/0x3C helper quartet `0xB9FA/0xBA7A/0xBAF2/0xBB7A`
-associate uid ↔ `0x8000`-flagged resource numbers); S_/A_ ordinal meanings
-(JUNGS01/JUNGA01 internals).
+**uid→handle binding: SOLVED** (2026-07-16). The 0x3B/0x3C records are
+object-variable *definitions*: handler `0xBC48` dispatches by subtype to the
+quartet `0xB9FA/0xBA7A/0xBAF2/0xBB7A`, each of which creates/loads an object
+from the record's `0x8000`-flagged resource numbers (name buffer `DS:0xCE4`)
+and writes the returned handle into the uid's slot in the `0x151E`/`0x27FC`
+variable tables. Complete uid lifecycle: bind record defines `v_uid` =
+object handle → scripts read it (token 0x02), call builtins on it, assign
+over it; locals (0x13FE+) are frame-relative.
+
+Still open: remaining quiet builtins (pseudocode in DB); S_/A_ ordinal
+meanings (JUNGS01/JUNGA01 internals); ~2% disassembler resync noise.
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 
