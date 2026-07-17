@@ -1,6 +1,7 @@
 # Jungle Games Decompilation — Project Notes
 
 *Living document. Update as findings land. Started 2026-07-06.*
+*Quick status board / checklist: see TODO.md.*
 
 ## What this is
 
