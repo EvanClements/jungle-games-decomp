@@ -317,10 +317,22 @@ reported per file). Listings show real program structure, e.g. BUGD:
 common merge, if/else chains over `arr[]` state, `callscript(frame,argc)`
 calls.
 
-Still open: remaining quiet builtins (pseudocode in DB); who populates the
-external-function table (`DS:0xE4C`, 6-byte entries — only reader `0x2CF0`
-references it in code, so it's written via a pointer, likely EXTERNALCALL
-registration); uid→handle binding records; S_/A_ ordinal meanings
+**External-function bridge: CLOSED, unused in this title** (2026-07-16).
+Registration found at `0x633F`: `RESLOADKEYRESOURCE(resfile, key=10, &size)`
+loads a NUL-separated name list, then a loop `GetProcAddress`-resolves each
+name into 6-byte `{flag(name[0]!='_'), off, seg}` entries at `DS:0xE48`
+(reader `0x2CF0`, external id `0x8D+k` → entry k; a `{0x151E, DS}` globals-
+base context struct is prepared for callees). The loop is size-guarded and
+**key resource 10 is absent from all 12 shipped .BINs** (whole-file scans:
+the only identifier lists anywhere are the slot-4 WIN.INI name tables), and
+the corrected usage scan shows every real `callfn` id ≤ 0x8C. Rewrite
+consequence: only the 114 builtins need reimplementing. (Likely target of
+GetProcAddress when used: JUNGLE.EXE's own generic `RT_001`–`RT_040`
+exports.)
+
+Still open: remaining quiet builtins (pseudocode in DB); uid→handle binding
+record details (0x3B/0x3C helper quartet `0xB9FA/0xBA7A/0xBAF2/0xBB7A`
+associate uid ↔ `0x8000`-flagged resource numbers); S_/A_ ordinal meanings
 (JUNGS01/JUNGA01 internals).
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
