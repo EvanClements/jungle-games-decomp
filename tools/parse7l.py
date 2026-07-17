@@ -117,7 +117,8 @@ for _tags, _sz in [
 # subsystem/meaning. S_/A_ = JUNGS01 (sprite) / JUNGA01 (audio) ordinals.
 TAG_LABELS = {
     0x00: "end-block", 0x01: "op1-var", 0x02: "CREATE-obj", 0x03: "DESTROY-obj",
-    0x05: "sprite", 0x08: "audio", 0x09: "audio", 0x0A: "sprite", 0x0B: "sprite",
+    0x05: "sprite", 0x08: "audio", 0x09: "audio",
+    0x0A: "fade-in", 0x0B: "fade-out",
     0x0D: "cond-5aac", 0x0E: "audio", 0x0F: "audio", 0x12: "audio-file",
     0x13: "timer", 0x19: "sprite", 0x1C: "sprite", 0x1D: "set-g14e6",
     0x21: "debugstr", 0x23: "set-g14e8", 0x24: "sprite", 0x27: "sprite",
