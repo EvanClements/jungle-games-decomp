@@ -15,10 +15,12 @@ Directories `JUNGLE/` (shipped game), `MS/` (period MSVC toolchains), and `borla
 **1. NE binary pipeline** (repo root) — parses the 5 game binaries (JUNGLE.EXE + JUNGU01/A01/S01/R01.DLL) into `ne_analysis.duckdb`:
 
 - `win_ne.ksy` → Kaitai spec for the Win16 NE format; compiled to `win_ne.py` with `kaitai-struct-compiler --target python --outdir . win_ne.ksy` (rerun after editing the .ksy)
-- `schema.py` → shared DuckDB schema (tables: files, segments, resources, exports, entry_points, functions, pseudocode)
+- `schema.py` → shared DuckDB schema (tables: files, segments, resources, exports, entry_points, functions, relocations, pseudocode) + helpers shared across stages (`get_file_id`, `upsert_pseudocode`, `rz` rizin runner)
 - `1_parse_to_db.py FILE --db ne_analysis.duckdb` → structural facts via Kaitai (upserts on path+hash; safe to re-run)
 - `2_seed_and_decompile.py FILE --db ne_analysis.duckdb` → seeds Rizin with entry points from the DB, runs `aaa` once, batch-decompiles with rz-ghidra `pdg` (slow step)
 - `3_review.py --db ne_analysis.duckdb --summary|--export-csv DIR`
+- `4_reseed_exe.py FILE --db ne_analysis.duckdb` → recovers functions that `aaa` merged into mega-blobs (JUNGLE.EXE) via a per-address function-local analysis worklist
+- `5_relocs_to_db.py FILES... --db ne_analysis.duckdb` → expands NE relocation chains into `relocations` (inter-DLL call graph, far-call seeds)
 - `ne_tui.py` → Textual TUI browser (`uv run ne_tui.py --db ne_analysis.duckdb`); self-contained, inlines its own schema copy
 - `rizin_work/` → exported functions.json and pseudocode from prior sessions
 

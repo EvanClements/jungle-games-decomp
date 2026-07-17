@@ -1,11 +1,16 @@
 """
-schema.py — DuckDB schema shared by all pipeline stages.
+schema.py — DuckDB schema and helpers shared by all pipeline stages.
 
 Centralizing the schema here means stage 1 and stage 2 can't drift apart on
 column names/types, and you only need to bump the schema in one place if you
 extend the pipeline later (e.g. adding a table for your .BIN resource blobs
-once you write a Kaitai spec for those).
+once you write a Kaitai spec for those). The numbered stage scripts can't
+import from each other (module names start with a digit), so cross-stage
+helpers live here too.
 """
+
+import subprocess
+from pathlib import Path
 
 import duckdb
 
@@ -131,6 +136,45 @@ def create_schema(con: duckdb.DuckDBPyConnection) -> None:
             PRIMARY KEY (file_id, address)
         )
     """)
+
+
+def get_file_id(con: duckdb.DuckDBPyConnection, path) -> int | None:
+    """file_id of the most recent `files` row for path, or None if the
+    binary hasn't been through 1_parse_to_db.py yet."""
+    row = con.execute(
+        "SELECT file_id FROM files WHERE path = ? ORDER BY parsed_at DESC LIMIT 1",
+        [str(path)],
+    ).fetchone()
+    return row[0] if row else None
+
+
+def upsert_pseudocode(con, file_id: int, address: str, status: str,
+                      code: str | None = None, error: str | None = None) -> None:
+    """Insert or refresh one pseudocode row (status 'ok'/'failed'/'skipped')."""
+    con.execute(
+        """
+        INSERT INTO pseudocode (file_id, address, status, code, error)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (file_id, address) DO UPDATE SET
+            status = excluded.status, code = excluded.code,
+            error = excluded.error, decompiled_at = current_localtimestamp()
+        """,
+        [file_id, address, status, code, error],
+    )
+
+
+def rz(binary: Path, script: str, timeout: int = 60) -> tuple[int, str, str]:
+    """One fresh rizin invocation; returns (returncode, stdout, stderr).
+    Negative returncode = killed by signal (rz-ghidra segfaults happen);
+    -99 = timeout."""
+    try:
+        r = subprocess.run(
+            ["rizin", "-q", "-c", script, str(binary)],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        return r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        return -99, "", f"timeout after {timeout}s"
 
 
 # Predefined NE resource type IDs -> human-readable names (bit 15 set, low

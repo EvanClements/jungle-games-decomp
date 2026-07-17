@@ -75,9 +75,11 @@ def parse_palette(d, slots):
 # file offset 0xD478 ("RecordSize"): {u16 tag} first, then a per-tag rule.
 # Sizes below are TOTAL record bytes including the tag word. Tags absent
 # from this table return size 0 in the engine (its callers treat 0 as
-# "stop"): those records are compound/context-dependent (e.g. 0x59, 0x4A,
-# 0x4F own trailing data such as 0x8000-flagged UID arrays) and are consumed
-# by higher-level code, not by the linear RecordSize walk.
+# "stop"): either compound records whose length only their executor handler
+# computes (0x4C/0x4D/0x4F/0x59/0x2B/0x26, handled explicitly in
+# record_size/disassemble_stream) or the 25 unassigned/data-only tags
+# (0x33, 0x4A, 0x5A, 0x5B, 0x5F, 0x62-0x69, 0x6B-0x76) that never occur as
+# records in shipped streams (see stream_tag_ops).
 #
 # The stream is NOT one flat script: the engine partitions it into per-UID
 # sub-streams, each described by an 8-byte descriptor {far ptr, u16 len}
@@ -121,7 +123,8 @@ TAG_LABELS = {
     0x0A: "fade-in", 0x0B: "fade-out",
     0x0D: "cond-5aac", 0x0E: "audio", 0x0F: "audio", 0x12: "audio-file",
     0x13: "timer", 0x19: "sprite", 0x1C: "sprite", 0x1D: "set-g14e6",
-    0x21: "debugstr", 0x23: "set-g14e8", 0x24: "sprite", 0x27: "sprite",
+    0x21: "debugstr", 0x23: "set-g14e8", 0x24: "sprite", 0x26: "IF-cmp",
+    0x27: "sprite",
     0x28: "sprite", 0x2A: "sprite", 0x2C: "END", 0x2D: "NOP", 0x2F: "window",
     0x31: "getangle", 0x32: "math", 0x34: "file", 0x37: "sprite",
     0x38: "alloc", 0x3B: "bind-res", 0x3C: "bind-res", 0x3E: "intersect",
@@ -209,24 +212,43 @@ def decode_expr(b):
 def record_size(s, i):
     """Total size of the record at s[i:], per the engine's RecordSize.
     Returns 0 for tags the engine also reports as 0 (compound/unknown)."""
+    if i + 2 > len(s):
+        return 0
     tag = struct.unpack_from("<H", s, i)[0]
-    if tag == 0x01:                       # variable: (byte[5] + 3) * 2
-        return (s[i + 5] + 3) * 2
-    if tag == 0x4C:                       # u16 total length at +2
-        return struct.unpack_from("<H", s, i + 2)[0]
-    if tag == 0x4D:                       # u16 total length at +4
-        return struct.unpack_from("<H", s, i + 4)[0]
-    if tag == 0x4E:                       # scene-linkage; u16 total at +6 (empirical)
-        return struct.unpack_from("<H", s, i + 6)[0]
-    if tag == 0x4F:                       # if-variant: {skip@+2, size@+4, expr}
-        return struct.unpack_from("<H", s, i + 4)[0]
-    if tag == 0x59:                       # expression statement {size@+2, RPN}
-        return struct.unpack_from("<H", s, i + 2)[0]
-    if tag == 0x2B:                       # switch-on-uid: match table at +[+4],
-        tbl = struct.unpack_from("<H", s, i + 4)[0]     # count byte at +8,
-        cnt = s[i + 8]                                  # 6-byte entries
-        return tbl + 2 + cnt * 6
+    try:
+        if tag == 0x01:                   # variable: (byte[5] + 3) * 2
+            return (s[i + 5] + 3) * 2
+        if tag == 0x4C:                   # u16 total length at +2
+            return struct.unpack_from("<H", s, i + 2)[0]
+        if tag == 0x4D:                   # u16 total length at +4
+            return struct.unpack_from("<H", s, i + 4)[0]
+        if tag == 0x4E:                   # scene-linkage; u16 total at +6 (empirical)
+            return struct.unpack_from("<H", s, i + 6)[0]
+        if tag == 0x4F:                   # if-variant: {skip@+2, size@+4, expr}
+            return struct.unpack_from("<H", s, i + 4)[0]
+        if tag == 0x59:                   # expression statement {size@+2, RPN}
+            return struct.unpack_from("<H", s, i + 2)[0]
+        if tag == 0x2B:                   # switch-on-uid: match table at +[+4],
+            tbl = struct.unpack_from("<H", s, i + 4)[0]  # count byte at +8,
+            cnt = s[i + 8]                               # 6-byte entries
+            return tbl + 2 + cnt * 6
+    except (IndexError, struct.error):    # size field past end of stream
+        return 0
     return RECORD_SIZES.get(tag, 0)
+
+
+def chain_step_size(s, i, tag):
+    """Bytes to advance when walking a chain of records linearly. Branching
+    compound records step by their fall-through distance (0x4D/0x4F if:
+    length at +4; 0x26 if-compare and 0x2B switch: 10), everything else by
+    the engine's RecordSize. Returns 0 when the size can't be determined."""
+    if tag in (0x4D, 0x4F):
+        if i + 6 > len(s):
+            return 0
+        return struct.unpack_from("<H", s, i + 4)[0]
+    if tag in (0x26, 0x2B):
+        return 10
+    return record_size(s, i)
 
 
 def plausible_record(s, i, depth=3):
@@ -242,28 +264,44 @@ def plausible_record(s, i, depth=3):
             return False
         if tag in (0x2C, 0x00):
             return True
-        if tag == 0x25:
-            sz = 4
-        elif tag in (0x4D, 0x4F):
-            if i + 6 > len(s):
-                return False
-            sz = struct.unpack_from("<H", s, i + 4)[0]
-        elif tag == 0x2B:
-            sz = 10
-        else:
-            sz = record_size(s, i)
+        sz = chain_step_size(s, i, tag)
         if sz < 2 or i + sz > len(s):
             return False
         i += sz
     return True
 
 
+def is_graze(s, i, min_records=5, max_records=12):
+    """True if the record chain starting at i dies ON a word with a
+    uid-array high byte (0x8A-0x8C) before producing min_records records —
+    the classic resync graze: a misaligned start inside a uid array parses
+    a few fake records, then the walk stops on a bare 0x8Bxx word. Chains
+    that reach a clean terminator (0x2C/0x00), keep parsing, or produce
+    enough records before dying are not grazes."""
+    n = 0
+    for _ in range(max_records):
+        if i + 2 > len(s):
+            return False
+        tag = struct.unpack_from("<H", s, i)[0]
+        if tag > 0x77:
+            return n < min_records and 0x8A <= (tag >> 8) <= 0x8C
+        if tag in (0x2C, 0x00):
+            return False
+        sz = chain_step_size(s, i, tag)
+        if sz < 2 or i + sz > len(s):
+            return False
+        n += 1
+        i += sz
+    return False
+
+
 def find_resync(s, start):
     """Scan forward from `start` for the next offset where a plausible
-    record chain begins. Returns len(s) if none."""
+    record chain begins. Returns len(s) if none. Candidates whose chain
+    grazes a uid array (see is_graze) are skipped."""
     i = start
     while i + 2 <= len(s):
-        if plausible_record(s, i, depth=4):
+        if plausible_record(s, i, depth=4) and not is_graze(s, i):
             return i
         i += 1
     return len(s)
@@ -297,14 +335,33 @@ def disassemble_stream(s, entries=(0,)):
             succ = [i + struct.unpack_from("<H", s, i + 2)[0]]
             nxt = None                       # unconditional jump
         elif tag in (0x4D, 0x4F):
+            if i + 6 > len(s):
+                bad.append((i, tag))
+                continue
             skip = struct.unpack_from("<H", s, i + 2)[0]
             size = struct.unpack_from("<H", s, i + 4)[0]
             succ = [i + skip]
             nxt = i + size                   # condition-true arm
+        elif tag == 0x26:
+            # IF-compare {else_dist@+2, uidA@+4, uidB@+6, op@+8}: handler
+            # 0xA45C returns 10 if compare true, else else_dist.
+            if i + 10 > len(s):
+                bad.append((i, tag))
+                continue
+            skip = struct.unpack_from("<H", s, i + 2)[0]
+            size = 10
+            succ = [i + skip]
+            nxt = i + 10                     # compare-true arm
         elif tag == 0x2B:
+            if i + 10 > len(s):
+                bad.append((i, tag))
+                continue
             tbl = struct.unpack_from("<H", s, i + 4)[0]
             dflt = struct.unpack_from("<H", s, i + 6)[0]
             cnt = s[i + 8]
+            if i + tbl + 4 + 6 * cnt > len(s):
+                bad.append((i, tag))
+                continue
             size = 10
             nxt = i + 10                     # case body records
             succ = [i + dflt]
@@ -355,6 +412,21 @@ def cmd_dis(path, maxrecs=None):
     # regions (uid arrays, runtime-only-entered blocks) and re-traverse.
     entries = [0]
     tried = set()
+
+    def next_candidate(pos, limit, records):
+        # First fresh plausible start in [pos, limit); skips candidates
+        # already tried (e.g. starts inside data regions that yield no
+        # record) instead of stalling the whole scan on them.
+        while pos < limit:
+            cand = find_resync(s, pos)
+            if cand >= limit:
+                return None
+            if cand in records or cand in tried:
+                pos = cand + 1
+                continue
+            return cand
+        return None
+
     for _ in range(2000):
         records, data_regions, bad = disassemble_stream(s, entries)
         ivals = sorted([(i, i + sz) for i, (t, sz, _) in records.items()] +
@@ -362,15 +434,12 @@ def cmd_dis(path, maxrecs=None):
         pos, nxt = 0, None
         for a, b in ivals:
             if a > pos + 1:
-                cand = find_resync(s, pos)
-                if cand < a and cand not in records and cand not in tried:
-                    nxt = cand
+                nxt = next_candidate(pos, a, records)
+                if nxt is not None:
                     break
             pos = max(pos, b)
         if nxt is None:
-            cand = find_resync(s, pos)
-            if cand < len(s) and cand not in records and cand not in tried:
-                nxt = cand
+            nxt = next_candidate(pos, len(s), records)
         if nxt is None:
             break
         tried.add(nxt)
@@ -395,6 +464,10 @@ def cmd_dis(path, maxrecs=None):
             det = decode_expr(body[4:])
         elif tag in (0x4D, 0x4F):
             det = (f"expr[{decode_expr(body[6:])}] else goto L_{succ[0]:04x}")
+        elif tag == 0x26:
+            uid_a, uid_b = struct.unpack_from("<HH", body, 4)
+            det = (f"cmp v{uid_a:04x} op{body[8]:02x} v{uid_b:04x}"
+                   f" else goto L_{succ[0]:04x}")
         elif tag == 0x25:
             det = f"goto L_{succ[0]:04x}"
         elif tag == 0x2B:

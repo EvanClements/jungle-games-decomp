@@ -22,7 +22,7 @@ import struct
 import sys
 from pathlib import Path
 
-from schema import connect
+from schema import connect, get_file_id
 
 SOURCE_TYPES = {0: "lobyte", 2: "segment", 3: "far_addr", 5: "offset"}
 TARGET_KINDS = {0: "internal_ref", 1: "import_ordinal", 2: "import_name", 3: "osfixup"}
@@ -119,14 +119,10 @@ def process(con, path: Path):
     _, h = parse_ne(data)
     modules = read_module_names(data, h)
 
-    row = con.execute(
-        "SELECT file_id FROM files WHERE path = ? ORDER BY parsed_at DESC LIMIT 1",
-        [str(path)],
-    ).fetchone()
-    if not row:
+    file_id = get_file_id(con, path)
+    if file_id is None:
         print(f"  SKIP {path}: not in `files` table (run 1_parse_to_db.py first)")
         return
-    file_id = row[0]
 
     rows = []
     for seg in range(1, h["num_segments"] + 1):

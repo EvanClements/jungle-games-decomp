@@ -29,20 +29,13 @@ import sys
 import zlib
 from pathlib import Path
 
-HEAP_BASE = 0x110
+from parse7l import HEAP_BASE, parse_header, parse_index, parse_palette
 
 
 def read_container(path):
     d = Path(path).read_bytes()
-    assert d[:2] == b"7L", "not a 7L container"
-    slots = [struct.unpack_from("<II", d, 0xBE + 8 * i) for i in range(9)]
-    idx_off, idx_size = slots[0]
-    recs = [struct.unpack_from("<HII", d, idx_off + 10 * i)
-            for i in range(idx_size // 10)]
-    pal_off, pal_size = slots[6]
-    pal = [tuple(d[pal_off + 4 * i:pal_off + 4 * i + 3])
-           for i in range(pal_size // 4)]
-    return d, recs, pal
+    _, slots = parse_header(d)
+    return d, parse_index(d, slots), parse_palette(d, slots)
 
 
 def decode_row(data, width):
