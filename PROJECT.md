@@ -306,11 +306,22 @@ RESCOUNTRESOURCES → allocate up to 2 banks × 0x1FBD × 8-byte zero-initialize
 descriptors at `DS:0x10A4` — one per .BIN resource; **handle = resource
 index**, descriptors filled lazily on first load.
 
+**Branch-following disassembler** (`parse7l.py dis FILE.BIN`, 2026-07-16):
+recursive traversal following the real control flow (jmp/if/switch branch
+distances, block chaining through end-markers, resync scan across uid-array
+/ data regions with gap classification). Coverage on the shipped streams:
+63.9–98.6% per file (~37k records total; remaining gaps are uid arrays and
+runtime-only-entered blocks; ~2% of resync starts graze data and stop —
+reported per file). Listings show real program structure, e.g. BUGD:
+33-case `switch-uid` dispatching per-object `alloc` records that `goto` a
+common merge, if/else chains over `arr[]` state, `callscript(frame,argc)`
+calls.
+
 Still open: remaining quiet builtins (pseudocode in DB); who populates the
 external-function table (`DS:0xE4C`, 6-byte entries — only reader `0x2CF0`
 references it in code, so it's written via a pointer, likely EXTERNALCALL
-registration); branch-following stream disassembler; uid→handle binding
-records; S_/A_ ordinal meanings (JUNGS01/JUNGA01 internals).
+registration); uid→handle binding records; S_/A_ ordinal meanings
+(JUNGS01/JUNGA01 internals).
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 

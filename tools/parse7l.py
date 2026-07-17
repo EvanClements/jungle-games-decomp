@@ -228,6 +228,188 @@ def record_size(s, i):
     return RECORD_SIZES.get(tag, 0)
 
 
+def plausible_record(s, i, depth=3):
+    """True if `depth` consecutive records with valid tags/sizes start at i
+    (or the chain hits a clean terminator / end of stream)."""
+    for _ in range(depth):
+        if i == len(s):
+            return True
+        if i + 2 > len(s):
+            return False
+        tag = struct.unpack_from("<H", s, i)[0]
+        if tag > 0x77:
+            return False
+        if tag in (0x2C, 0x00):
+            return True
+        if tag == 0x25:
+            sz = 4
+        elif tag in (0x4D, 0x4F):
+            if i + 6 > len(s):
+                return False
+            sz = struct.unpack_from("<H", s, i + 4)[0]
+        elif tag == 0x2B:
+            sz = 10
+        else:
+            sz = record_size(s, i)
+        if sz < 2 or i + sz > len(s):
+            return False
+        i += sz
+    return True
+
+
+def find_resync(s, start):
+    """Scan forward from `start` for the next offset where a plausible
+    record chain begins. Returns len(s) if none."""
+    i = start
+    while i + 2 <= len(s):
+        if plausible_record(s, i, depth=4):
+            return i
+        i += 1
+    return len(s)
+
+
+def disassemble_stream(s, entries=(0,)):
+    """Branch-following disassembly of a directory/command stream.
+
+    Follows the engine's real control flow (consumed-size = branch
+    distance, all relative to the record start): 0x25 jmp, 0x4D/0x4F if
+    (both arms), 0x2B switch (fall-through body + every table distance),
+    0x2C / 0x00 terminate a path. Returns (records, data_regions, bad):
+      records:      {offset: (tag, size, [branch_targets])}
+      data_regions: [(start, end, kind)] — 0x2B match tables
+      bad:          [(offset, tag)] — walk stopped, unknown size
+    """
+    records, bad = {}, []
+    data_regions = []
+    work = list(entries)
+    while work:
+        i = work.pop()
+        if i in records or not (0 <= i and i + 2 <= len(s)):
+            continue
+        in_data = any(a <= i < b for a, b, _ in data_regions)
+        if in_data:
+            continue
+        tag = struct.unpack_from("<H", s, i)[0]
+        succ = []
+        if tag == 0x25:
+            size = 4
+            succ = [i + struct.unpack_from("<H", s, i + 2)[0]]
+            nxt = None                       # unconditional jump
+        elif tag in (0x4D, 0x4F):
+            skip = struct.unpack_from("<H", s, i + 2)[0]
+            size = struct.unpack_from("<H", s, i + 4)[0]
+            succ = [i + skip]
+            nxt = i + size                   # condition-true arm
+        elif tag == 0x2B:
+            tbl = struct.unpack_from("<H", s, i + 4)[0]
+            dflt = struct.unpack_from("<H", s, i + 6)[0]
+            cnt = s[i + 8]
+            size = 10
+            nxt = i + 10                     # case body records
+            succ = [i + dflt]
+            for k in range(cnt):
+                succ.append(i + struct.unpack_from(
+                    "<H", s, i + tbl + 4 + 6 * k)[0])
+            data_regions.append((i + tbl, i + tbl + 2 + 6 * cnt, "0x2B table"))
+        elif tag in (0x2C, 0x00):
+            # Path terminators, but blocks are laid out back-to-back:
+            # fall through iff the next bytes start a plausible record.
+            size = RECORD_SIZES[tag] if tag == 0x00 else 2
+            nxt = i + size
+            if not (nxt + 2 <= len(s) and plausible_record(s, nxt)):
+                nxt = None
+        else:
+            size = record_size(s, i)
+            if size < 2 or i + size > len(s):
+                bad.append((i, tag))
+                continue
+            nxt = i + size
+        records[i] = (tag, size, succ)
+        if nxt is not None and nxt <= len(s) - 2:
+            work.append(nxt)
+        work.extend(t for t in succ if 0 <= t <= len(s) - 2)
+    return records, data_regions, bad
+
+
+def classify_gap(s, a, b):
+    """Best-effort label for an unvisited byte range."""
+    chunk = s[a:b]
+    if not any(chunk):
+        return "zeros"
+    n = len(chunk) // 2
+    uidish = sum(1 for k in range(n)
+                 if 0x8A <= chunk[2 * k + 1] <= 0x8C or chunk[2 * k + 1] == 0)
+    if n and uidish / n > 0.8:
+        return "uid-array"
+    return "data/unreached"
+
+
+def cmd_dis(path, maxrecs=None):
+    d = Path(path).read_bytes()
+    _, slots = parse_header(d)
+    off, size = slots[5]
+    s = d[off:off + size]
+
+    # Iterate: traverse from known entries, then resync past unreachable
+    # regions (uid arrays, runtime-only-entered blocks) and re-traverse.
+    entries = [0]
+    tried = set()
+    for _ in range(2000):
+        records, data_regions, bad = disassemble_stream(s, entries)
+        ivals = sorted([(i, i + sz) for i, (t, sz, _) in records.items()] +
+                       [(a, b) for a, b, _ in data_regions])
+        pos, nxt = 0, None
+        for a, b in ivals:
+            if a > pos + 1:
+                cand = find_resync(s, pos)
+                if cand < a and cand not in records and cand not in tried:
+                    nxt = cand
+                    break
+            pos = max(pos, b)
+        if nxt is None:
+            cand = find_resync(s, pos)
+            if cand < len(s) and cand not in records and cand not in tried:
+                nxt = cand
+        if nxt is None:
+            break
+        tried.add(nxt)
+        entries.append(nxt)
+    targets = {t for _, (_, _, succ) in records.items() for t in succ}
+    shown = 0
+    prev_end = 0
+    covered = sum(sz for _, (t, sz, _) in records.items())
+    for i in sorted(records):
+        tag, sz, succ = records[i]
+        if i > prev_end:
+            kind = classify_gap(s, prev_end, i)
+            print(f"  ....gap {prev_end:#08x}..{i:#08x} ({i - prev_end} bytes, {kind})")
+        prev_end = max(prev_end, i + sz)
+        shown += 1
+        if maxrecs and shown > maxrecs:
+            continue
+        label = f"L_{i:04x}:" if i in targets else " " * 7
+        name = TAG_LABELS.get(tag, f"{tag:#04x}")
+        body = s[i:i + sz]
+        if tag in (0x4C, 0x59):
+            det = decode_expr(body[4:])
+        elif tag in (0x4D, 0x4F):
+            det = (f"expr[{decode_expr(body[6:])}] else goto L_{succ[0]:04x}")
+        elif tag == 0x25:
+            det = f"goto L_{succ[0]:04x}"
+        elif tag == 0x2B:
+            det = ("cases " + ", ".join(f"L_{t:04x}" for t in succ))
+        else:
+            det = body[2:26].hex(" ")
+        print(f"{label} +{i:#08x} {name:11s} {det}")
+    for a, b, kind in sorted(data_regions):
+        print(f"  [data {a:#08x}..{b:#08x} {kind}]")
+    for i, t in bad[:8]:
+        print(f"  !walk stopped at +{i:#x} tag {t:#x}")
+    n = len(s)
+    print(f"{path}: {len(records)} records, coverage {covered}/{n} "
+          f"({100 * covered / n:.1f}%), {len(bad)} stops")
+
+
 def walk_directory(d, slots):
     """Yield (stream_offset, tag, record_bytes) for the directory stream.
     Stops at the first size-0 (compound/unknown) tag."""
@@ -309,12 +491,15 @@ def cmd_extract(path, outdir):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("info", "extract", "dir"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("info", "extract", "dir", "dis"):
         print(f"usage: {sys.argv[0]} info FILE.BIN | extract FILE.BIN OUTDIR"
-              f" | dir FILE.BIN [MAXRECS]")
+              f" | dir FILE.BIN [MAXRECS] | dis FILE.BIN [MAXRECS]")
         return 1
     if sys.argv[1] == "info":
         cmd_info(sys.argv[2])
+    elif sys.argv[1] == "dis":
+        cmd_dis(sys.argv[2],
+                int(sys.argv[3]) if len(sys.argv) > 3 else None)
     elif sys.argv[1] == "dir":
         cmd_dir(sys.argv[2],
                 int(sys.argv[3]) if len(sys.argv) > 3 else 40)
