@@ -50,14 +50,21 @@ the quick status board. Dates are completion dates.
       `dll_export_notes` (sprite object system + audio channels);
       hot builtins mapped end-to-end (108 = show/hide, 112 = play, …)
 
-## Next steps
+### Script layer — loose ends (all 2026-07-17)
+- [x] All 114 builtin ids covered in `stream_builtins` (63 = return-only
+      stubs): 99/100 = indexOf, 116/117 = get/setchar, 57/58 = str(i)cmp,
+      47 = iskeydown, 101/102 = create/destroy type-15 object, 104 =
+      print-to-printer, 121/122/123 = x10000 fixed-point add/mul/div,
+      137 = input-device select (joystick/key), 139 = CD-drive getter
+- [x] Disassembler: graze filter (`is_graze`) + scan-stall fix; stops
+      412 -> 374, HIPP 86 -> 53; JUNGSCOR IndexError fixed (now 82.0%);
+      MAIN's old 74% shown to be ~15pt zero-padding fake coverage
+- [x] Tag 0x4A: uid-collection hypothesis DISPROVED — 0x4A is one of 25
+      unassigned/data-only tags (executor stop stub 0xDA28); all 119 tags
+      now have `stream_tag_ops` rows. Bonus: tag 0x26 = IF-compare on two
+      uid vars (handler 0xA45C), now followed by `dis`
 
-### Script layer — loose ends (small)
-- [ ] Name the ~30 remaining quiet builtins (pseudocode already in DB;
-      ids 99/100/116 = string ops, 104/117/121/122/123/137/139 unknown)
-- [ ] Reduce disassembler resync noise (~2% of starts graze 0x8Bxx uid
-      arrays — filter candidates near uid-run regions)
-- [ ] Confirm tag 0x4A layout (uid-collection hypothesis) + last unknown tags
+## Next steps
 
 ### Engine libraries (feeds the rewrite directly)
 - [ ] Sprite object struct: settle pos-vs-velocity word pairs

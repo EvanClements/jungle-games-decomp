@@ -355,8 +355,51 @@ is channel/event audio: **A_021 = is-playing**, **A_025 = play/trigger on
 active channel** (hot builtin 112), A_011/A_012 = per-object stop pair
 (wave/midi), A_017 = position query, A_026 = volume/param set.
 
-Still open: remaining quiet builtins (pseudocode in DB); deeper S_/A_
-internals (blit pipeline, channel structs); ~2% disassembler resync noise.
+**Script layer closed out (2026-07-17).** All 114 builtin ids now have
+`stream_builtins` rows (63 are return-only stubs — their 0x1E52 jump-table
+entries all point at the shared dispatcher exit seg2:0x1ACB). Newly named:
+47 = iskeydown (GetKeyState), 57/58 = strcmp/stricmp (USER.430/471), 99/100
+= indexOf(hay, needle, start) → offset or −1 (lstrlen + strstr helper
+seg4:0x718), 101/102 = create/destroy type-15 script object (the 0x787C /
+0x7698 dispatchers + descriptor clear), 104 = print(uid) — expands a type-1
+sprite and StretchDIBits it to a printer DC (StartDoc/StartPage/EndPage/
+EndDoc; unused in shipped scripts), 116/117 = getchar/setchar on string
+objects, 121/122/123 = ×10000 fixed-point ADD/MUL/DIV on a `{int,frac}`
+script-var pair (MSVC `__aFlmul/__aFldiv/__aFlrem` at seg4:0x5E6/0x54C/
+0x618; the pair is passed as trailing `&int,&frac` args — PINB/SHOT
+physics), 137 = input-device select (two 0x200-byte player device slots at
+DS:0x44BA, type byte +0x1FB: joystick via joySetCapture/joyGetPos, keyboard
+via GetKeyState), 139 = getter for global [0x14D8] (drive index parsed from
+the scene path's drive letter at scene load — CD-ROM query). Win16 ordinal
+names were resolved by parsing the OMF import records of the period
+LIBW.LIB/MMSYSTEM.LIB.
+
+**Tag table closed (2026-07-17).** `stream_tag_ops` now covers all 119
+executor cases. Tag **0x4A is NOT a record type** — the uid-collection
+hypothesis is disproved: its executor stub (0xDA28) returns size 0, and
+every `4a 00` in the shipped streams is operand/payload data (jmp
+distances, VK codes — 0x4A = VK 'J' — expr bytes). 0x4A belongs to the 25
+unassigned/data-only tags (0x33, 0x5A, 0x5B, 0x5F, 0x62–0x69, 0x6B–0x76)
+that share the stop stub; 0x71's in-stream appearances are ref-table
+payload of the 0x4E prologue. Bonus find: **tag 0x26 = IF-compare**
+`{else_dist@+2, uidA@+4, uidB@+6, op_byte@+8}` — resolves both uids,
+comparator 0x9826, consumed size = 10 (true) or else_dist (false); handler
+0xA45C, 0xDA4D computed-size family. `parse7l.py dis` follows both arms.
+
+**Disassembler noise fixed (2026-07-17).** `is_graze()` rejects resync
+candidates whose record chain dies on a 0x8Axx–0x8Cxx word within a few
+records (misaligned starts inside uid arrays); a scan-stall bug (a tried
+candidate inside a data region silently ended all further resync) and a
+`record_size` out-of-bounds crash on truncated tails (JUNGSCOR) are fixed.
+Corpus results: stops 412 → 374 (HIPP 86→53, BUGD 180→168), JUNGSCOR now
+disassembles (82.0%), coverage elsewhere equal or better — except PRTY/
+SHOT lose a few hundred bytes of *fake* coverage, and JUNGMAIN's old 74%
+was itself ~15 points of zero-padding parsed as end-block records (the
+honest figure with identical record recovery is unchanged at 74.0%, now
+with real records only).
+
+Still open: deeper S_/A_ internals (blit pipeline, channel structs) — see
+"Engine libraries" in TODO.md.
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 
