@@ -24,6 +24,7 @@ count byte; output advances by (dest_stride - width) per row.
                  Transparency is encoded as runs of pixel 0.
                  Every row decodes to exactly `width` pixels.
 """
+import argparse
 import struct
 import sys
 import zlib
@@ -128,12 +129,16 @@ def sprites_in_container(d, recs):
 
 
 def main():
-    if len(sys.argv) < 3:
-        print(f"usage: {sys.argv[0]} FILE.BIN OUTDIR [maxsprites]")
-        return 1
-    d, recs, pal = read_container(sys.argv[1])
-    outdir = Path(sys.argv[2]); outdir.mkdir(parents=True, exist_ok=True)
-    limit = int(sys.argv[3]) if len(sys.argv) > 3 else 10**9
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("file", help="7L .BIN container")
+    ap.add_argument("outdir", type=Path)
+    ap.add_argument("maxsprites", nargs="?", type=int, default=10**9)
+    a = ap.parse_args()
+
+    d, recs, pal = read_container(a.file)
+    outdir = a.outdir
+    outdir.mkdir(parents=True, exist_ok=True)
+    limit = a.maxsprites
     ok = fail = 0
     for i, k, stream in sprites_in_container(d, recs):
         got = decode_sprite(stream)

@@ -225,7 +225,7 @@ def main():
     print(f"[*] Hashing {args.binary} ...")
     digest = sha256_of(args.binary)
 
-    print(f"[*] Parsing with Kaitai-generated win_ne parser ...")
+    print("[*] Parsing with Kaitai-generated win_ne parser ...")
     ne = parse_file(args.binary)
 
     con = connect(args.db)

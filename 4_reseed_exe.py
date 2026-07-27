@@ -32,7 +32,7 @@ import json
 import sys
 from pathlib import Path
 
-from schema import connect, get_file_id, rz, upsert_pseudocode
+from schema import connect, get_file_id, rz, rz_failure_reason, upsert_pseudocode
 
 
 def analyze_one(binary: Path, addr: int, bits: int, max_size: int):
@@ -71,10 +71,7 @@ def analyze_one(binary: Path, addr: int, bits: int, max_size: int):
     if rc == 0 and out.strip():
         status, text = "ok", out
     else:
-        reason = err.strip() or "empty output"
-        if rc < 0:
-            reason = f"rizin died (signal {-rc}): {reason}" if rc != -99 else reason
-        status, text = "failed", reason
+        status, text = "failed", rz_failure_reason(rc, err)
 
     return {"ok": status == "ok", "size": size, "nbbs": nbbs,
             "call_targets": call_targets, "pseudo_status": status,
@@ -82,13 +79,14 @@ def analyze_one(binary: Path, addr: int, bits: int, max_size: int):
 
 
 def default_seeds(con, file_id: int) -> list[int]:
-    seeds = []
-    try:
-        rows = con.execute("SELECT target_address FROM jump_table_787c").fetchall()
-        seeds += [int(r[0], 16) for r in rows]
+    """Dispatcher case targets recorded by earlier analysis, plus the
+    dispatcher itself. `jump_table_787c` is a findings table (schema.py) —
+    empty on a fresh DB until `3_review.py --import-findings` has run, in
+    which case pass --seeds explicitly."""
+    rows = con.execute("SELECT target_address FROM jump_table_787c").fetchall()
+    seeds = [int(r[0], 16) for r in rows]
+    if seeds:
         seeds += [0x787C, 0x784A]  # dispatcher head + range-lookup helper
-    except Exception:
-        pass
     return seeds
 
 

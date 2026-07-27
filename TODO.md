@@ -100,8 +100,6 @@ the quick status board. Dates are completion dates.
       only matters for exact Win16 API fidelity). See PROJECT.md.
 - [ ] A_ channel struct (+0x179..+0x197) and type-7 audio blob format
       (cross-check RESCREATEWAVEEVENT + AUDIO_READ/REWIND/DONE exports)
-- [ ] Resource types 10/13: format; confirm 13/15 compression codec
-      (bit-15-flagged first words); type-15 object-stream layout
 - [x] Per-type dispatcher trio case→type mapping SOLVED (2026-07-26):
       `case_index = resource_type_id - 1` (asm-confirmed index arithmetic,
       identical in all three dispatchers; cross-checked against the two
@@ -149,3 +147,10 @@ the quick status board. Dates are completion dates.
       instruction-level matching)
 - [x] Medium vs large memory model: moot under behavioral decision; period
       toolchain kept only for verification experiments
+- [x] Findings durability (2026-07-27): the 11 hand-derived DB tables (560
+      rows) were reachable only through the gitignored `ne_analysis.duckdb`
+      and creatable by no script. Now declared in `schema.py`
+      (`create_findings_schema`) and snapshotted to `findings/*.csv`.
+      **Re-run `3_review.py --export-findings findings/` at the end of any
+      session that adds rows to those tables**, or the new work stays
+      trapped in the untracked DB again.

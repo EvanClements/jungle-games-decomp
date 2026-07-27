@@ -1,0 +1,45 @@
+dll,ordinal,name,semantics
+JUNGS01,4,S_004,set obj byte +0x5A (tag 0x19 op)
+JUNGS01,5,S_005,"SetPaletteEntries(start,count,rgb*,flag): 4-byte entries into ctx+0x462 (256 max), dirty flag +3; used by builtins/tags 0x60/0x61"
+JUNGS01,6,S_006,clear obj byte +0x51
+JUNGS01,10,S_010,free-ish (KERNEL.7 LocalFree path)
+JUNGS01,11,S_011,set obj byte +0x5B
+JUNGS01,15,S_015,compressed (type-1 RLE) sprite decode+blit; header+9 bit0x80 set selects this vs S_019; two decode loops = mirror(flip-x) support; ctrl byte >=0x80=skip run/0xFF=escape (same encoding as tools/render7l.py); clip flags from helper 0x2f1e
+JUNGS01,17,S_017,"conditional merge blit (asm-verified): writes src byte only where dest byte==0xFF sentinel; dirty-rect-restore hypothesis DISPROVEN (func_0x00003f62 is the erase/restore step and never calls this); real caller = palette-fade routine 0x4ba4, called once, memoized into *0xe30/*0xe32, args (0,1,*0x14d4,*0x14d6,0,*0xe1e); role still unresolved (2026-07-26)"
+JUNGS01,19,S_019,"uncompressed sprite blit; header+9 bit0x80 clear selects this vs S_015; colorkey transparency (src byte 0 = skip); arg_2h&1 selects mirror(flip-x) write direction, same convention as S_015"
+JUNGS01,20,S_020,"solid-rect fill: dword-replicated memset, fill byte arg_2h, width arg_6h bytes x arg_4h rows; stride+data-ptr read off the dest-buffer descriptor (trailing far-ptr arg, see func_0x00003d5e: +4=stride,+0x10=data ptr), not a scalar; no transparency/clip"
+JUNGS01,26,S_026,GDI.13 + USER.179/77: DC/window interaction
+JUNGS01,30,S_030,USER.282/283 (Win16 SetRect-family region op)
+JUNGS01,32,S_032,set obj byte +0xA7E
+JUNGS01,33,S_033,"set obj word pair +0x08/+0x0A: part of current rect (+0x04..+0x0A), see GetRect S_060"
+JUNGS01,34,S_034,set obj word +0x3C
+JUNGS01,35,S_035,"set obj word pair +0x0C/+0x0E: also used internally as previous-frame rect-cache (copied from +0x04/+0x06 each tick, see fcn_0x158c/0x3ef2 dirty-rect erase)"
+JUNGS01,36,S_036,timeGetTime-based (timing)
+JUNGS01,40,S_040,set obj words +0x18/+0x1A and +0x450
+JUNGS01,46,S_046,set obj bool +0x50 = (arg != 0)
+JUNGS01,50,S_050,"set obj word pair +0x10/+0x12: also previous-frame rect cache (2nd half), see S_035 note"
+JUNGS01,52,S_052,"installs global remap-table far ptr into module ctx +0x44C/+0x44E (ctx deref via fixed selector at abs 0x44, NOT per-object); table: v<0x159F -> word_table[v], else v+0x7531"
+JUNGS01,54,S_054,"GetPoint: copy 2 words obj->buf, ret (obj != 0)"
+JUNGS01,57,S_057,query: test obj word +0x45C then far call (busy/visible check)
+JUNGS01,58,S_058,set obj bytes +0x5D/+0x5E
+JUNGS01,59,S_059,"set obj word pair +0x14/+0x16: Timer B due-time (32-bit, timeGetTime-seeded), paired with interval +0x1C/+0x1E; gates rect-cache copy + draw call in fcn_0x158c/0x4872"
+JUNGS01,60,S_060,"GetRect: copy 4 words obj+4..+0xA -> buf, ret (obj != 0)"
+JUNGS01,61,S_061,"swap obj bool +0xA80 = (arg==0), return old==0"
+JUNGS01,62,S_062,query: helper then test obj +0x45C == 0 (idle test)
+JUNGS01,63,S_063,get obj status byte +0x4E (builtin 68 wraps this)
+JUNGS01,67,S_067,create/dispatch via 21-case SpriteDispatch_6026 (builtin 90)
+JUNGS01,68,S_068,set obj byte +0xA82
+JUNGS01,69,S_069,"like S_067, second dispatch path (builtin 91)"
+JUNGS01,72,S_072,"show/hide: flag+obj, or all objects (list ctx+4, count ctx+0x87C) via 0x6940 (builtin 108, hot)"
+JUNGS01,79,S_079,set obj word +0x3E
+JUNGA01,8,A_008,stop/reset audio ctx (tag 0x12 handler uses with filename record)
+JUNGA01,11,A_011,per-object stop/free -> 0x19D8
+JUNGA01,12,A_012,per-object stop/free -> 0x2C5E (wave/midi sibling of A_011)
+JUNGA01,17,A_017,get position/status pair from active channel struct (+0x181..+0x197 fields)
+JUNGA01,21,A_021,is-playing query: global != 0
+JUNGA01,25,A_025,"play/trigger on active channel (gated on current-handle check; builtin 112, hot)"
+JUNGA01,26,A_026,set volume/param pair on active channel (byte arg duplicated)
+JUNGA01,33,A_033,set channel word +0x46
+JUNGA01,37,A_037,stop/close channel object (fields +0x179)
+JUNGA01,39,A_039,"clear channel field +0x191, conditional teardown 0x21A0"
+JUNGA01,40,A_040,clear channel word +0x40

@@ -23,6 +23,7 @@ Resource types seen: 1 (RLE sprite/image, partially decoded), 7 (large
 high-entropy blob, likely audio), 9/10/13/15 (small-alphabet data, TBD),
 14 (misc structs; resource #0 is a scene descriptor with dimensions).
 """
+import argparse
 import struct
 import sys
 from collections import Counter
@@ -516,10 +517,7 @@ def cmd_dir(path, maxrecs=None):
             label = TAG_LABELS.get(tag, "")
             if tag in (0x4C, 0x59):
                 detail = "RPN: " + decode_expr(body[4:])
-            elif tag == 0x4D:
-                skip = struct.unpack_from("<H", body, 2)[0]
-                detail = f"if-false-skip {skip}, RPN: " + decode_expr(body[6:])
-            elif tag == 0x4F:
+            elif tag in (0x4D, 0x4F):
                 skip = struct.unpack_from("<H", body, 2)[0]
                 detail = f"if-false-skip {skip}, RPN: " + decode_expr(body[6:])
             else:
@@ -553,7 +551,8 @@ def cmd_extract(path, outdir):
     _, slots = parse_header(d)
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
-    for i, (t, o, s) in enumerate(parse_index(d, slots)):
+    recs = parse_index(d, slots)
+    for i, (t, o, s) in enumerate(recs):
         (out / f"res{i:04d}_t{t:02d}.bin").write_bytes(d[HEAP_BASE + o:HEAP_BASE + o + s])
     pal = parse_palette(d, slots)
     with open(out / "palette.ppm", "wb") as f:
@@ -561,24 +560,37 @@ def cmd_extract(path, outdir):
         for i in range(256):
             r, g, b = pal[i] if i < len(pal) else (0, 0, 0)
             f.write(bytes((r, g, b)))
-    print(f"extracted {i + 1} resources + palette to {out}")
+    print(f"extracted {len(recs)} resources + palette to {out}")
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("info", "extract", "dir", "dis"):
-        print(f"usage: {sys.argv[0]} info FILE.BIN | extract FILE.BIN OUTDIR"
-              f" | dir FILE.BIN [MAXRECS] | dis FILE.BIN [MAXRECS]")
-        return 1
-    if sys.argv[1] == "info":
-        cmd_info(sys.argv[2])
-    elif sys.argv[1] == "dis":
-        cmd_dis(sys.argv[2],
-                int(sys.argv[3]) if len(sys.argv) > 3 else None)
-    elif sys.argv[1] == "dir":
-        cmd_dir(sys.argv[2],
-                int(sys.argv[3]) if len(sys.argv) > 3 else 40)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("info", help="container structure summary")
+    p.add_argument("file")
+
+    p = sub.add_parser("extract", help="dump raw resources + palette")
+    p.add_argument("file")
+    p.add_argument("outdir", nargs="?", default="extracted")
+
+    p = sub.add_parser("dir", help="linear walk of the command stream")
+    p.add_argument("file")
+    p.add_argument("maxrecs", nargs="?", type=int, default=40)
+
+    p = sub.add_parser("dis", help="branch-following disassembly of the stream")
+    p.add_argument("file")
+    p.add_argument("maxrecs", nargs="?", type=int, default=None)
+
+    a = ap.parse_args()
+    if a.cmd == "info":
+        cmd_info(a.file)
+    elif a.cmd == "extract":
+        cmd_extract(a.file, a.outdir)
+    elif a.cmd == "dir":
+        cmd_dir(a.file, a.maxrecs)
     else:
-        cmd_extract(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "extracted")
+        cmd_dis(a.file, a.maxrecs)
     return 0
 
 

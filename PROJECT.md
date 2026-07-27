@@ -1265,12 +1265,25 @@ their semantics are captured in worked notes/disasm instead.
 
 ### Static-analysis database: `ne_analysis.duckdb`
 
-DuckDB database with prior NE analysis of all 5 binaries: `segments`,
-`entry_points`, `exports` (incl. 252 named exports from nonresident name
-tables), `functions`, `pseudocode` (1,542+ rows), `resources`,
-`relocations` (NE fixup sites = inter-DLL call graph, 2026-07-16), plus
-worked notes (`jump_table_787c`, `branch_map_12e3b`, `stream_tag_sizes`,
-`function_name_candidates`). Highlights: JUNGR01's real
+DuckDB database with prior NE analysis of all 5 binaries. Two families of
+tables, both declared in `schema.py`:
+
+**Pipeline** (machine-derived, rebuildable by re-running stages 1–5):
+`files`, `segments`, `resources`, `exports` (incl. 252 named exports from
+nonresident name tables), `entry_points`, `functions`, `pseudocode`
+(1,542+ rows), `relocations` (NE fixup sites = inter-DLL call graph,
+2026-07-16).
+
+**Findings** (hand-derived; *no script regenerates these* — they are the
+actual product of the analysis sessions): `stream_tag_ops`,
+`stream_tag_sizes`, `stream_expr_tokens`, `stream_builtins`,
+`dll_export_notes`, `jump_table_787c`/`_7698`/`_79d3`, `branch_map_12e3b`,
+`function_name_candidates`, `false_positive_functions`. The `.duckdb` file
+is gitignored, so these are committed as CSV in `findings/` — snapshot with
+`3_review.py --export-findings findings/` after any session that adds rows,
+restore into a fresh DB with `--import-findings findings/`.
+
+Highlights: JUNGR01's real
 API names (RESOPENFILE, RESLOADRESOURCE, RESEXPANDBITMAP, RESLOADPALETTE,
 RESLOADNAMETABLE, RESCREATEWAVEEVENT, …) map directly onto the 7L sections;
 JUNGS01/JUNGA01/JUNGU01 export by ordinal only (S_/A_/U_ prefixes).

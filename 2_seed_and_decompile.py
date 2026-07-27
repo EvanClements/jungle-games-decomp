@@ -17,11 +17,10 @@ Usage:
 import argparse
 import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-from schema import connect, get_file_id, rz, upsert_pseudocode
+from schema import connect, get_file_id, rz, rz_failure_reason, upsert_pseudocode
 
 
 def check_rizin_available() -> None:
@@ -74,13 +73,12 @@ def build_rizin_script(seed_addrs: list[int], bits: int, funcs_json: Path) -> st
     return ";\n".join(cmds)
 
 
-def run_rizin(binary: Path, script: str) -> None:
-    subprocess.run(
-        ["rizin", "-q", "-c", script, str(binary)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+def run_rizin(binary: Path, script: str, timeout: int = 1800) -> None:
+    """The one long-running pass (seed + aaa + aflj). Uses the shared runner
+    so it inherits the timeout/signal handling instead of hanging forever."""
+    rc, _out, err = rz(binary, script, timeout=timeout)
+    if rc != 0:
+        raise RuntimeError(f"rizin analysis pass failed: {rz_failure_reason(rc, err)}")
 
 
 def get_function_list(funcs_json: Path) -> list[dict]:
@@ -108,10 +106,7 @@ def decompile_one_function(binary: Path, addr: int, bits: int) -> tuple[str, str
     )
     rc, out, err = rz(binary, script)
     if rc != 0 or not out.strip():
-        reason = err.strip() or "empty output"
-        if rc < 0 and rc != -99:
-            reason = f"rizin died (signal {-rc}): {reason}"
-        return "failed", reason
+        return "failed", rz_failure_reason(rc, err)
     return "ok", out
 
 

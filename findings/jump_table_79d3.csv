@@ -1,0 +1,18 @@
+case_index,resource_type,target_address,notes
+0,1,0x9a34,"non-null target but type1 create/destroy are both dead -- role unclear, not yet decompiled"
+1,2,0xffff,0xFFFF sentinel -- no handler for type 2 in this third dispatcher
+2,3,0x0,NULL sentinel -- no handler for type 3
+3,4,0x468e,"real target, not yet decompiled"
+4,5,0xa1fe,"real target, not yet decompiled"
+5,6,0xe28,"real target, not yet decompiled"
+6,7,0x3926,"real target, not yet decompiled (audio)"
+7,8,0x7504,"real target, not yet decompiled"
+8,9,0xc706,"real target, not yet decompiled (script records)"
+9,10,0x2806,"real target, not yet decompiled"
+10,11,0xe,"real target, not yet decompiled"
+11,12,0x2600,"real target, not yet decompiled"
+12,13,0x4c7,"real target, not yet decompiled"
+13,14,0x0,NULL sentinel -- no handler for type 14 (despite type 14 being the most common resource type on disk in several files)
+14,15,0x8b5e,"real target, not yet decompiled (script objects)"
+15,16,0x5de5,"real target, not yet decompiled"
+default,,unknown,"not yet located -- 0x79d3's own dispatch prologue (dec ax/cmp ax,0xf/ja default) was not fully re-disassembled from its true entry point this pass"

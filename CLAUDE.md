@@ -15,10 +15,12 @@ Directories `JUNGLE/` (shipped game), `MS/` (period MSVC toolchains), and `borla
 **1. NE binary pipeline** (repo root) — parses the 5 game binaries (JUNGLE.EXE + JUNGU01/A01/S01/R01.DLL) into `ne_analysis.duckdb`:
 
 - `win_ne.ksy` → Kaitai spec for the Win16 NE format; compiled to `win_ne.py` with `kaitai-struct-compiler --target python --outdir . win_ne.ksy` (rerun after editing the .ksy)
-- `schema.py` → shared DuckDB schema (tables: files, segments, resources, exports, entry_points, functions, relocations, pseudocode) + helpers shared across stages (`get_file_id`, `upsert_pseudocode`, `rz` rizin runner)
+- `schema.py` → shared DuckDB schema + cross-stage helpers (`get_file_id`, `upsert_pseudocode`, `rz`/`rz_failure_reason` rizin runners). Two table families, both declared here:
+  - **pipeline** (`PIPELINE_TABLES`): files, segments, resources, exports, entry_points, functions, pseudocode, relocations — machine-derived, rebuildable by re-running stages 1–5
+  - **findings** (`FINDINGS_TABLES`, `create_findings_schema`): stream_tag_ops/_sizes, stream_expr_tokens, stream_builtins, dll_export_notes, jump_table_787c/_7698/_79d3, branch_map_12e3b, function_name_candidates, false_positive_functions — **hand-derived, no script regenerates them**
 - `1_parse_to_db.py FILE --db ne_analysis.duckdb` → structural facts via Kaitai (upserts on path+hash; safe to re-run)
 - `2_seed_and_decompile.py FILE --db ne_analysis.duckdb` → seeds Rizin with entry points from the DB, runs `aaa` once, batch-decompiles with rz-ghidra `pdg` (slow step)
-- `3_review.py --db ne_analysis.duckdb --summary|--export-csv DIR`
+- `3_review.py --db ne_analysis.duckdb --summary|--export-csv DIR|--export-findings DIR|--import-findings DIR`
 - `4_reseed_exe.py FILE --db ne_analysis.duckdb` → recovers functions that `aaa` merged into mega-blobs (JUNGLE.EXE) via a per-address function-local analysis worklist
 - `5_relocs_to_db.py FILES... --db ne_analysis.duckdb` → expands NE relocation chains into `relocations` (inter-DLL call graph, far-call seeds)
 - `ne_tui.py` → Textual TUI browser (`uv run ne_tui.py --db ne_analysis.duckdb`); self-contained, inlines its own schema copy
@@ -26,9 +28,15 @@ Directories `JUNGLE/` (shipped game), `MS/` (period MSVC toolchains), and `borla
 
 The existing `ne_analysis.duckdb` already contains full analysis of all 5 binaries (1,542 pseudocode rows, 252 named exports incl. JUNGR01's real API names like RESEXPANDBITMAP). Query it (`duckdb ne_analysis.duckdb`) instead of re-running the pipeline.
 
+**The .duckdb file is gitignored, so the findings tables are committed as CSV under `findings/`.** After any session that inserts or edits rows in a findings table, snapshot it — otherwise the work exists only in an untracked file:
+
+```bash
+python3 3_review.py --db ne_analysis.duckdb --export-findings findings/
+```
+
 **2. 7L content format** (`tools/`) — the game's 12 `.BIN` scene containers:
 
-- `tools/parse7l.py info FILE.BIN | extract FILE.BIN OUTDIR` → container structure + raw resource/palette extraction
+- `tools/parse7l.py info|extract|dir|dis FILE.BIN [...]` → `info` container structure, `extract` raw resource/palette dump, `dir` linear command-stream walk, `dis` branch-following script disassembly (the main script-analysis tool — 64–99% stream coverage)
 - `tools/render7l.py FILE.BIN OUTDIR [maxsprites]` → renders type-1 RLE sprites to PNG (format solved, verified against the engine's own decoder)
 - `tools/7l.ksy` → Kaitai spec of the container + sprite format
 

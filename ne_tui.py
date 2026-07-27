@@ -70,6 +70,11 @@ from textual.widgets import (
 # ==========================================================================
 # Schema — inlined from the pipeline's schema.py so this file has no
 # sibling-file dependency and can be run completely standalone.
+#
+# Deliberately only the six tables this TUI reads or writes. `relocations`
+# and the findings tables (stream_*, jump_table_*, ...) are omitted, so
+# pointing this at a *new* path yields a partial DB — that's fine for
+# browsing, but build real databases with the numbered stages, not here.
 # ==========================================================================
 
 def connect(db_path: str) -> duckdb.DuckDBPyConnection:

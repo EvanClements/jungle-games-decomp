@@ -1,0 +1,18 @@
+case_index,resource_type,target_address,notes
+0,1,0xff,"type1(sprite): target 0xff is inside the file header/DOS-stub region (before seg1 file_offset 0x8c0) -- dead, no real destroy handler; consistent with sprites managed via 0x3B/0x3C binding, not this dispatcher"
+1,2,0x8b00,clean code target (not yet pdg-decompiled this pass)
+2,3,0x83f0,clean code target; type 3 never observed as an on-disk resource in any of the 12 shipped .BINs -- likely unused-by-this-title engine-generic slot
+3,4,0x1fe,clean code target
+4,5,0x6276,clean code target; type 5 never observed on disk
+5,6,0x7e89,clean code target
+6,7,0xebfe,clean code target (audio channel destroy)
+7,8,0x9007,clean code target
+8,9,0x9a57,clean code target (script-record sub-stream teardown)
+9,10,0x5366,clean code target
+10,11,0x0,"NULL sentinel -- no destroy handler for type 11 (rare type, 2-26 instances per file, all in same subset of BINs)"
+11,12,0xc68b,clean code target; type 12 never observed on disk
+12,13,0xb4e,clean code target
+13,14,0x75c0,clean code target
+14,15,0x1ef3,clean code target (script-object teardown)
+15,16,0x76ff,clean code target
+default,,0x7710,overflow/default case (type<1 or >16)

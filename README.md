@@ -60,7 +60,15 @@ python3 5_relocs_to_db.py JUNGLE/*.EXE JUNGLE/*.DLL --db ne_analysis.duckdb
 ```
 
 The 7L content-format tools (scene containers, sprites) live in `tools/` —
-see `tools/parse7l.py` / `tools/render7l.py` docstrings and PROJECT.md.
+see `tools/parse7l.py` / `tools/render7l.py` docstrings and PROJECT.md:
+
+```bash
+python3 tools/parse7l.py info    JUNGLE/JUNGOPTS.BIN   # slots, heap, types
+python3 tools/parse7l.py extract JUNGLE/JUNGOPTS.BIN OUTDIR
+python3 tools/parse7l.py dir     JUNGLE/JUNGOPTS.BIN [MAXRECS]  # linear walk
+python3 tools/parse7l.py dis     JUNGLE/JUNGOPTS.BIN [MAXRECS]  # branch-following
+python3 tools/render7l.py        JUNGLE/JUNGOPTS.BIN OUTDIR [MAXSPRITES]
+```
 
 ## Why DuckDB
 
@@ -86,6 +94,36 @@ see `tools/parse7l.py` / `tools/render7l.py` docstrings and PROJECT.md.
 | `functions` | stages 2, 4 | Every function Rizin found or was seeded with |
 | `pseudocode` | stages 2, 4 | `pdg` output per function, plus success/failure status |
 | `relocations` | stage 5 | Chain-expanded fixup sites: imports (module + ordinal/name), internal refs |
+
+### Findings tables — the part no script can regenerate
+
+Everything above is machine-derived: delete the `.duckdb` and stages 1–5
+rebuild it from the binaries. The *findings* tables are not — they hold the
+hand-derived reverse-engineering results (script-VM opcode map, engine
+builtins, DLL export semantics, dispatcher jump tables, name candidates)
+written by analysis sessions:
+
+| Table | Contents |
+|---|---|
+| `stream_tag_ops`, `stream_tag_sizes` | Command-stream record tags: handler, subsystem, framing rule |
+| `stream_expr_tokens`, `stream_builtins` | Expression-VM opcodes; the 114 engine builtins |
+| `dll_export_notes` | JUNGS01/A01/U01/R01 ordinal → meaning |
+| `jump_table_787c` / `_7698` / `_79d3` | Per-resource-type create/destroy/predicate dispatchers |
+| `branch_map_12e3b`, `function_name_candidates`, `false_positive_functions` | Manual curation over `functions` |
+
+Their DDL lives in `schema.py` (`create_findings_schema`) and their contents
+are committed as CSV under `findings/`, because `*.duckdb` is gitignored.
+**Snapshot after every analysis session:**
+
+```bash
+python3 3_review.py --db ne_analysis.duckdb --export-findings findings/
+```
+
+and to rebuild a working DB from a fresh clone, after running stages 1–5:
+
+```bash
+python3 3_review.py --db ne_analysis.duckdb --import-findings findings/
+```
 
 ## TUI — browsing the results interactively
 
@@ -141,12 +179,14 @@ automatically if it's missing, rather than crashing.
 
 
 
+## Notes
+
 - This pipeline does not have network access baked in anywhere — all tools
-  must already be installed locally, which matches your existing setup
-  (Linux machine at `/home/evan/Projects/`).
+  must already be installed locally.
 - Re-running stage 1 on the same file path will replace that file's rows
   (upsert on file path + hash), so it's safe to re-run after tweaking your
   `.ksy`.
 - Stage 2 is the slow step. It runs Rizin's `aaa` analysis exactly once per
-  binary, then iterates `pdg` over every function address in a single
-  session — see the script for why this matters for performance.
+  binary, then iterates `pdg` over every function address — one short-lived
+  rizin process per function, since `pdg` only needs function-local
+  analysis (`af @ addr`), not another whole-binary `aaa`.

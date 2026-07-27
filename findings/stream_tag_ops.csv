@@ -1,0 +1,121 @@
+tag,handler,subsystem,apis,semantics
+0,"",control,"",end-of-block marker + u16 uid (empirical; not in engine size table)
+1,0xd81e,sprite,"S_055,S_057,GDI,USER (wider fn)",variable-size op (payload (b[5]+3)*2); handler 0xd81e; likely draw/composite list
+2,inline,resource,RESGETTYPE,"CREATE/LOAD object: uid -> handle, RESGETTYPE, feed into create-dispatcher 0x787c (16 cases = resource types)"
+3,inline,resource,RESGETTYPE,"DESTROY/UNLOAD object: same lookup, feeds destroy-dispatcher 0x7698"
+4,0x3fa0,unknown,(pure logic),"18-byte record, uid pair + 12 zero bytes"
+5,0xb4f2,sprite,"S_010,S_025,S_039","args (u16 uid, u16 uid2, u8); sprite op"
+6,0x1786,unknown,(pure logic),"14-byte record {0, uid, uid, 0...}"
+7,0x4086,window,"USER.17,USER.29",10-byte
+8,0x9a92,audio,A_029,"28-byte record, uid + params"
+9,0x9a78,audio,A_027,1-byte arg
+10,0x4d92,sprite,S_032,"FADE in/out (pair with 0x0B): u16 percent clamped 1..100; tag 0x0A -> helper 0x4BA4, 0x0B -> 0x4C9E; S_032 (fade level byte +0xA7E) involved; cf. RESGETMAXFADECOLORS"
+11,0x4d92,sprite,S_032,"FADE counterpart of 0x0A (same handler 0x4D92, branch on tag word)"
+12,0x3ba4,event,(pure logic),"Writes 256-entry x 11-byte table at DS:0x4ADB: record {u16 idx (0=all), u16 value, 5 selector bytes} sets one of 4 u16 slots or the flag byte per entry; 208 instances = event/handler binding"
+13,inline,control,"",2-byte; branches on global byte 0x5aac
+14,0xb5ee,audio,A_037,""
+15,0xb602,audio,A_039 (+mmio in tail fns),"{uid, far ptr?}"
+16,0xa95c,unknown,(pure logic),"24-byte {u16 n, u16 1, uid, zeros}"
+17,0xdc0c-stub,unknown,"",14-byte; out-param via ss:
+18,0x9de0,audio,"A_008,USER.110","18-byte, payload = 8.3 filename (""jungcred.bin"") or zeros"
+19,0xefb6,timing,timeGetTime (MMSYSTEM.607),12-byte; wait/timer op
+20,0xef42,unknown,(pure logic),6-byte
+21,0xdc42-stub,control,"",4-byte {uid}; checks global 0xdfe first
+22,0xa8c2,unknown,(pure logic),18-byte
+23,0xaf2a,unknown,(pure logic),18-byte
+24,via lcall 0xe7a6,unknown,far call handler,"12-byte {uid,uid,0x1400,...}"
+25,0x9b7e,sprite,S_004,6-byte
+26,inline,unknown,"",6-byte; uid range-lookup inline
+27,inline,control,"",6-byte; conditional on global 0x5a4c
+28,0xa574,sprite,S_066,"{uid, 0xffff}"
+29,inline,global,"",SET GLOBAL [0x14e6] = u16 arg
+30,inline,unknown,"",8-byte; reads record+4 uid
+31,0xfae2,unknown,(pure logic),u8 arg 1..4; 4 per file
+32,inline,unknown,"",6-byte; uid range-lookup inline
+33,0x9d5e,debug,_DEBUGSTR,"18-byte, string uids; debug print"
+34,0xb110,unknown,(pure logic),"10-byte {uid,0,u16,u8,u8}"
+35,inline,global,"",SET GLOBAL [0x14e8] = u16 arg (uid)
+36,0xa624,sprite,S_051,8-byte
+37,inline,control,"",JMP: consumed size = u16 operand = relative jump distance (stub feeds operand straight to out_size); RecordSize=4 is the static/fall-through size
+38,0xa45c,unknown,(pure logic),"IF-compare: {u16 else_dist@+2, u16 uidA@+4, u16 uidB@+6, u8 op@+8}; resolves both uids, comparator 0x9826(valB,valA,op); consumed = 10 if true else else_dist - conditional branch on two uid vars (0xDA4D computed-size family)"
+39,0xb3ce,sprite,"S_027,S_053",8-byte
+40,0xa1a8,sprite,S_054,8-byte
+41,0xea26,window,USER.420,8-byte
+42,0x9be0,sprite,S_056,10-byte
+43,0xb1ce,control,(pure logic),"SWITCH-on-uid: {uid@+2, table_ofs@+4, default_dist@+6, count@+8}; region between header and table = per-case RPN guard pool; handler 0xB1CE returns default_dist or matched entry word+4 = branch distance (consumed size)"
+44,inline,control,"","END: returns size 0, interpreter loop stops"
+45,inline,control,"",NOP: advance 2 bytes
+46,0xa7dc,unknown,(pure logic),8-byte
+47,0xa52a,window,USER.106,6-byte
+48,0xa0b8,unknown,(pure logic),10-byte
+49,0x7e1a,math,GETANGLE,12-byte; geometry op
+50,0x8224,math,NORMALIZEANGLE,20-byte
+52,0xaafe,file,"MAKEFULLPATH,RESGETTYPE,KERNEL.134",8-byte
+53,inline,unknown,far call via [0xe1c],"4-byte, u8 arg (0xff seen)"
+54,0xedbc,unknown,(pure logic),12-byte
+55,0x9e9a,sprite,S_060,12-byte
+56,0xad00,memory,"WINMALLOC,WINFREE,USER.421,KERNEL.353","32-byte, one per file; {u16 1, uid 0x8038, zeros}"
+57,0xb07c,window,"USER.430,USER.471",8-byte
+58,0xb07c,window,"USER.430,USER.471",same handler as 0x39
+59,0xbc48,sprite?,(pure logic),"BIND/DEFINE object variable: handler 0xBC48 dispatches by subtype to quartet 0xB9FA/0xBA7A/0xBAF2/0xBB7A; each creates/loads object from the 0x8000-flagged resource numbers (name buffer DS:0xCE4) and WRITES the returned handle into the uid slot (0x151E/0x27FC) - this is the uid->handle table writer. Record {tag, u16 uid, u16 res#|0x8000, u16 res#|0x8000, u8 flags, u8 flags}"
+60,0xbc48,sprite?,(pure logic),"BIND/DEFINE object variable: handler 0xBC48 dispatches by subtype to quartet 0xB9FA/0xBA7A/0xBAF2/0xBB7A; each creates/loads object from the 0x8000-flagged resource numbers (name buffer DS:0xCE4) and WRITES the returned handle into the uid slot (0x151E/0x27FC) - this is the uid->handle table writer. Record {tag, u16 uid, u16 res#|0x8000, u16 res#|0x8000, u8 flags, u8 flags}"
+61,0x4786,unknown,(pure logic),16-byte
+62,0x7f46,math,GETINTERSECT,22-byte; collision/intersect op
+63,0xac0c,sprite,S_038,8-byte
+64,inline,global,"",SET GLOBAL [0x14e2] = u16 arg
+65,0x819e,math,"SINE,COSINE",6-byte; trig op
+66,0x819e,math,"SINE,COSINE",same handler as 0x41
+67,0xbbea,kernel,KERNEL.129,4-byte
+68,0xb30e,sprite,S_063,6-byte
+69,0xbd34,file,"mmioOpen/Close (MMSYSTEM.1210/1211),MAKEFULLPATH,KERNEL.134",2-byte trigger
+70,0xa28a,unknown,(pure logic),10-byte
+71,0x9ce0,sprite,S_065,"6-byte {uid,0}"
+72,inline,global,"",SET GLOBAL ARRAY [0x4064 + idx*2] = val (registers!)
+73,inline,unknown,"",6-byte; uid range-lookup inline
+75,0x9fbe,sprite,S_023,12-byte
+76,inline,control,"","STATEMENT {u16 size, RPN expr bytecode}: general assignment/side-effect statement; prologue records are variable inits (e.g. ""&v0001 0 = "")"
+77,0xa4fa,control,(pure logic),"IF {u16 skip_if_false@+2, u16 size@+4, RPN expr}: handler 0xA4FA evaluates via 0x2DD2, returns size (true) or skip (false) as consumed length"
+78,0xb278,scene,(pure logic),scene linkage: filenames of other .BINs + tag-0x71 ref table (len@+6)
+79,0xb39e,control,(pure logic),"IF variant, same shape as 0x4D ({skip@+2, size@+4, expr}); RecordSize=0, consumed length computed by handler 0xB39E"
+80,0xa70a,audio,A_028,"10-byte {uid,0,u16,uid}"
+81,0xb018,audio,A_038,4-byte
+82,0x53a2,unknown,(pure logic),16-byte
+83,0x572c,unknown,(pure logic; 681-byte handler),"10-byte {uid,0,u16,u16}"
+84,0x59d6,unknown,(pure logic; wide fn tail has RESCREATE*EVENT),6-byte
+85,0x556a,unknown,(pure logic),8-byte
+86,0x52da,unknown,(pure logic),16-byte
+87,0x56a4,unknown,(pure logic),6-byte
+88,0x5468,unknown,(pure logic),10-byte
+89,0x2dd2,control,(512-byte handler),"EXPR statement {u16 size@+2, RPN}: evaluates via 0x2DD2, result stored to DS:0x40AE"
+92,0xaa0a,audio,A_032,14-byte
+93,0xae82,audio,"A_017,A_018,A_021,A_031,A_033,A_036","4-byte {u8,u8}; audio control (volume/pan?)"
+94,0xeaf6,kernel,"KERNEL.88,USER.104",6-byte
+96,0x18aa,sprite,S_005,4-byte
+97,0x17b0,sprite,S_005,12-byte
+106,inline,global,"",SET GLOBAL [0x40b0] = u16 arg
+119,inline,string,copy to DS:0x5aac buffer,16-byte; sets global string/profile buffer
+51,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+74,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+90,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+91,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+95,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+98,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+99,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+100,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+101,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+102,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+103,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+104,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+105,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+107,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+108,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+109,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+110,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+111,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+112,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+113,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+114,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+115,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+116,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+117,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"
+118,0xda28 (stop stub),none,"","UNASSIGNED: executor stub returns size 0 (stop) and RecordSize=0; never executable. Appears in streams only as data/operand bytes (0x71 = ref-table payload in the 0x4E prologue; 0x4A occurrences are jmp distances, VK codes, expr bytes - uid-collection hypothesis disproved 2026-07-17)"

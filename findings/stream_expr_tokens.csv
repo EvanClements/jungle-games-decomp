@@ -1,0 +1,41 @@
+token,mnemonic,operand,semantics
+0,end,"",terminate expression / statement separator; result = top of stack
+1,push.imm,u16,push immediate
+2,push.var,u16 uid,push value of uid variable (range-split tables DS:0x151E/0x27FC)
+3,arr.read,"","pop idx, pop base addr, push *(base + idx*2)"
+4,push.addr,u16 uid,push address of uid variable slot (lvalue)
+5,deref,"",replace TOS address with *TOS
+6,idx.addr,"","pop idx, TOS = TOS + idx*2 (element address)"
+7,nop,"",""
+9,nop,"",""
+10,nop,"",""
+11,nop,"",""
+8,store,"","pop value, pop addr, *addr = value, push value"
+12,call.builtin,"u16 unused, u16 argc",fn id on stack below argc args; ids 0x1B..0x8C -> builtin library 0x1E32 (stream_builtins); ids > 0x8C -> external-function table via 0x2CF0 (6-byte entries in DS); ids < 0x1B -> no-op (ret) NOTE: external path unused in shipped game (key resource 10 empty everywhere; all real ids <= 0x8C).
+13,call.extern,"u16 frame_size, u16 argc","CALL SCRIPT FUNCTION: 0x2D3E pushes locals frame (DS:0x10AC -= frame_size*2; locals = uid range 0x13FE..0x159E via reversed table 0x27FC), copies argc args from expr stack into locals, zeroes DS:0x40AE, runs callee record sub-stream via 0xE1C2 (fn handle from expr stack, often held in a variable), pushes [0x40AE] as result, pops frame. Tag 0x59 store to 0x40AE = RETURN."
+14,neg,"",arithmetic negate
+15,not,"",logical NOT
+16,bnot,"",bitwise NOT
+17,add,"",""
+18,sub,"",""
+19,mul,"",imul
+20,div,"","idiv, div-by-0 error path"
+21,mod,"",""
+22,eq,"",""
+23,le,"",""
+24,lt,"",""
+25,ge,"",""
+26,gt,"",""
+27,ne,"",""
+28,land,"",logical AND
+29,lor,"",logical OR
+30,band,"",""
+31,bor,"",""
+32,xor,"",""
+33,preinc,"","++*TOS, push value"
+34,postinc,"","push *TOS, then (*TOS)++"
+35,predec,"",""
+36,postdec,"",""
+37,sc.or,u16 skip,"if TOS!=0: skip N bytes, push 1 (short-circuit ||)"
+38,sc.and,u16 skip,"if TOS==0: skip N bytes, push 0 (short-circuit &&)"
+39,dup.deref,"",push *TOS without popping
