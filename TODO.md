@@ -67,17 +67,64 @@ the quick status board. Dates are completion dates.
 ## Next steps
 
 ### Engine libraries (feeds the rewrite directly)
-- [ ] Sprite object struct: settle pos-vs-velocity word pairs
-      (+0x08/+0x0C/+0x10/+0x14/+0x44C; uid stored at +0xC) — needs targeted
-      disasm of JUNGS01 tick/update code
-- [ ] S_ blit pipeline internals (0x2740/0x2964/0x3098/0x3958): dirty
-      rects, transparency, clipping
+- [x] Sprite object struct: settled +0x08/+0x0C/+0x10/+0x14/+0x44C
+      (2026-07-26) — NOT pos-vs-velocity. +0x04..+0xA = current rect,
+      +0xC..+0x12 = previous-rect erase cache, +0x14/+0x1C and +0x18/+0x20
+      = two independent 32-bit timer/interval pairs, +0x44C/+0x44E = a
+      global remap-table pointer (not per-object). See PROJECT.md.
+- [x] S_ blit pipeline + dirty-rect pipeline, CLOSED end-to-end
+      (2026-07-26). Blit primitives: 0x2740/S_015 = RLE decode+blit,
+      0x3098/S_019 = raw blit w/ colorkey-0 transparency (both with
+      mirror-flip built in), 0x3958/S_020 = solid rect fill,
+      0x000021a6 = masked variant of S_015+S_019 (writes gated on
+      dest-already-nonzero, for overlay layers). Pipeline:
+      `func_0x00003f62` (erase: repaints vacated rect via S_020/S_015,
+      does NOT call S_017 — disproves earlier hypothesis) →
+      `func_0x00003ba6` (redraws every object whose rect overlaps the
+      erased box, via body-confirmed `IntersectRect` helper 0x6622;
+      picks S_019 vs 0x21a6 via `ctx+0xa7e`/`ctx+6==obj`, i.e. "is this
+      the primary object"; for composite objects — `obj+0x4c` = sub-part
+      count, `obj+0x2e` = sub-part array — delegates per-part to
+      `func_0x00001498`, traced) → `func_0x000040e4` (presents to
+      screen via real GDI calls SetDIBitsToDevice/StretchDIBits,
+      ordinals confirmed against the period GDI.EXE in MS/vc10pro —
+      1:1 vs scale-to-fit display modes). Every blit primitive's
+      trailing far-pointer arg (previously mislabeled "stride
+      ctx+0x444/0x446") is actually a pointer to a shared, grow-on-
+      demand destination-buffer descriptor — `func_0x00003d5e` traced:
+      NOT a rect validator, it's the allocator/resizer for that
+      descriptor (DWORD-row-aligned, `realloc`-shaped). Open: `S_017`'s
+      actual role (2964, real caller = palette-fade routine 0x4ba4,
+      contract unclear); how clip helper 0x2f1e's flags reach the RLE
+      loop; the unresolved allocator call inside 0x3d5e (low priority —
+      only matters for exact Win16 API fidelity). See PROJECT.md.
 - [ ] A_ channel struct (+0x179..+0x197) and type-7 audio blob format
       (cross-check RESCREATEWAVEEVENT + AUDIO_READ/REWIND/DONE exports)
 - [ ] Resource types 10/13: format; confirm 13/15 compression codec
       (bit-15-flagged first words); type-15 object-stream layout
-- [ ] Per-type dispatcher trio case bodies (0x787C create / 0x7698 destroy /
-      0x79D3 third) — the object system's vtable semantics per resource type
+- [x] Per-type dispatcher trio case→type mapping SOLVED (2026-07-26):
+      `case_index = resource_type_id - 1` (asm-confirmed index arithmetic,
+      identical in all three dispatchers; cross-checked against the two
+      independently-known anchors, type 9 and type 15). Tables: 0x787C
+      create @ 0x670a, 0x7698 destroy @ 0x64d0, 0x79D3 third @ 0x67f8 (all
+      JUNGLE.EXE). Surprise finding: **type 1 (sprite) has no real
+      create/destroy case** — both table entries point into the file's
+      leftover DOS stub, dead code; sprites are created via tag 0x3B/0x3C
+      binding instead, never via tag 0x02/0x787C. Type 14 (largest
+      on-disk category in several .BINs) has a near-no-op create case and
+      no 0x79D3 predicate at all. 0x79D3 inferred (not proven) to be a
+      per-type "is this resource ready/valid" boolean predicate. DB:
+      `jump_table_787c` (+resource_type column), new `jump_table_7698`,
+      `jump_table_79d3`. Open follow-up: individual case bodies beyond the
+      2 anchor types haven't been pdg-decompiled yet — do that next when
+      picking up "Resource types 10/13" below, using this mapping.
+      See PROJECT.md.
+- [ ] Resource types 10/13/14: format (type 14 unexpectedly the largest
+      on-disk category in several .BINs but wasn't previously listed here
+      — added after the dispatcher-mapping pass above); confirm 13/15
+      compression codec (bit-15-flagged first words); type-15
+      object-stream layout. Use the now-confirmed case→type dispatcher
+      mapping above to read each type's actual create/destroy case body.
 
 ### Content pipeline
 - [ ] Asset converters → open formats (PNG/WAV/JSON) with byte-exact

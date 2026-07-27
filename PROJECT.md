@@ -401,6 +401,850 @@ with real records only).
 Still open: deeper S_/A_ internals (blit pipeline, channel structs) — see
 "Engine libraries" in TODO.md.
 
+### JUNGS01 sprite-object struct: rect/timer fields (2026-07-26)
+
+Traced the object-struct word pairs at `+0x08/+0x0C/+0x10/+0x14/+0x44C`
+flagged in TODO as "pos-vs-velocity" candidates, via the tick/redraw
+function at `0x158c` (called per-object each frame) and its sibling
+`0x4872`, plus the small exported setters that write these fields
+(rz names `entryNN`; content offset from `dll_export_notes.ordinal` by
++1, e.g. `entry60` = S_059, `entry53` = S_052 — naming quirk, not a new
+struct). **Verdict: not position/velocity — two independent 32-bit
+animation timers plus a current/previous rect-cache pair:**
+
+- `+0x04/+0x06/+0x08/+0x0A` (4 words) = **current rect** `{x0,y0,x1,y1}`;
+  this *is* `GetRect` (`entry61`/S_060: straight 4-word copy to caller
+  buffer) and `GetPoint` (S_054) reads off the same block.
+- `+0x0C/+0x0E/+0x10/+0x12` (4 words) = **previous-frame rect cache**,
+  *not* a second coordinate/velocity pair. `fcn_0x158c` and its helper
+  `fcn_0x3ef2` both do the same copy-back: `obj+0xC.. = obj+0x4..` gated
+  by dirty flag `+0x56`, then call `func_0x00003f62(&rect)` — an
+  invalidate/erase of the *old* box before the object is redrawn at its
+  new one (classic dirty-rect double-buffer pattern; full decode of
+  `0x3f62` below — it repaints the vacated rect via `S_020`/`S_015`).
+- `+0x18/+0x1A` (32-bit due-time) + `+0x20/+0x22` (32-bit interval) =
+  **Timer A**: gates flag `+0x51` and a frame-index remap through the
+  global table at `+0x44C/+0x44E` (below); due/interval both seeded from
+  `timeGetTime()`-family calls (`func_0x000001f5`/`func_0x000035d8`).
+- `+0x14/+0x16` (32-bit due-time) + `+0x1C/+0x1E` (32-bit interval) =
+  **Timer B**: independent second scheduler gating the rect-cache
+  copy-back and a `func_0x0000401a(...)` draw/update call.
+  `entry37`/`entry42` are matched setters that install one timer's
+  interval and recompute *both* due-times from `now + interval`;
+  `entry50` is the enable/disable toggle (`+0x58` flag; clears both due
+  times to 0 on disable).
+- `+0x44C/+0x44E` is **not a per-object field** — every read is
+  `*(int16_t *)0x44 + 0x44c`, i.e. offset off a fixed global
+  segment-pointer variable at absolute address `0x44`, not off the
+  object (`arg_2h`). It's a far-pointer field in the module's *global*
+  context struct: base of a frame/uid remap table (`v < 0x159F ?
+  word_table[v] : v + 0x7531`). `entry53` (≈ S_052) installs it once,
+  called with the global context pointer as its 3rd arg, not a sprite
+  object.
+
+Net effect on the rewrite: the sprite-object struct needs a rect field,
+a shadow-rect field for erase, and two independent timer/interval pairs
+— no velocity integration happens in this struct at all; motion must be
+driven by scripts writing `+0x04.. ` directly (or by the still-unmapped
+per-type dispatcher bodies in TODO's "Engine libraries" list). Animation
+descriptor (`obj+0x34`) and the frame-remap table are a separate
+open thread — see TODO.md.
+
+### JUNGS01 S_ blit-family internals (2026-07-26)
+
+Traced the four functions behind `S_015/017/019/020` (`dll_export_notes`),
+flagged in TODO as "blit pipeline internals: dirty rects, transparency,
+clipping." All four share one calling shape: `(width, height, header_ptr,
+flags, ..., dest_desc_ofs, dest_desc_seg)` — the trailing two words are a
+**far pointer to the destination-buffer descriptor** (struct identified
+precisely in the `func_0x00003d5e` note below: `+2` height, `+4` row
+stride, `+6` width, `+8` dirty flag, `+0x10/+0x12` far pointer to the
+actual pixel data) — load a per-call segment/clip context via a shared
+helper `fcn_0x2fe6` (asm-confirmed to run off this same descriptor
+pointer via an `les` at the call site, not fully decompiled), and are
+driven off a single flag byte on the *source* sprite header,
+`*(header+9) & 0x80`. (Earlier revisions of this note called the
+trailing arg "stride ctx+0x444/0x446" — that undersold it; it's a
+pointer, not a scalar, and `ctx+0x444/0x446` is only one particular
+instance of it, the module's shared composite/back buffer.)
+
+- **`S_015` (`0x2740`) = the compressed (type-1 RLE) sprite decoder+blitter**
+  — taken when header+9 bit 0x80 is *set*. Same run-length encoding already
+  solved in `tools/render7l.py` (control byte ≥0x80 = skip run, low 7 bits =
+  count, except 0xFF = escape to a byte-length extended run/literal
+  pointer). New here: **the function contains two near-identical decode
+  loops** (labels `code_r0x00002777` vs `code_r0x00002853`), selected by
+  `arg_2h` — this is **horizontal-flip (mirror) support baked into the RLE
+  decoder itself**: same opcode stream, but the mirrored path writes pixels
+  back-to-front (`EDI` decrements, run-fill written in reverse) instead of
+  forward. Not captured in the offline Python decoder (which only ever
+  renders unflipped).
+- **`S_019` (`0x3098`) = the uncompressed sprite blitter** — taken when
+  header+9 bit 0x80 is *clear*, i.e. the header flag is a **compressed/raw
+  toggle**, not sprite-type-specific. Copies literal pixel bytes with
+  **colorkey transparency: source byte `0` is skipped** (dest left
+  untouched), tested per-byte before each write. Mirror support here too:
+  `arg_2h & 1` selects forward (`piVar22[+0], EDI+=2`) vs a byte-shifted
+  reverse-read/reverse-write path (`piVar22[-2]`, writes at `EDI+3/EDI+1`)
+  — same mirror convention as `S_015`.
+- **`S_020` (`0x3958`) = solid-rect fill.** Plain dword-replicated memset:
+  fill byte `arg_2h` (packed ×4 into a dword), row width `arg_6h` bytes,
+  `arg_4h` rows; row stride (`+4`) and pixel-data pointer (`+0x10`) both
+  read off the destination-buffer descriptor above, not a scalar arg.
+  No transparency/clip logic — a flat clear/fill primitive, likely the
+  background-clear or a debug/solid-color path.
+- **`S_017` (`0x2964`) = conditional merge, asm-verified**: for each dest
+  byte, `mov ax, es:[edi]`; `inc al`; only if that made `al==0` (i.e. the
+  dest byte **was `0xFF`**) does it copy `ds:[esi]` over it, else the dest
+  byte is left alone; advances both pointers regardless. I.e. **it writes
+  source pixels only into dest bytes currently holding sentinel `0xFF`,
+  everywhere else is a no-op.** The dirty-rect-restore hypothesis from
+  the previous version of this note is **disproven** — see
+  `func_0x00003f62` below, which turns out to be the erase/restore
+  routine itself and calls `S_015`/`S_020` directly, never `S_017`.
+  Real caller (traced via `relocations` → `JUNGS01` ordinal 17 in
+  JUNGLE.EXE, asm-verified against rizin's own import-fixup label at
+  file offset 0x4c0a): the **palette-fade routine** `0x4ba4` (the
+  0x0A/0x0B fade-tag handler), which calls it exactly once — gated by
+  `if ((*0xe32 | *0xe30) == 0)` — with args `(0, 1, *0x14d4, *0x14d6, 0,
+  *0xe1e)` (screen-sized width/height-looking globals), then splits its
+  32-bit register return into `*0xe30`/`*0xe32` and reuses that pair as
+  width/height-shaped args to two later blit calls in the same function.
+  Net: **role unresolved** — looks like a one-time, memoized,
+  screen-sized init/query at fade start rather than a per-object
+  restore step, but the decompiled internal signature (3 args) doesn't
+  match the 6 words the caller pushes, so the exact contract isn't
+  pinned down. Flagging as still open rather than guessing further.
+- **Clip-flag helper `0x2f1e`** (called from `S_015`'s RLE path, args
+  taken from the caller's own stack frame at `bp-0xe`/`bp-6`/`bp-4`):
+  computes a 2-bit code — bit 1 set if `x != 0` (sprite starts left of
+  the dest origin → needs left clip), bit 0 set if `x + width != header
+  width` (sprite extends past the requested run → needs right clip). The
+  decompiled return value is unused by the caller in the visible C, so the
+  real effect is presumably via a register/flag not modeled by the
+  decompiler (`in_ECX` is consumed immediately after the call) — this is
+  the clipping signal TODO asked about, but its exact wiring into the RLE
+  loop wasn't fully pinned down this session.
+
+Net effect on the rewrite: two blit primitives are needed (RLE-decode and
+raw-colorkey-copy, colorkey = palette index 0), both with a mirror-write
+mode selected by a caller flag, plus a flat-fill primitive. `S_017`'s
+`0xFF`-sentinel merge is real but its role is still open (see below);
+pinning down exactly how `0x2f1e`'s clip code reaches the RLE copy loop
+is also still open.
+
+### `func_0x00003f62`: the dirty-rect erase/restore routine (2026-07-26)
+
+Traced per TODO follow-up ("trace func_0x00003f62 to confirm/refute the
+S_017 hypothesis above"). Full body decompiled cleanly (184 bytes, no
+"unknown calling convention" ambiguity in the control flow, only in the
+exact arg names):
+
+1. `func_0x00006622(ctx+0x862)` — a "background active for this object"
+   gate check; bails (returns 1 doing nothing) if false. `ctx` = the
+   fixed global context pointer at absolute `0x44` used throughout
+   JUNGS01 (same one holding the `+0x44C/+0x44E` remap table from the
+   sprite-struct note above).
+2. Computes a delta rect from four locals: `w = var_4h-var_8h`,
+   `h = var_6h-var_ah`. Calls `func_0x00003d5e(w,h)` — **not a rect
+   validator** (corrected below, see the dedicated note): it ensures
+   the shared destination-buffer descriptor at `ctx+0x444/0x446` is
+   large enough for a `w×h` image, growing it if not; `0x3f62` bails
+   (returns 0) only if that (re)allocation fails.
+3. Branches on `ctx+0x448 | ctx+0x44a` (the same flag pair `S_040`
+   installs per-object, but read here off the *global* context):
+   - **both zero** → `S_020(0x3958)` solid-fills the delta rect with
+     flat color `ctx+0x880`, writing through the descriptor at
+     `ctx+0x444/0x446`.
+   - **either set** → `S_015(0x2740)` RLE-decodes the real background
+     bitmap into the delta rect, positioned at
+     `(var_8h+ctx+0x886, var_ah+ctx+0x884)`, flags `ctx+0x448/0x44a`,
+     same destination descriptor.
+4. Finishes with `func_0x00003ba6(&var_ah)` then
+   `func_0x000040e4(ctx+0x444, ctx+0x446, var_8h, var_ah)` — passes the
+   same destination-descriptor far pointer plus a position, matching
+   `0x40e4`'s present-to-screen role from the note below.
+
+**This directly answers the open question from the S_ blit-family note:
+`func_0x00003f62` is the erase/restore step, and it repaints real
+background pixels itself (flat color or the actual background bitmap) —
+it never produces or relies on an `0xFF` sentinel, and it never calls
+`S_017`.** The dirty-rect double-buffer pattern from the sprite-struct
+note is now closed end-to-end — see the next section for the two tail
+calls (`func_0x00003ba6`, `func_0x000040e4`), which turn out to be the
+overlap-redraw and screen-present steps.
+
+### `func_0x00003ba6` + `func_0x000040e4`: overlap-redraw and present (2026-07-26)
+
+Traced `0x3f62`'s two tail calls to close the dirty-rect pipeline.
+
+**`func_0x00003ba6` = redraw every object overlapping the just-erased
+rect.** Loops the global object list (`ctx+4`, count `ctx+0x87c` — same
+list/count `S_072` uses for show/hide-all). Per object: skip if status
+byte `+0x4e == 0` (inactive, matches `S_063`), else call
+`func_0x00006622(objRect, ...)` — **confirmed, not just hypothesized,
+by reading its body: this is a plain 2-rect intersection test**
+(`out.x0=max(a.x0,b.x0)`, `out.x1=min(a.x1,b.x1)`, same for y, returns 1
+only if both spans are non-empty — textbook `IntersectRect`). Only when
+the object's rect overlaps does it get redrawn: branches on global flag
+`ctx+0x4c`/object flag between `S_019` (`0x3098`, the raw/colorkey
+blitter from the note above) and a second sibling `func_0x000021a6`
+(traced below — a masked blit variant, not a per-type dispatcher); a
+third path (`func_0x00001498`) handles objects that fail the
+`+0x4e`/intersection gate. **So the full erase
+cycle is: shift current rect → shadow-rect cache, repaint the vacated
+box (`0x3f62` → `S_020`/`S_015`), then redraw every object whose rect
+overlaps that box (`0x3ba6` → `S_019`/`func_0x000021a6`).**
+
+**`func_0x000040e4` = present the composited buffer to the screen via
+GDI**, asm-verified via the two `lcall 0, 0xffff` (rz-ghidra's
+unresolved-far-call placeholder) sites, resolved against the real period
+`GDI.EXE` binary found in the toolchain tree
+(`MS/vc10pro/MSVC10P/DEBUG/GDI.EXE`, queried with `rizin -qc iE` for
+ground-truth ordinal→name, not guessed):
+- caches the erased rect's width/height into `ctx+0x20/0x22` and
+  `ctx+0x24/0x26` (32-bit, high word forced 0);
+- if global flags `ctx+0xa81` and `ctx+0xa82` are **both zero** (normal
+  1:1 display): calls **`GDI` ordinal 443 = `SetDIBitsToDevice`** — a
+  direct, unscaled blit of the back-buffer DIB to the window's DC;
+- **else** (scaled/stretched display mode): computes a scale factor from
+  `ctx+0x876/0x878/0x87a` (`imul` against the rect dimensions) and calls
+  **`GDI` ordinal 439 = `StretchDIBits`** with raster-op `0xCC0020` =
+  `SRCCOPY` (the `mov ax,0x20 / mov dx,0xcc` pair immediately before the
+  call is exactly the classic Win16 `SRCCOPY` DWORD literal).
+
+So the display has two presentation modes — 1:1 window and a
+scale-to-fit window — selected by two boolean flags in the global
+context, and the engine renders entirely into an off-screen DIB that
+only ever reaches the screen through this one present function. Useful
+for the rewrite: the SDL equivalent is a single "blit backbuffer texture
+to window, optionally scaled" call, gated the same way.
+
+Open threads from this pass: `func_0x00001498` (the third `0x3ba6`
+dispatch target), and `func_0x00003d5e` (the rect-validate call in
+`0x3f62`, not yet opened).
+
+### `func_0x000021a6`: masked sprite blit (2026-07-26)
+
+Traced the `0x3ba6` dispatch sibling to `S_019`. Full 1433-byte body
+read — it is **not** a per-type dispatcher (correcting the previous
+note's guess). It's structurally a duplicate of `S_015`+`S_019`
+combined into one function: identical 5-word signature, the same
+`header+9 & 0x80` compressed-vs-raw branch, the same `arg_2h & 1`
+mirror-flip logic, and the RLE arm even reuses the same clip helper
+`0x2f1e`. Byte-for-byte the same four code paths (raw/RLE ×
+forward/mirrored) as the two blit-family functions above.
+
+**The one difference, present at every single pixel-write site across
+all four paths:** the write is gated on the *destination* byte already
+being non-zero, not just the source —
+`if (*EDI != 0) *EDI = pixel;` — versus `S_019`'s plain
+`if (src != 0) *EDI = src;`. So `func_0x000021a6` is a **masked overlay
+blit**: it can only paint over pixels some earlier draw already touched
+in the same buffer; wherever the destination is still raw background
+(`0`), the source pixel — however opaque — is silently dropped.
+**Correction from the caller-side trace below (`func_0x00001498`): the
+S_019-vs-`0x21a6` choice is NOT a per-object mode flag** — both callers
+run the identical test `ctx+0xa7e=='\0' || ctx+6==obj`. Reading
+`ctx+6` as **"the primary/base object pointer"**: that one object always
+draws unmasked (`S_019`, establishing real content in the buffer),
+every other object draws masked (`func_0x000021a6`, only able to paint
+where the primary object already left nonzero pixels) — unless
+`ctx+0xa7e` is zero, which turns masking off globally. Plausible design:
+overlay/decoration sprites are clipped to the primary sprite's
+silhouette by construction, rather than needing per-object clip masks.
+
+Net effect on the rewrite: three blit primitives, not two — RLE-decode,
+raw-colorkey-copy, and a masked variant of each gated on
+dest-already-nonzero — sharing one format and one mirror-flip
+convention.
+
+### `func_0x00001498`: composite (multi-part) object redraw (2026-07-26)
+
+Traced `0x3ba6`'s third dispatch target — the `else` arm taken when
+`obj+0x4c != 0`. **New sprite-object struct fields:** `obj+0x4c`, until
+now assumed a boolean, is actually a **sub-part count**; `obj+0x2e` is a
+**pointer to a sub-part array**, stride 6 words (12 bytes) per entry.
+The function loops that array (`base = *(obj+0x2e)`,
+`end = base + count*6`) and per entry:
+
+1. Rect-intersect-tests the entry's own rect (`func_0x00006622`, the
+   same `IntersectRect` helper as the outer per-object loop) against
+   the erased region — skips the part if it doesn't overlap, exactly
+   mirroring `0x3ba6`'s own outer gate one level down.
+2. Runs the **identical `ctx+0xa7e`/`ctx+6==obj` test** from the note
+   above to choose `S_019` vs `func_0x000021a6`.
+3. Blits using the **composite object's own single bitmap handle**
+   (`*(obj+0x3a)`, passed unchanged to every part) but a **per-part
+   rect offset** (`part[2]/part[3]` substitute for the object's own
+   `+0x6/+0x4`) and **per-part flag pair** (`part[0]/part[1]` substitute
+   for the object's own `+0x28/+0x2a`).
+
+So a composite object is one shared sprite-sheet bitmap plus a list of
+{flagsA, flagsB, rectY1, rectY0} sub-regions, each independently
+clip-tested and blitted to its own screen position — most plausibly
+**tiling** (a background or panel built from repeated fixed regions of
+one bitmap resource) rather than a multi-bitmap composite, since only
+one handle is shared across all parts. `obj+0x4c == 0` (simple sprite,
+direct blit) vs `!= 0` (composite, this loop) is therefore also the
+answer to why `0x3ba6` branches the way it does — not a rendering-mode
+flag but "is this object built from more than one placed region."
+
+### `func_0x00003d5e`: destination-buffer descriptor allocator (2026-07-26)
+
+Traced the last open call from `0x3f62`. **This is not a rect
+validator** (correcting the guess in that note) — it's a grow-on-demand
+allocator for the shared destination-buffer descriptor that every blit
+primitive's trailing far-pointer argument actually points to. Called as
+`func_0x3d5e(width, height)`:
+
+1. Rounds `height`... actually rounds **width** up to a 4-byte boundary:
+   `rowBytes = (width + 3) & 0xFFFC` — classic DWORD-aligned DIB row
+   padding.
+2. Computes required size: `rowBytes * height + 0x14` (0x14 = 20-byte
+   header prepended to the pixel data, in the same allocation).
+3. Compares against the **currently cached capacity**,
+   `ctx+0x872`/`ctx+0x874` (width/height already allocated) — a
+   grow-only cache: if the new size doesn't exceed what's already
+   allocated, it's a no-op (return 1, reuse the existing buffer).
+4. If bigger is needed: calls an unresolved far routine (another
+   `lcall 0,0xffff` placeholder, not chased down this session — almost
+   certainly a `KERNEL` `GlobalAlloc`/`GlobalReAlloc`-family call given
+   the far-pointer return and Win16 segment idiom); bails (`return 0`)
+   on failure.
+5. On success, writes the new allocation's own header in place:
+   `+2` = height, `+4` = rowBytes (the "stride" figure every blit
+   primitive reads), `+6` = width, `+8` = 0 (a dirty/refresh flag,
+   cleared), `+0x10/+0x12` = far pointer to `header_base+0x14` (i.e.
+   the pixel data immediately follows the 20-byte header in the same
+   block). Then updates the module globals: `ctx+0x444/0x446` = far
+   pointer to this new header (the pointer every `S_0xx` blit call's
+   trailing two words actually are), `ctx+0x872/0x874` = the new cached
+   capacity.
+
+**This retroactively corrects every earlier note in this file that
+called `ctx+0x444/0x446` (or the equivalent trailing blit-call args) a
+"stride pair" or "row stride"** — it is a **far pointer to this
+descriptor struct**; the actual per-row stride is one field inside it
+(`+4`), read by the blit primitives (confirmed directly in `S_020`'s
+body: `*(ptr+4)` used as the fill loop's row stride, `*(ptr+0x10)` as
+the pixel-data pointer — exact match to the fields this function
+writes). Net effect on the rewrite: this is the back-buffer's
+(re)allocation policy — one shared, lazily-grown, DWORD-row-aligned
+pixel buffer with an embedded 20-byte header, reused across frames
+unless a bigger image is requested. The unresolved allocator call is
+still open if the exact Win16 API matters for behavioral fidelity, but
+for an SDL rewrite this whole function is just "ensure backbuffer is at
+least W×H, DWORD-row-aligned" — a `realloc`-shaped helper.
+
+### Per-type dispatcher trio: `0x787C`/`0x7698`/`0x79D3` (2026-07-26)
+
+Resolved the case→resource-type mapping for the object-system's three
+per-type dispatchers (TODO: "Per-type dispatcher trio case bodies"),
+JUNGLE.EXE, all addresses raw file offsets.
+
+**Index arithmetic (asm-confirmed, identical in all three dispatchers):**
+`ax = param2` (the caller-supplied *expected* type, e.g. tag 0x02's second
+operand); `dec ax; cmp ax,0xf; ja default; shl ax,1; xchg bx,ax; jmp word
+cs:[bx+TABLE]`. **So `case_index = resource_type_id − 1`** — a direct,
+16-entry (types 1..16) jump table per dispatcher, no indirection beyond
+that. `0x787C`'s table is at `0x670a`; `0x7698`'s (destroy) at `0x64d0`;
+`0x79D3`'s (third, role below) at `0x67f8`. Verified by reading the table
+bytes back and disassembling every target.
+
+**Sanity-checked against two independently-known anchors** before trusting
+the other 14 entries: type 9 (script records, known via the `0x784A`/
+`0xE236` descriptor chain) → predicted case 8 → `0x787C` table entry 8 =
+`0xead1`, matching the prior session's case-8 notes exactly. Type 15
+(script objects, known via builtins 101/102) → predicted case 14 →
+`0x787C` table entry 14 = `0x8bf4`, the "busiest" case body from the prior
+pass. Both match — mapping confirmed.
+
+**`0x787C` = create-object dispatcher.** Before indexing the table it
+calls JUNGR01 `RESGETTYPE(handle)` and compares the result against the
+caller's expected type (`[bp+4]`), erroring out (DOS-style message + `jmp`
+to a shared error path) on mismatch — so the type used for dispatch is
+the *caller-asserted* type, cross-checked against the resource's real
+type, not read fresh from the object every time. Full 16-entry table
+(type → target, `jump_table_787c.resource_type` in DB):
+
+| type | target | note |
+|---|---|---|
+| 1 | `0x254` | **inside the DOS-stub/file-header region** (before segment 1 even starts) — not real code. See below. |
+| 2 | `0x4689` | clean code |
+| 3 | `0x89fa` | clean code; type never observed as a shipped resource |
+| 4 | `0xfc56` | clean code |
+| 5 | `0x8b26` | clean code; type never observed as a shipped resource |
+| 6 | `0x444` | **data, not code** — overlaps the segment-size table; type never observed |
+| 7 (audio) | `0x8b26` | **identical to type 5's handler** — shared create logic |
+| 8 | `0x654` | data/garbage-looking; type observed only once (`JUNGLE.BIN`) |
+| 9 (script records) | `0xead1` | clean code — **anchor** |
+| 10 | `0xd8d1` | clean code; heavily used (up to 3149 instances in `JUNGHIPP.BIN`) |
+| 11 | `0xd88b` | clean code; rare (2–26 instances) |
+| 12 | `0xdb0b` | clean code; type never observed as a shipped resource |
+| 13 | `0x5a74` | clean code; heavily used (up to 349 instances) |
+| 14 | `0x7689` | **near-no-op** (immediate return-with-cleanup) despite being the single most common resource type in several `.BIN`s (up to 936 instances) |
+| 15 (script objects) | `0x8bf4` | clean code, busiest body — **anchor** |
+| 16 | `0x8bd0` | clean code; moderate use (26–58 instances) |
+
+**Type 1 (sprite) has no real create case — confirmed, not a misread.**
+Directly disassembled `0x254`: `push cs; pop ds; mov ah,9; int 0x21; mov
+ax,0x4c01; int 0x21` — the classic MS-DOS "print string, then
+`ExitProcess`" idiom, i.e. genuinely inside this NE file's leftover DOS
+stub ("This program requires Microsoft Windows"), which sits before the
+real code segments in the file layout. This is consistent with, and now
+explains, the already-solved uid→handle binding mechanism: sprites are
+never created via tag 0x02/`0x787C` at all — they're bound directly via
+tag 0x3B/0x3C (`0xB9FA`/`0xBA7A`/`0xBAF2`/`0xBB7A`, solved 2026-07-16).
+The generic per-type dispatcher trio was written to cover 16 resource
+type slots but this specific title's shipped scripts never issue a
+tag-0x02 create for type 1, so that slot's table entry is uninitialized
+leftover/dead data rather than a bug.
+
+**`0x7698` = destroy-object dispatcher**, same index arithmetic and
+16-entry table shape, table at `0x64d0`. Type 1's destroy entry (`0xff`)
+is *also* inside the file-header region — dead for the same reason.
+Notably, **type 11's destroy entry is an explicit `0x0000` NULL
+sentinel** — no destroy handler exists for that type at all (consistent
+with its low, sporadic instance counts). Full table in DB
+`jump_table_7698` (target addresses only this pass; case bodies not yet
+individually decompiled — see TODO follow-up below).
+
+**`0x79D3` = "third" dispatcher, role now inferred (not fully proven):**
+same index-arithmetic idiom, table at `0x67f8`. Read its full body at the
+one entry point sampled (ends by setting `bx` to 0 or 1 across several
+branches — e.g. `cmp word es:[si+4],1` / `cmp word es:[si],1` /
+`cmp word es:[si+6],1` gating which branch sets `bx` — then `ax = bx` as
+the return value): this reads as a **per-type boolean predicate**
+("is this resource ready/valid?", testing type-specific flag/count
+fields), not a create/destroy operation. Two of its 16 table entries are
+explicit sentinels rather than real code: type 2 → `0xFFFF`, type 3 →
+`0x0000`; **type 14 → `0x0000`** (no predicate at all for the single most
+common on-disk resource type, echoing that type's near-no-op create
+case). Full table in DB `jump_table_79d3`; individual case bodies not
+yet decompiled to confirm the predicate hypothesis precisely — flagged
+as a follow-up, not asserted as solved.
+
+**Follow-up (not done this pass):** the create/destroy/third case bodies
+beyond the two anchor types (9, 15) haven't been individually pulled
+through `pdg`/read as C — the table above only reflects
+disassembly-level triage (clean-code vs. data vs. duplicate vs. null).
+Full per-type struct recovery (the "Resource types 10/13" TODO item)
+should now read the *specific* case body for each type of interest using
+this confirmed mapping, the same technique that recovered the S_ blit
+primitives' arguments this session (read the caller/case body, the
+struct fields fall out of what it reads from the raw resource bytes and
+writes into the runtime object).
+
+### JUNGR01 `RESCREATEWAVEEVENT`/`RESENUMRESOURCES` (2026-07-27)
+
+Traced two small JUNGR01 exports, first pass into the audio side (TODO's
+"A_ channel struct" item). **Address correction along the way:** a prior
+join between the `entry_points` and `exports` DB tables had an off-by-one
+— `RESCREATEWAVEEVENT` is ordinal 5 at `0x0b3e`, *not* `0x1fcc` as an
+earlier note claimed; `0x1fcc` is actually ordinal 6, `RESENUMRESOURCES`.
+Confirmed both via `rizin -qc iE JUNGLE/JUNGR01.DLL` directly rather than
+trusting the join — worth doing that check before citing any address from
+this table pairing again.
+
+**`RESENUMRESOURCES` (`0x1fcc`) = generic enumerate-with-callback.** While
+`*(obj+0x192) != 0` (event count), loop index `0..count-1`: fetch a
+10-byte record via `func_0x000013d8(index, obj)` — a banked-array
+indexer, bank size 6500 (`0x1964`) records, per-bank far-pointer array at
+`obj+8` (`{offset@+8, segment@+10}` per bank slot, 4-byte stride) —
+then invoke the caller-supplied callback (3rd arg, called through a
+function pointer), stopping early the moment the callback returns 0.
+Classic `EnumXxx`-shaped API; the "resource" in the name likely refers to
+event/cue records within one audio channel's table, not 7L container
+resources.
+
+**`RESCREATEWAVEEVENT` (`0x0b3e`) = builds one hardcoded event
+descriptor per channel — not a general constructor despite taking 3
+args.** Clears channel field `+0x18e` (new field, adjacent to the
+already-known `+0x192` event-count field — both sit inside the
+previously-flagged `+0x179..+0x197` channel range, extending it).
+Allocates/inits a 40-byte local buffer via `func_0x00001410(0x1c=28, 0,
+&buf)`; if that and `func_0x000009a0(obj)` both succeed, pokes six fixed
+words into the buffer's tail — `0x72, 0x205, 0x106, 0x20f, 0x5a, -1` —
+and hands the whole buffer to an unresolved far call (`lcall`/`0xffff`
+placeholder pattern, same as elsewhere this session; arg `0x1fb`, real
+target not chased). The six constants don't match any Windows message or
+MM API constant I can place with confidence — left as unresolved rather
+than guessed.
+
+**Neither export is C++-mangled or touches `TAGRESAUDIOINFO`** — that
+struct is specific to the separately-mangled `AUDIO_READ`/`AUDIO_REWIND`/
+`AUDIO_DONE` exports (ords 57/52/54), traced next.
+
+### JUNGR01 `AUDIO_READ` (2026-07-27)
+
+**Another address correction, same bug class as the previous note:**
+`AUDIO_READ` is ordinal 57 at `0x0a02`, *not* `0x3158` — that address is
+ordinal 58, `SWINMALLOC` (a thin `GlobalAlloc` wrapper: flags
+`0x2002` = `GMEM_MOVEABLE|GMEM_ZEROINIT`, unresolved far call = the
+alloc, then a second call on success that's almost certainly
+`GlobalLock`). Confirmed both via `rizin iE` directly.
+
+**`AUDIO_READ` = `long AUDIO_READ(TAGRESAUDIOINFO *info, int *buf, long
+count)`** (matches the mangled signature exactly). Traced:
+
+1. Dereferences `info` through the same var-param/shared-frame idiom seen
+   in `func_0x00002f1e` earlier this session (the first arg is the
+   *address of* the caller's pointer variable, not the pointer itself).
+2. Saves and zeroes `info+4`/`info+6` for the duration of the call.
+3. **Writes the caller's count/position argument into `info+0x18E`** —
+   the exact same field `RESCREATEWAVEEVENT` clears at setup (previous
+   note). Cross-confirms `+0x18E` as a **read position/cursor field**,
+   shared between the event-cue system and the raw byte-stream read
+   path — not two coincidentally-adjacent fields, the same one.
+4. Delegates the actual I/O to `func_0x00001410` — **the same helper
+   `RESCREATEWAVEEVENT` calls**, now confirmed (via two independent
+   callers) as a shared low-level read primitive, plausibly a wrapper
+   around `RESREADDATA`/`RESSEEKRESOURCE`. Not traced itself yet.
+5. Writes `info+0x18E` back out to the caller after the call — so it's
+   an in/out position parameter, advanced by the read.
+6. Restores `info+4`/`info+6`.
+7. A second unresolved far call (`0,1,0,0,info[0]`) produces the actual
+   32-bit return value, unless step 4 failed, in which case the return
+   is forced to 0.
+
+Net: `AUDIO_READ` is a thin position-tracking wrapper, not where the
+actual codec/decode work happens — that's inside `func_0x00001410` and
+the still-unresolved far call at the end, both open follow-ups.
+
+### `func_0x00001410`: audio reuses the sprite decompressor (2026-07-27)
+
+Traced the shared reader both `RESCREATEWAVEEVENT` and `AUDIO_READ`
+delegate to. **Major cross-confirmation: audio resource loading and the
+already-solved sprite/container decompression machinery are the same
+code**, not just structurally similar.
+
+`func_0x00001410(info, ...)` dispatches on flag byte `info+0x116`
+between two read strategies:
+
+- **`func_0x00001314`** (flag set) — a **4 KB circular-buffer streaming
+  reader**. Each iteration clamps the read to whatever space remains
+  before offset `0xFFC` in the buffer, reads that chunk via
+  `func_0x00000a13`, advances the **shared position cursor `info+0x18E`**
+  (same field `AUDIO_READ`/`RESCREATEWAVEEVENT` touch), and on crossing
+  the `0xFFB` boundary calls a refill pair (`func_0x000005ea`/
+  `func_0x0000053a`) then resets the cursor to 0 — a real ring buffer,
+  presumably for streamed (CD/disk, real-time) playback rather than
+  fully-preloaded audio.
+- **`func_0x00000caa`** (flag clear, the default/direct path) — tests
+  **the exact same `*(header+9) & 0x80` compression flag** used by
+  `S_015`/`S_019` in the JUNGS01 blit pipeline (this session's earlier
+  work), on a header pointer with the identical shape to the already-
+  solved 20-byte type-1 sprite header (`u16 0x0014, width, stride,
+  count, flags=0x8000, ...`). Its decompiled pseudocode is corrupted by a
+  function-boundary mis-detection (heavy `unaff_BP`/`unaff_SI`/`unaff_DI`
+  noise, same issue class as `func_0x00002f1e`/`func_0x00002fe6`
+  earlier this session, and it even spliced in a *separate* function
+  starting at `0xD80`) — re-read directly from raw asm (`0xCAA`'s real
+  body ends at `0xD7D`, `ret 0xa`):
+  - **flag SET (compressed)**: calls **`0xBC0` directly — the already-
+    solved sprite RLE decompressor from `RESEXPANDBITMAP`'s chain
+    (2026-07-06 finding)** — then clears the top bit of that same flag
+    byte (the documented "decompress once, cache" behavior), and jumps
+    straight to the shared tail. No I/O, no notification — the data is
+    already resident, only RLE expansion is needed.
+  - **flag CLEAR (uncompressed)** — the more elaborate path: copies the
+    20-byte header verbatim (`rep movsw`, 10 words), computes a 32-bit
+    file position from the info struct's `+0x1b2` field, then calls a
+    **real internal far function at segment `0x43f`, offset `0x218c`**
+    (JUNGR01's own segment 2 — not yet named, the actual disk-read
+    primitive) to fetch the bytes. Only if that succeeds does it call
+    **`func_0x00000c54`** (traced previous session turn — a guarded
+    `SendMessage`) with args `(info, 0x590)` — `0x590` is a literal
+    message-ID constant, not yet identified — and then release a scratch
+    buffer via **`WINFREE`** (JUNGU01 ordinal 11; the `lcall 0,0x49f`
+    I'd initially tried to chase as an internal address was actually an
+    *unresolved relocated import* — same placeholder pattern as the
+    `SendMessage` call, resolved the same way via `relocations`;
+    confirmed a `GlobalFree`-style deallocator, the counterpart to
+    `SWINMALLOC` found earlier — clears the handle to 0 on success).
+
+**Conclusion: `0xCAA`/`0xBC0` are not sprite-specific.** They're the
+engine's generic "read this resource's bytes, decompressing via the RLE
+codec if the header says so" primitive — shared verbatim by sprite
+loading (`RESEXPANDBITMAP`) and audio loading (`AUDIO_READ` →
+`func_0x00001410` → `func_0x00000caa`). This strongly supports (though
+doesn't yet directly prove for type-7 specifically) the TODO's "confirm
+13/15 compression codec (bit-15-flagged first words)" hypothesis being a
+*general container convention* rather than something to verify
+type-by-type — worth checking first when that item is picked up.
+
+### Segment 2 `0x218c` (file offset `0x2b1c`): scatter-list reader (2026-07-27)
+
+Traced the internal far call `0xCAA`'s uncompressed branch makes.
+**`0x43f` was itself unrelocated placeholder bytes** — `relocations`
+shows a `segment`-type fixup patching that word to point at segment 1
+(the same segment this code lives in), so `0x218c` is a
+**segment-relative offset**, not a raw file offset: real address =
+`seg1.file_offset (2448) + 0x218c = 0x2B1C`. (General lesson, worth
+repeating: any `lcall SEG, OFS` where `SEG` isn't a recognizable
+placeholder like `0`/`0xffff` still needs a `relocations` check before
+trusting it — it can be an *intra-module* segment fixup rather than a
+literal value.) Not previously seeded in the DB; decompiled live
+(`af`+`pdg`) for this trace.
+
+**This is a scatter-list / chunked-descriptor reader, not audio-specific
+— matches the pattern from `0xCAA`/`0xBC0`: what looks like an
+audio-loading detail turns out to be shared resource-system
+infrastructure.** Loop body, each iteration:
+
+1. Dereferences a descriptor pointer (`*_arg_ch`, a far pointer argument
+   that advances each iteration) and splits it: **top 3 bits (`&
+   0xE000`) = a source-type tag, low 13 bits (`& 0x1FFF`) = a length**
+   for this chunk.
+2. Dispatches on the tag:
+   - **`0xE000`** — terminator/sentinel: return 0 or 1 depending on
+     whether the requested total length was fully consumed.
+   - **`0x0000`** — plain in-memory chunk: calls **`COPYHUGEBYTES`**
+     (JUNGU01 ordinal 2, resolved via `relocations` the same way as
+     `SendMessage`/`WINFREE` — a segment-crossing/`>64K` memory copy
+     helper) to copy it directly.
+   - **`0x2000`** — calls **`func_0x00024774`** (internal, not traced).
+   - **`0x4000`/`0x6000`/`0x8000`** — maps to a small type constant
+     (`0x10`/`0xB`/`0xC` respectively), calls **`func_0x00024da8`** then
+     **`func_0x00002fca`** (both internal, not traced) — a shared
+     handler parameterized by which of the three tags fired.
+   - anything else: return 0 (unsupported tag).
+3. Advances the descriptor pointer past the consumed chunk, accumulates
+   the destination position (32-bit, `arg_8h`/`arg_ah` pair) and
+   decrements the remaining requested length (`arg_6h`/stack pair), then
+   loops.
+
+Reading: a resource's data isn't necessarily one contiguous block — it
+can be described as a **list of chunks of different backing kinds**
+(plain memory vs. at least three other device/source types, tag values
+suggestive of a driver or disk/CD track selector), and this function is
+the generic "walk the list, copy/fetch each chunk however its tag says
+to" primitive.
+
+### `func_0x00024774`: a new byte-run compression codec (2026-07-27)
+
+Traced the `0x2000`-tag handler from the scatter-list reader above.
+**Address resolution note, same pattern twice now:** the call site was
+`lcall 0x220c, 0x26b4` — both halves unrelocated placeholders (the "name"
+`func_0x00024774` that `pdg` prints is rz's real-mode linear encoding,
+`segment*16+offset`, of that *unresolved* far pointer, not a usable
+address by itself). `relocations` shows the segment word is another
+`internal_ref` → segment 1 (this same segment), so the real address is
+`seg1.file_offset(2448) + 0x26b4 = 0x3044`. Not previously seeded;
+decompiled live (`af`+`pdg`).
+
+**This is a distinct, previously-undocumented byte-run compression
+codec** — structurally different from the sprite's row-based RLE
+(`0xBC0`), though the same fill/literal-run *idea*. Signature:
+`int32 decode(uint16 srcLen, dest_far, src_far)` (returns bytes
+written). Grammar, read from the control flow directly:
+
+- Read opcode byte `c` from the source stream.
+- **`c == 0`**: end of the byte-opcode run of records — drop into a
+  16-bit-value record instead: read a signed `int16 v` (and skip a
+  3-byte record), then:
+  - `v < 0`: **literal run** — copy `|v|` bytes verbatim from source to
+    dest.
+  - `v >= 0`: **fill run** — read the next source byte as a value, write
+    it `v` times to dest.
+- **`c` in `1..200`**: **fill run** of length `c` — read next byte as
+  value, write it `c` times.
+- **`c` in `201..255`**: remaps via `(c + 0x38) & 0xFF` to a small count
+  `1..55`, then **literal run** — copy that many bytes verbatim.
+- Repeat until a `0` opcode is consumed via the value-record path, or
+  the destination pointer reaches the pre-computed end (`src_far +
+  srcLen`, i.e. the *source* bound, not dest — bounds checked against
+  the read cursor `puVar7`, worth double-checking on a from-scratch
+  re-derivation before hard-coding into a decoder).
+
+Net: this is a real, decodable RLE variant (fill-run + literal-run,
+byte-oriented, no row/width awareness unlike the sprite codec) — a
+strong candidate for the actual **type-7 audio compression codec**,
+since it's reached specifically through the audio read path's
+`0x2000`-tagged scatter chunks.
+
+**Cross-check against real type-7 bytes (2026-07-27): partially
+validated, not fully confirmed.** Extracted all 99 type-7 resources from
+`JUNGMAIN.BIN` (`parse7l.py extract`; the 256-count in the tool's own
+progress message is misleading — it prints `i+1` from the last loop
+index, actual output was all 2595 resources including 99 of type 7) and
+ran the derived grammar against 5 samples (7–11 KB each) as a standalone
+Python re-implementation, starting at byte 0 of the raw extracted file:
+
+- **The plain opcode paths (fill-run `1..200`, literal-run
+  `201..255`) decode cleanly and arithmetically check out.** E.g.
+  `res0850_t07.bin` starts `09 9c a8 19 23 17 …`: fill 9×`0x9c`, fill
+  168×`0x19`, fill 35×`0x17` — running output length 212 bytes,
+  exactly `9+168+35`, before anything goes wrong. One sample
+  (`res1726_t07.bin`) decoded 1079 input bytes into a very plausible
+  63860 output bytes (≈59× expansion) via this path alone before
+  hitting the next issue — a strong signal these opcodes are real.
+- **The `0x00`-triggered "extended 16-bit value" record consistently
+  produces nonsensical lengths.** In `res0850_t07.bin`, byte 6 is
+  `0x00`; the following two bytes (`33 ac`) read as a little-endian
+  `int16` = `-21453`, which I'd derived as "negative → literal-copy
+  `21453` bytes" — impossible from a 7194-byte file. **All 5 samples
+  tested hit this exact failure class** (not random garbage, not
+  varied failure points — the same specific branch every time),
+  strongly suggesting a **specific mis-derivation in that one branch**
+  of the grammar (wrong field width/sign/offset, or the record means
+  something other than an extra-large literal/fill length — e.g. a
+  skip/seek amount, an end-of-block marker with a differently-scaled
+  field, or something read from a different pointer than I assumed)
+  rather than the codec being wrong wholesale, given how cleanly the
+  ordinary opcode paths check out first.
+
+**Conclusion: keep the fill-run/literal-run grammar (opcodes `1..255`)
+as reasonably confirmed; treat the `0x00`-opcode extended record as
+still open** — needs a raw-asm re-derivation of exactly what `puVar6`/
+`puVar7` point to at the moment of that branch (the `pdg` pseudocode's
+`goto`-heavy control flow is easy to misread there, same class of risk
+as the boundary mis-detection issues hit earlier this session, though
+this looks like a genuine misreading on my part rather than a decompiler
+bug). Standalone test script + method: extract via `tools/parse7l.py
+extract`, decode candidate bytes with a from-scratch Python
+re-implementation of the traced control flow, check for internal
+consistency (do lengths/positions make sense against the actual file
+size) rather than trusting the decompile's variable names at face
+value — same rigor the original sprite RLE grammar got verified with
+back on 2026-07-06.
+
+### `func_0x00024da8`: second codec's state initializer — likely LZW (2026-07-27)
+
+Traced the `0x4000`/`0x6000`/`0x8000`-tag handler's first call from the
+scatter-list reader (`func_0x00002b1c`). Same address-resolution pattern
+as `func_0x00024774`: the printed name is rz's `segment*16+offset`
+encoding of an unresolved far call (`lcall 0x22af, 0x22b8`); `relocations`
+resolves the segment word to segment 1 again (same relocation entry
+class as the earlier two calls — every far call in this routine targets
+this same segment), real address `2448 + 0x22b8 = 0x2C48`. Not seeded;
+decompiled live (`af`+`pdg`) — this one came back clean, no boundary
+artifacts.
+
+**`func_0x00024da8(type, ctx)` initializes a decoder-state struct, and
+the numbers point strongly at LZW (variable-width-code compression),
+not the fill/literal RLE from `func_0x00003044`:**
+
+- `type` is clamped to `9..12` (defaults to `11` outside that range) —
+  and `1 << type` gives `512..4096`, **exactly the classic 9-to-12-bit
+  code range LZW implementations use** (GIF/TIFF/Unix-`compress`-style:
+  start at 9-bit codes, grow as the dictionary fills, cap at 12 bits).
+- Per `type`, writes 8 words into `ctx+0x20..0x2E`, each `(2^n−1)<<8`
+  for `n=7..0` (type 9: `0x7F00,0x3F00,0x1F00,0xF00,0x700,0x300,0x100,0`)
+  — 8 entries, matching the 8 possible bit-alignments within a byte; a
+  textbook precomputed mask table for extracting a `type`-bit code from
+  a packed bitstream starting at any of the 8 bit offsets.
+- `ctx+0xE = (1<<type)-1` (the full code-space mask), `ctx+0x10 =
+  (1<<type)-2` (a near-neighbor, plausibly the "clear dictionary" or
+  max-valid-code sentinel LZW implementations reserve one code for).
+- `ctx+0x12 = type`; zeroes several other state fields (`ctx+0xC/0x16/
+  0x18/0x1A/0x1C`, byte `ctx+0x30`) — consistent with resetting a fresh
+  decode session (bit position, current code, dictionary-fill pointer,
+  etc., not yet individually identified).
+
+**Confirmed (2026-07-27): genuine LZW, not just a suggestive number
+pattern.** Traced two more hops. `func_0x00002fca` itself turned out to
+be a generic outer driver — walks a sequence of length-prefixed
+sub-records via a far-pointer cursor (`FS:ESI` source, `ES:EDI` dest,
+loaded once via `lfs`/`les` outside the loop), delegating the real work
+per record to **`func_0x00002e00`**, which is the actual decoder and is
+unambiguously textbook LZW (the classic Welch algorithm, same family as
+GIF/TIFF):
+
+- `ctx+0x1C = 0x100` at the top — **`next_code = 256`**, the standard
+  LZW starting point (codes 0–255 reserved for literal bytes, new
+  dictionary entries begin at 256).
+- Reads a variable-width code using exactly the mask table
+  `func_0x00024da8` built (`ctx+0x1E` rotates 0,2,4,…,0xE through the
+  8-entry table, matching the 8 bit-alignments).
+- Compares the code against `ctx+0xE` (the `(1<<type)-1` sentinel from
+  init) and returns on match — **end-of-information code**.
+- Known code (`< next_code`): **walks a prefix chain backward**
+  (`prefix_table[code] → code`, emitting `char_table[code]` at each
+  step, bounded by a per-code length table) to reconstruct the string —
+  the standard LZW string-decode algorithm.
+- Unknown code (`>= next_code`): falls back to the previous string plus
+  its own first character — **the classic "KwKwK" special case**, a
+  detail specific enough to rule out any other algorithm.
+- Grows the dictionary every iteration: `char_table[next_code] =
+  firstchar; prefix_table[next_code] = prevcode; next_code += 1`.
+
+**`GetNextCode` bit-reader precisely nailed down and empirically verified
+(2026-07-27).** `ctx+0x12` = code width in bits (`type`, 9–12) — written
+once at init, never inside `func_0x00002e00`, so this is a **fixed-width**
+LZW variant: codes stay `type` bits for the whole decode, no growth as
+the dictionary fills (unlike classic GIF LZW). `ctx+0xC` = the leftover
+bit count from the last extraction, used as the shift amount for the
+next one. Per code: fetch `mask_table[ctx+0x1E/2]` (the 8-entry table
+`func_0x00024da8` built) and mask it against `ctx+0x30` (last call's
+carry byte) to keep only its still-valid bits; advance the rotating
+index `ctx+0x1E` for next time; read one fresh byte (a second if
+`ctx+0xC+8 < codewidth`, i.e. the code straddles a byte boundary);
+`new_bitpos = (8 or 16) − codewidth`; shift the assembled accumulator
+right by `new_bitpos` to land the code in the low bits; store the
+last-fetched byte as the new carry and `new_bitpos` back into `ctx+0xC`.
+
+Verified against real behavior, not just read off the asm: wrote a
+literal Python transliteration of the exact instruction sequence
+(`sim_bitreader.py`, job scratch dir) and fed it synthetic streams of
+`range(20)` packed at each of the four real code widths, using the
+actual per-type mask tables from `func_0x00024da8` — **exact match at
+all four widths (9/10/11/12)**. Confirms **MSB-first bit-packing**
+(each code's bits enter the stream MSB-first, bytes filled MSB-first).
+Also explains why the 8-entry mask table looks irregular across types
+rather than a uniform countdown: it's precomputed per-`type` for that
+width's own natural byte-realignment cycle (type 9 realigns every 8
+codes/9 bytes; type 10's table is periodic with period 4; etc.), not a
+generic bit-alignment formula.
+
+**Three parallel tables identified, all indexed by code:** `ctx+0` =
+prefix-code array (`int16`, the chain pointer), `ctx+4` = char array
+(`byte`, the code's own emitted character), `ctx+8` = length array
+(`byte`, string length for that code — used as the backward-walk loop
+bound). `ctx+0x16`/`0x18`/`0x1A` = previous-code / current-code /
+previous-code's-first-char scratch, used by the KwKwK case.
+
+So this engine has **three distinct compression schemes**: row-based
+sprite RLE (`0xBC0`), byte-run fill/literal RLE (`0x3044`), and now
+confirmed LZW (`0x2e00`, driven by `0x2fca`, initialized by `0x24da8`)
+— selected per-chunk by the scatter-list reader's tag byte. Worth
+checking, when the resource-types TODO item is picked up, whether
+type-13 (the TODO's other "confirm compression codec" target) or other
+types route through this LZW path instead of the `0x3044` codec — the
+type-7 samples cross-checked earlier this session matched the `0x3044`
+grammar on their opening bytes, so LZW is likely reserved for specific
+chunk tags/resource types rather than being type-7's primary codec.
+
+### `func_0x00000c54`: conditional `SendMessage` (2026-07-27)
+
+Traced directly from raw asm (the decompile was correct this time — only
+2 real params — the "9-arg call" seen from `func_0x00000caa`'s side was
+that caller's own decompile corruption, not this callee's). Tiny
+function: `si = param1; if (*(si+2) != 0) { push *(si+2); push param2;
+push 0,0,0; lcall far_target; }` — 5 pushed words total.
+
+Resolved the far call via `relocations`: `USER` ordinal 111. Confirmed
+against the real period `USER.EXE`
+(`MS/vc10pro/MSVC10P/DEBUG/USER.EXE`, `rizin -qc iE`, same technique used
+for the GDI ordinals earlier this session) = **`SendMessage`**. The 5
+pushed words match `SendMessage(HWND, UINT msg, WPARAM wParam, LPARAM
+lParam)` exactly once the 32-bit `lParam` is counted as two words
+(`hwnd, msg, wParam=0, lParam=0:0`).
+
+So `func_0x00000c54` is a **guarded notification call**: if a window
+handle is registered at `*(param1+2)`, send it `param2` as a message
+with zeroed `wParam`/`lParam`. Given the call site (the successful-read
+tail of `func_0x00000caa`'s uncompressed branch) and that
+`RESCREATEWAVEEVENT` (earlier note) registers a hardcoded 40-byte
+descriptor ending in six otherwise-unexplained constants, this is a
+strong candidate for **where that descriptor's hwnd/message-id actually
+get used** — i.e. a completion notification back to some window each
+time a chunk of uncompressed audio data is read. Not proven (the exact
+values reaching `func_0x00000c54`'s two params from `func_0x00000caa`'s
+corrupted call site still need a raw-asm re-read to confirm which
+locals map to hwnd vs. message), but a clear next step.
+
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 
 `5_relocs_to_db.py` parses NE per-segment relocation tables (chains expanded
