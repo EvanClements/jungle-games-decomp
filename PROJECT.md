@@ -116,7 +116,8 @@ at the end. Layout (all little-endian):
   tag does) remain the open item.
 - **Resource types** observed: **1** = RLE sprites — **fully decoded and
   verified** (118/118 sprites in OPTS render clean; see below);
-  **7** = large high-entropy blobs (audio, likely compressed/ADPCM);
+  **7** = audio — **confirmed 4-bit sign-magnitude coded samples, 2 per
+  byte, no header** (2026-07-28, see below); largest category by bytes;
   **14** = misc structs (resource #0 is always a scene descriptor w/ dimensions,
   e.g. 800×600 for credits); **9/10/13/15** = small-alphabet byte streams
   (text in custom encoding, or sequence data — TBD); 4/11/16 appear only in
@@ -776,7 +777,7 @@ type, not read fresh from the object every time. Full 16-entry table
 | 4 | `0xfc56` | clean code |
 | 5 | `0x8b26` | clean code; type never observed as a shipped resource |
 | 6 | `0x444` | **data, not code** — overlaps the segment-size table; type never observed |
-| 7 (audio) | `0x8b26` | **identical to type 5's handler** — shared create logic |
+| 7 (audio) | `0x8b26` | **identical to type 5's handler** — shared create logic. **Doubtful (2026-07-28):** reading `0x8b26`'s body shows sprite-shaped work (resource-header byte `+9` kind test, `JUNGS01` ord 20 blit, rect intersection via `0x867e`/`0x63c8`), which does not fit audio. Either the `case_index = type − 1` mapping is off for this entry or type 7 is created elsewhere; re-verify before relying on it |
 | 8 | `0x654` | data/garbage-looking; type observed only once (`JUNGLE.BIN`) |
 | 9 (script records) | `0xead1` | clean code — **anchor** |
 | 10 | `0xd8d1` | clean code; heavily used (up to 3149 instances in `JUNGHIPP.BIN`) |
@@ -1244,6 +1245,172 @@ time a chunk of uncompressed audio data is read. Not proven (the exact
 values reaching `func_0x00000c54`'s two params from `func_0x00000caa`'s
 corrupted call site still need a raw-asm re-read to confirm which
 locals map to hwnd vs. message), but a clear next step.
+
+### JUNGA01 = PCM mixer/resampler, not a codec (2026-07-28)
+
+Read JUNGA01's playback core end-to-end. **JUNGA01 never decompresses
+anything** — it is a Win16 `waveOut` front end plus a PCM format
+converter/mixer. Consequences for the rewrite: the audio library's
+equivalent is a resampling mixer, and the codec question belongs
+entirely to the resource side.
+
+**Imports (ordinals resolved against the period
+`MS/vc10pro/MSVC10P/DEBUG/MMSYSTEM.DLL`, same technique as the GDI/USER
+work):** `waveOutOpen/Close/PrepareHeader/UnprepareHeader/Write/Pause/
+Restart/Reset/GetVolume/SetVolume/GetID/GetDevCaps` (402–420),
+`midiOut*` (202–215), `auxGet/SetVolume` (350–353),
+`timeSetEvent/timeKillEvent/timeGetTime` (602/603/607, 11 sites — the
+mixer tick), `mciSendCommand` (701, CD audio). **No ACM imports at
+all**, so no Windows-side codec is in play either.
+
+**Device format negotiation** (`0x3780`–`0x380b`, file offsets):
+- A static **12-entry × 6-byte capability table at `DS:0x116`**:
+  `{u16 WAVE_FORMAT_* flag, u16 sampleRate, u8 channels, u8 bits}`,
+  covering 11025/22050/44100 × mono/stereo × 8/16 bit — exactly the
+  MMSYSTEM `WAVE_FORMAT_1M08…4S16` bitmask set. An index returned by
+  `0x35c6` (not traced; presumably matches `waveOutGetDevCaps`'
+  `dwFormats` against this table) selects an entry via `si = idx*6`.
+- The selected entry is copied into the device/channel struct: cap flag
+  → `+0x44`, then **`+0x4A..+0x59` is a literal `WAVEFORMAT`** —
+  `wFormatTag = 1` **hardcoded (`WAVE_FORMAT_PCM`)**, `nChannels`
+  `+0x4C`, `nSamplesPerSec` `+0x4E` (dword, high word forced 0),
+  `nAvgBytesPerSec` `+0x52` = rate × blockAlign, `nBlockAlign` `+0x56`
+  = `(bits>>3) × channels`, `wBitsPerSample` `+0x58`.
+- `waveOutOpen(&hwo@+0x10, WAVE_MAPPER(-1), lpFormat=DS:+0x4A, 0,0,
+  fdwOpen)` at `0x38c9`. A companion routine compares a *requested*
+  format (far ptr arg; defaults to a static struct at `DS:0x106` =
+  **22050 Hz mono 16-bit**) field-by-field against the open one and
+  reopens only on mismatch.
+- `waveOutWrite` at `0x2977` submits 32-byte `WAVEHDR`s from a ring of
+  10-byte entries (`chan+8` cursor, advanced by 0xA; `chan+0xC` =
+  queued count).
+
+**Format converter / mixer** (`0x25bf` builds the descriptor, kernels at
+`0x2361`/`0x23ef` = decimate, `0x2446`/`0x2522` = interpolate, driver at
+`0x270f`). Conversion descriptor (`bx`): `[0]` src-is-16-bit, `[1]`
+dst-is-16-bit, `[2]` src-stereo, `[3]` dst-stereo, `[4]` src frames per
+dst frame, `[6]` averaging right-shift. Globals: `[0xE6]` dst bytes
+remaining, `[0xEA]` src bytes remaining, `[0xEE]`/`[0xF6]` L/R 32-bit
+accumulators, `[0xFE]`/`[0x102]` interpolation increments. Source is
+`FS:ESI`, dest `ES:EDI` (386 32-bit offsets throughout). **8-bit PCM is
+unsigned with 0x80 bias** (`ah = byte; eax -= 0x8000`), 16-bit is signed
+(`movsx`). When src and dst formats match it skips the kernels entirely
+and calls `COPYHUGEBYTES` (JUNGU01 ord 2). **The kernels recognise
+exactly two source widths, 8 and 16 — there is no 4-bit path.**
+
+**Streaming interface — `A_011` is a constructor, not a stop/free**
+(correcting the earlier `dll_export_notes` entry). `A_011(farptr data,
+far desc, chan)` takes a **14-byte callback descriptor**: `+0` = far
+pointer to a data-provider callback, `+8` = optional far open/init
+callback (invoked with `+0xC`), `+0xC` = user data. JUNGLE.EXE builds
+one at `0x8cd5` with `+0` = **seg2:`0x818e`** (relocation-confirmed
+internal fixup; file offset `0x936e`) and `+0xC` = the sound object,
+then stores the returned handle at `obj+0x24`.
+
+The provider callback (`0x936e`) is `long provider(u32 count, far dest,
+obj)`: returns 0 if `obj+0x20/0x22` (32-bit bytes remaining) is less
+than `count`, otherwise **`COPYHUGEBYTES`s `count` bytes verbatim** from
+the cursor `obj+0x10/0x12` into JUNGA01's buffer, decrements remaining
+and advances the cursor. **No decode, no unpacking** — whatever those
+bytes are, they are already what the mixer treats as PCM.
+
+### Type-7 resources are 4-bit coded audio; earlier codec hypothesis disproven (2026-07-28)
+
+**The prior session's working theory — that type-7 blobs are compressed
+with the `0x3044` byte-run codec — is disproven by the data itself.**
+Extracted all 99 type-7 resources from `JUNGMAIN.BIN` (4.14 MB of the
+container's 7.1 MB; type 1 sprites are 2.93 MB, everything else is
+noise-level) and measured them:
+
+| statistic | value | reading |
+|---|---|---|
+| byte `0x00` | 5.53% | most common byte by 3× |
+| byte `0x80` | 1.56% | rules out **unsigned** 8-bit PCM (silence would dominate) |
+| byte `0xFF` / `0xFE` / `0x7F` | 0.125% / 0.019% / 0.010% | rules out **signed** 8-bit PCM (−1/−2 should mirror +1/+2) |
+
+The nibble histogram is the decisive evidence — low nibble vs. high
+nibble, over all 4.1 MB:
+
+| nibble value | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| `0..7` | 15.13 | 11.17 | 9.21 | 7.31 | 4.38 | 2.42 | 1.24 | 1.48 |
+| `8..F` | 11.08 | 11.04 | 9.03 | 7.06 | 4.28 | 2.36 | 1.23 | 1.58 |
+
+Near-perfect mirror symmetry about bit 3 with a monotone-decaying
+magnitude distribution = **4-bit sign-magnitude samples, 2 per byte**
+(bit 3 = sign, bits 0–2 = magnitude). Compressed output (RLE or LZW)
+would not be symmetric in that way, and the earlier "the fill/literal
+opcodes decode cleanly for the first few records" observation is just
+what small random bytes look like when fed to a run-length grammar —
+which is also why all 5 samples then failed at the same branch.
+
+Interpreting the nibbles **as the signal** (sign-magnitude, no
+integration) gives speech-like spectra — centroid 1.0–2.0 kHz, energy
+concentrated 300 Hz–3 kHz, <5% above 5 kHz, consistent with ~11 kHz
+sampling. **Integrating them as deltas is wrong**: cumulative-sum
+decoding puts essentially 100% of the energy below 1 kHz (pure
+low-frequency wander), so this is not plain fixed-step DPCM at the
+byte-stream level. The most likely reading is ADPCM-style
+sign+magnitude excitation with a step that varies, but the exact step
+law is **not yet derived** (see open question below).
+
+**Open question, sharply narrowed:** no binary in the game contains a
+4-bit unpack loop (`and *,0xF` / `shr *,4` in every encoding, plus the
+IMA/OKI/MS-ADPCM step and coefficient tables, all scanned across all
+five binaries — the only `and al,0xF` hits are MIDI channel masking in
+JUNGA01 and FP-library status decoding in JUNGU01). Since the play path
+copies bytes verbatim and JUNGA01 mixes only 8/16-bit PCM, **the
+expansion must happen when the sound object is built** — i.e. whoever
+fills `obj+0x10/0x12` (data cursor) and `obj+0x20/0x22` (byte count) for
+audio objects is writing into an already-expanded buffer. Next session:
+find that writer (start from the `A_011` call site at `0x8cf7` in
+JUNGLE.EXE and walk back to where `obj+0x10` is initialised), and
+consider that the decoder may be table-driven (a 256-entry word LUT
+mapping a packed byte to two output samples needs no nibble
+instructions, which would explain the negative opcode scan).
+
+**Also note:** type-7 blobs have **no header** — `parse7l.py extract`
+writes exactly the stored bytes (the index record is only
+`{u16 type, u32 offset, u32 size}`), and the first words vary freely
+across the 99 resources. So sample rate/channel count are not stored
+with the blob; they come from the sound object or the script.
+
+### `0x3044` byte-run codec: signature correction (2026-07-28)
+
+Re-read from raw asm (`retf 0xC`, three args). The earlier note had the
+argument order and the terminator record wrong:
+
+- Real signature: **`int32 decode(u32 srcLen, far src, far dest)`** —
+  `src` is arg 2 (`lds si,[bp+0xA]`), `dest` is arg 3
+  (`les di,[bp+0xE]`), and `srcLen` is a **dword** at `[bp+6]`, not a
+  `u16`. The loop bound is `ebx = srcLen + src`, compared against the
+  **source** cursor (`cmp ebx,esi; jg`), confirming the earlier
+  suspicion that bounding is on the read side. Return value is
+  `dest_end − dest_base`, i.e. bytes written.
+- Opcode `c` in `1..200` = fill run of length `c`; `c` in `201..255` =
+  literal run of length `c − 200` (equivalent to the earlier
+  `(c+0x38)&0xFF`); `c == 0` reads a signed `int16 v`, negative → literal
+  run of `|v|`, non-negative → fill run of `v`. **There is no "skip a
+  3-byte record"** — that part of the earlier note was a misreading.
+- Both runs are implemented word-at-a-time (`shr cx,1` + odd-byte
+  `stosb`/`movsb` then `rep stosw`/`rep movsw`).
+
+The grammar is therefore fully recovered; it is simply **not the type-7
+codec**. It remains the handler for `0x2000`-tagged scatter-list chunks,
+so it is still live for whatever resource types route through that tag.
+
+### `AUDIO_READ`'s unresolved far calls = `mmioSeek` (2026-07-28)
+
+Closing an open item from the previous session: both unresolved
+`lcall`s in `AUDIO_READ` (`0xa3b` and `0xa70` in JUNGR01) resolve via
+`relocations` to **MMSYSTEM ordinal 1214 = `mmioSeek`** (name confirmed
+against the period MMSYSTEM.DLL). The pattern is
+`mmioSeek(hmmio, pos, SEEK_SET)` before the read and
+`mmioSeek(hmmio, 0, SEEK_CUR)` after it, whose result becomes the
+function's 32-bit return value and is written back to the caller's
+position field. So **JUNGR01's whole resource I/O layer is built on
+Windows MMIO** (`mmioRead`/`mmioSeek`/`mmioOpen`), not on raw file
+handles — worth remembering when reading the other RES\* exports.
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 

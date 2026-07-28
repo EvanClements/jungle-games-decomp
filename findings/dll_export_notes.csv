@@ -33,7 +33,7 @@ JUNGS01,69,S_069,"like S_067, second dispatch path (builtin 91)"
 JUNGS01,72,S_072,"show/hide: flag+obj, or all objects (list ctx+4, count ctx+0x87C) via 0x6940 (builtin 108, hot)"
 JUNGS01,79,S_079,set obj word +0x3E
 JUNGA01,8,A_008,stop/reset audio ctx (tag 0x12 handler uses with filename record)
-JUNGA01,11,A_011,per-object stop/free -> 0x19D8
+JUNGA01,11,A_011,"CORRECTED 2026-07-28: NOT stop/free. Constructor at 0x2f4c: A_011(farptr data, far desc, chan) creates a streaming voice from a 14-byte callback descriptor {+0 far data-provider callback, +8 optional far open callback (called with +0xC), +0xC user data}; returns voice handle. JUNGLE.EXE builds the descriptor at 0x8cd5 with provider = seg2:0x818e (file 0x936e)."
 JUNGA01,12,A_012,per-object stop/free -> 0x2C5E (wave/midi sibling of A_011)
 JUNGA01,17,A_017,get position/status pair from active channel struct (+0x181..+0x197 fields)
 JUNGA01,21,A_021,is-playing query: global != 0
@@ -43,3 +43,6 @@ JUNGA01,33,A_033,set channel word +0x46
 JUNGA01,37,A_037,stop/close channel object (fields +0x179)
 JUNGA01,39,A_039,"clear channel field +0x191, conditional teardown 0x21A0"
 JUNGA01,40,A_040,clear channel word +0x40
+JUNGA01,29,A_029,"Stream/voice open wrapper at 0x44ac (tag 0x08 handler 0x9a92). Sets channel global from arg, resolves via 0x3f08, zero-fills a 0x18-byte descriptor when caller passes NULL, then 0x4032."
+JUNGA01,999,(device/channel struct),"JUNGA01 device/channel struct fields (2026-07-28): +0x08 WAVEHDR ring cursor (10-byte entries), +0x0C queued header count, +0x10 hWaveOut, +0x14 device-open flag, +0x44 WAVE_FORMAT_* cap flag, +0x4A..+0x59 WAVEFORMAT (tag hardcoded 1 = PCM, +0x4C channels, +0x4E rate dword, +0x52 avgBytesPerSec, +0x56 blockAlign, +0x58 bitsPerSample), +0x5B mix-path selector, +0x18D/+0x18E position fields. Static tables: DS:0x116 = 12x6-byte device-capability table {capflag,rate,channels,bits}; DS:0x106 = default requested format = 22050 Hz mono 16-bit."
+JUNGR01,57,AUDIO_READ,"long AUDIO_READ(TAGRESAUDIOINFO*, int*, long) @0x0a02. Position-tracking wrapper: saves/zeroes info+4/+6, writes caller position to info+0x18E, delegates I/O to func_0x00001410, writes position back. Both far calls resolve to MMSYSTEM.1214 = mmioSeek (SEEK_SET before, SEEK_CUR after -> return value). JUNGR01 resource I/O is MMIO-based."

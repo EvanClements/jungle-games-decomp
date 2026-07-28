@@ -98,8 +98,30 @@ the quick status board. Dates are completion dates.
       contract unclear); how clip helper 0x2f1e's flags reach the RLE
       loop; the unresolved allocator call inside 0x3d5e (low priority —
       only matters for exact Win16 API fidelity). See PROJECT.md.
-- [ ] A_ channel struct (+0x179..+0x197) and type-7 audio blob format
-      (cross-check RESCREATEWAVEEVENT + AUDIO_READ/REWIND/DONE exports)
+- [~] A_ channel struct and type-7 audio blob format (2026-07-28) —
+      **channel struct done, type-7 half-open.** JUNGA01 is a PCM
+      mixer/resampler with no codec: device/channel struct solved
+      (+0x08 WAVEHDR ring, +0x0C queued count, +0x10 hWaveOut, +0x14
+      open flag, +0x44 cap flag, +0x4A..+0x59 WAVEFORMAT with
+      wFormatTag hardcoded 1 = PCM, +0x5B path selector), plus the
+      static tables (DS:0x116 = 12x6-byte device-capability table,
+      DS:0x106 = default 22050/mono/16). Mixer kernels handle exactly
+      two source widths, 8 and 16 bit. `A_011` re-identified as a
+      **constructor** taking a 14-byte callback descriptor (was wrongly
+      noted as stop/free); its provider callback (JUNGLE.EXE seg2
+      0x818e) copies bytes verbatim via COPYHUGEBYTES. `AUDIO_READ`'s
+      two unresolved far calls = MMSYSTEM.1214 `mmioSeek` (closed).
+      Type-7 proven to be **4-bit sign-magnitude coded audio, 2
+      samples/byte, no header** (mirrored nibble histogram over 4.1 MB;
+      8-bit signed and unsigned PCM both ruled out); the previous
+      session's "type-7 = 0x3044 byte-run codec" theory is **disproven**
+      (and 0x3044's own signature/grammar corrected in PROJECT.md).
+      **Still open:** the step law, and where expansion happens — no
+      4-bit unpack loop exists in any binary, so start from the `A_011`
+      call site (JUNGLE.EXE 0x8cf7) and walk back to whoever fills
+      `obj+0x10/0x12` (data cursor) and `obj+0x20/0x22` (byte count);
+      a 256-entry word LUT decoder would explain the negative opcode
+      scan. See PROJECT.md.
 - [x] Per-type dispatcher trio case→type mapping SOLVED (2026-07-26):
       `case_index = resource_type_id - 1` (asm-confirmed index arithmetic,
       identical in all three dispatchers; cross-checked against the two
