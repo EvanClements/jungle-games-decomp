@@ -114,9 +114,7 @@ def decode_adpcm(payload):
 
 def sounds_in_container(d, recs):
     # Index offsets are absolute file offsets: the last resource ends exactly
-    # at the index table in every shipped .BIN. (parse7l/render7l add
-    # HEAP_BASE to them, which is a separate bug -- render7l only survives it
-    # by rescanning for the sprite magic inside the shifted blob.)
+    # at the index table in every shipped .BIN.
     for i, (t, off, size) in enumerate(recs):
         if t == 7:
             yield i, d[off:off + size]

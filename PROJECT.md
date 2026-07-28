@@ -97,12 +97,15 @@ at the end. Layout (all little-endian):
 0x0BE  9 x {u32 file_offset, u32 size} section slots, in file order:
        [0] resource index  [3] small table (TBD, not always present)
        [4] name table      [5] directory/command stream   [6] palette
-0x110  resource heap start
+0x110  bulk of the resource heap (resource 0 starts at offset 0 and
+       overlaps this header)
 ```
 
-- **Resource index**: N × `{u16 type, u32 offset, u32 size}`; offsets relative to
-  0x110; entries are contiguous and end exactly at the index's own position.
-  Confirmed on all 12 files (279 resources in OPTS … 7,110 in HIPP).
+- **Resource index**: N × `{u16 type, u32 offset, u32 size}`; offsets are
+  **absolute file offsets** (corrected 2026-07-28 — see below; they are
+  *not* relative to 0x110). Entries are contiguous and end exactly at the
+  index's own position.
+  Confirmed on all 13 files (279 resources in OPTS … 7,110 in HIPP).
 - **Name table**: NUL-separated strings — WIN.INI profile keys
   (`Timon and Pumbaa's Jungle Games.HippoHop`), printf formats, key names.
   (This table is also where the game title is spelled out.)
@@ -115,7 +118,8 @@ at the end. Layout (all little-endian):
   `parse7l.py dir FILE.BIN` walks a stream). Record *semantics* (what each
   tag does) remain the open item.
 - **Resource types** observed: **1** = RLE sprites — **fully decoded and
-  verified** (118/118 sprites in OPTS render clean; see below);
+  verified** (all 13 containers batch-render clean: 11,475 sprites,
+  0 validation failures; see below);
   **7** = audio — **fully decoded and verified** (2026-07-28): 28-byte
   header + 4-bit IMA ADPCM → 22050 Hz mono 16-bit, 628/628 resources
   decode via `tools/audio7l.py`; largest category by bytes;
@@ -1486,13 +1490,40 @@ byte→two-samples table exists in any of the six binaries.
 per mix block depending on `chan+0x78` and a free-memory test at
 `0x2E12`. A modern port can decode on the fly; the state is 12 bytes.
 
-**Tooling caveat found on the way:** the resource index's `offset` field
-is an **absolute file offset**, not heap-relative — for every shipped
-`.BIN`, `max(offset + size)` equals the index table's own offset exactly.
-`parse7l.py cmd_extract` and `render7l.py` add `HEAP_BASE` (0x110) to it;
-`render7l.py` only survives that because it rescans for the `14 00 …
-00 80` sprite magic inside the shifted blob. `tools/audio7l.py` uses the
-raw offset. Worth fixing in the other two.
+### Resource-index offsets are absolute — `HEAP_BASE` bug fixed (2026-07-28)
+
+Found while writing `audio7l.py`. The index record's `offset` field is an
+**absolute file offset**, not relative to the 0x110 heap base:
+
+- For all 13 shipped `.BIN`s, `max(offset + size)` equals the index
+  table's own file offset **exactly** — the heap is `[0, index)`.
+- Resource 0 is always type 14, 329 bytes, at offset 0, i.e. it overlaps
+  the container header (the slot table at 0xBE ends at 0x106). So 0x110
+  has no structural role at all.
+- Type-7 headers and type-1 sprite headers parse cleanly at the raw
+  offset and are garbage at `+0x110`.
+
+`parse7l.py cmd_extract` and `render7l.py` were adding 0x110.
+`render7l.py` still produced valid sprites because it rescans for the
+`14 00 … 00 80` magic inside the shifted blob and finds the *next*
+sprite — so its output was real but **misattributed and lossy**. Fixed;
+the `HEAP_BASE` constant is gone. Evidence the fix is right:
+
+| | before | after |
+|---|---|---|
+| sprite header found at chunk offset 0 | rarely | **122/123 (OPTS), 1859/1861 (MAIN)** |
+| OPTS sprites rendered | 118 | **122** |
+| MAIN sprites rendered | 1700 | **1858** |
+| validation failures | 0 | 0 |
+
+Pixel output for sprites that survived both versions is byte-identical;
+only the resource index in the filename changed (e.g. OPTS `uid8b3d` was
+labelled res0108, is really res0110). The remaining 2–3 type-1 chunks per
+container that yield no sprite are **uncompressed** ones (flags `0x0000`,
+800×600 backgrounds); `render7l.py`'s scan only accepts `0x8000`.
+
+All 13 containers now batch-render clean: 11,475 sprites, 0 validation
+failures.
 
 ### `0x3044` byte-run codec: signature correction (2026-07-28)
 
@@ -1615,9 +1646,13 @@ Use this as the starting point for Phase 1 instead of re-deriving.
       names, palette) — done; see format section above
 - [x] Write an extractor tool for .BIN archives (`tools/parse7l.py` — raw
       resource + palette extraction working)
-- [x] Decode image/sprite format (type 1) — solved & verified (118/118 OPTS
-      sprites render; `tools/render7l.py`); Kaitai spec in `tools/7l.ksy`.
-      Remaining niggles: meaning of header field B; objects mid-chunk scan
+- [x] Decode image/sprite format (type 1) — solved & verified (all 13
+      containers batch-render clean, 11,475 sprites, 0 failures;
+      `tools/render7l.py`); Kaitai spec in `tools/7l.ksy`.
+      Remaining niggles: meaning of header field B; uncompressed sprites
+      (flags 0x0000) are skipped by the scan. "Objects start mid-chunk"
+      was an artifact of the HEAP_BASE offset bug — headers are at
+      offset 0
 - [~] Decode the directory/command stream — **framing + sub-stream
       architecture + opcode semantics + expression VM done 2026-07-16**
       (`stream_tag_ops` + `stream_expr_tokens` in DB; executor/interpreter/

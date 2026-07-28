@@ -157,15 +157,19 @@ the quick status board. Dates are completion dates.
 - [ ] Asset converters → open formats (PNG/WAV/JSON) with byte-exact
       round-trip tests — **audio done** (`tools/audio7l.py`, 628/628
       type-7 → WAV); sprites/PNG exist but need the round-trip test
-- [ ] Fix the resource-offset bug in `parse7l.py cmd_extract` and
-      `render7l.py`: index offsets are **absolute file offsets**, not
-      heap-relative, so adding `HEAP_BASE` (0x110) is wrong.
-      `max(offset + size)` == the index table's own offset in every
-      shipped `.BIN`. `render7l.py` currently survives it only because it
-      rescans for the sprite magic inside the shifted blob, so resource
-      indices in its output filenames are wrong and long sprites can be
-      truncated. `tools/audio7l.py` already uses the raw offset
-- [ ] Batch-render all 12 containers; resolve sprite header field B
+- [x] Resource-offset bug in `parse7l.py cmd_extract` and `render7l.py`
+      **fixed (2026-07-28)**: index offsets are **absolute file offsets**,
+      not heap-relative; `HEAP_BASE` is gone. After the fix the sprite
+      header lands at chunk offset 0 for 122/123 (OPTS) and 1859/1861
+      (MAIN) type-1 chunks — it previously landed at arbitrary offsets.
+      OPTS 118→122 sprites, MAIN 1700→1858, 0 validation failures, and
+      pixel output for sprites present in both versions is identical
+      (only the resource index in the filename changed). See PROJECT.md
+- [~] Batch-render all containers — **done 2026-07-28**: all 13 render
+      clean, 11,475 sprites, 0 validation failures. Still open: sprite
+      header field B, and uncompressed sprites (flags `0x0000`, the
+      800x600 backgrounds — 2-3 type-1 chunks per container) which
+      `render7l.py`'s scan skips
 
 ### Rewrite (Phase 3 — unblocked)
 - [ ] Scaffold: SDL3 + C11/C17, CMake, CI; layout `engine/` `tools/` `assets/`

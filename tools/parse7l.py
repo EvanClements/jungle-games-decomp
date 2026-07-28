@@ -15,10 +15,15 @@ Verified structure (see PROJECT.md "7L container format"):
            slot 5: directory / command stream (tagged records; script-like)
            slot 6: palette (u8 R,G,B,0 per entry; typically 236 entries)
            slots 7-8: (unused/0)
-  0x110  resource heap; index offsets are relative to this base.
-         Heap ends exactly at slot 0's file offset.
+  0x110  bulk of the resource heap. Heap ends exactly at slot 0's file
+         offset.
 
-Index record: {u16 type, u32 offset, u32 size}, offset relative to 0x110.
+Index record: {u16 type, u32 offset, u32 size}. The offset is an
+**absolute file offset**, not relative to 0x110: in all 13 shipped
+containers max(offset + size) equals slot 0's own offset exactly, and
+resource 0 (always type 14, 329 bytes) starts at 0, overlapping the
+container header. Earlier revisions of this tool added 0x110 to the
+offset; that was wrong.
 Resource types seen: 1 (RLE sprite/image, partially decoded), 7 (large
 high-entropy blob, likely audio), 9/10/13/15 (small-alphabet data, TBD),
 14 (misc structs; resource #0 is a scene descriptor with dimensions).
@@ -29,7 +34,6 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-HEAP_BASE = 0x110
 SLOT_TABLE = 0xBE
 SLOT_NAMES = [
     "index", "unused1", "unused2", "small", "names",
@@ -537,7 +541,7 @@ def cmd_info(path):
             print(f"  {name:10s} @ {off:#9x} +{size:#x}")
     recs = parse_index(d, slots)
     heap_end = slots[0][0]
-    print(f"  heap 0x110..{heap_end:#x}, {len(recs)} resources, "
+    print(f"  heap 0x0..{heap_end:#x}, {len(recs)} resources, "
           f"types {dict(Counter(t for t, _, _ in recs))}")
     names = parse_names(d, slots)
     if names:
@@ -553,7 +557,7 @@ def cmd_extract(path, outdir):
     out.mkdir(parents=True, exist_ok=True)
     recs = parse_index(d, slots)
     for i, (t, o, s) in enumerate(recs):
-        (out / f"res{i:04d}_t{t:02d}.bin").write_bytes(d[HEAP_BASE + o:HEAP_BASE + o + s])
+        (out / f"res{i:04d}_t{t:02d}.bin").write_bytes(d[o:o + s])
     pal = parse_palette(d, slots)
     with open(out / "palette.ppm", "wb") as f:
         f.write(b"P6\n16 16 255\n")

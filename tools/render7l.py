@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Render type-1 sprite resources from 7L .BIN containers to PNG.
 
-Sprite object layout (may start mid-resource and span multiple index chunks):
+Sprite object layout (starts at offset 0 of its chunk; long sprites spill
+into following index chunks):
   20-byte header: u16 0x0014 (header size), u16 width, u16 dest_stride,
                   u16 count, u16 flags (0x8000 = compressed; engine clears
                   it after in-place expansion), i16 hot_x, i16 hot_y,
@@ -30,7 +31,7 @@ import sys
 import zlib
 from pathlib import Path
 
-from parse7l import HEAP_BASE, parse_header, parse_index, parse_palette
+from parse7l import parse_header, parse_index, parse_palette
 
 
 def read_container(path):
@@ -110,10 +111,14 @@ def write_png(path, w, rows, pal, scale=1):
 
 def sprites_in_container(d, recs):
     """Yield (res_index, header_offset_in_res, stream) for sprite candidates.
-    Streams are built across consecutive index chunks since objects span them."""
+    Streams are built across consecutive index chunks since long objects
+    spill into them. With correct (absolute) index offsets the header is
+    always at k == 0 -- 122/123 type-1 chunks in OPTS, 1859/1861 in MAIN;
+    the misses are uncompressed sprites (flags 0x0000), which this scan
+    does not accept. The search over k is kept only as a safety net."""
     t1 = [(i, o, s) for i, (t, o, s) in enumerate(recs) if t == 1]
     for n, (i, o, s) in enumerate(t1):
-        blob = d[HEAP_BASE + o:HEAP_BASE + o + s]
+        blob = d[o:o + s]
         for k in range(len(blob) - 20):
             if blob[k:k + 2] == b"\x14\x00" and \
                struct.unpack_from("<H", blob, k + 8)[0] == 0x8000:
@@ -123,7 +128,7 @@ def sprites_in_container(d, recs):
                 for j2, o2, s2 in t1[n + 1:]:
                     if len(stream) >= need:
                         break
-                    stream += d[HEAP_BASE + o2:HEAP_BASE + o2 + s2]
+                    stream += d[o2:o2 + s2]
                 yield i, k, bytes(stream)
                 break  # one header per chunk is enough for a first pass
 
