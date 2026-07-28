@@ -33,7 +33,7 @@ JUNGS01,69,S_069,"like S_067, second dispatch path (builtin 91)"
 JUNGS01,72,S_072,"show/hide: flag+obj, or all objects (list ctx+4, count ctx+0x87C) via 0x6940 (builtin 108, hot)"
 JUNGS01,79,S_079,set obj word +0x3E
 JUNGA01,8,A_008,stop/reset audio ctx (tag 0x12 handler uses with filename record)
-JUNGA01,11,A_011,"CORRECTED 2026-07-28: NOT stop/free. Constructor at 0x2f4c: A_011(farptr data, far desc, chan) creates a streaming voice from a 14-byte callback descriptor {+0 far data-provider callback, +8 optional far open callback (called with +0xC), +0xC user data}; returns voice handle. JUNGLE.EXE builds the descriptor at 0x8cd5 with provider = seg2:0x818e (file 0x936e)."
+JUNGA01,11,A_011,"CORRECTED 2026-07-28: NOT stop/free. Constructor at 0x2f4c: A_011(farptr data, far desc, chan) creates a streaming voice from a 14-byte callback descriptor {+0 far data-provider callback, +8 optional far open callback (called with +0xC), +0xC user data}; returns voice handle. JUNGLE.EXE builds the descriptor at 0x8cd5 with provider = seg2:0x818e (file 0x936e). Args confirmed from the call site (retf 0xA, Pascal order): A_011(chan, far desc, far data). data points at the resource block +2, i.e. the type-7 28-byte wave header; fcn.00002d16 copies hdr+0x0C..0x1B into chan+0x4C as a PCMWAVEFORMAT and sets chan+0x7F/0x80 from hdr+6, gating the IMA-ADPCM decoder at 0x4590."
 JUNGA01,12,A_012,per-object stop/free -> 0x2C5E (wave/midi sibling of A_011)
 JUNGA01,17,A_017,get position/status pair from active channel struct (+0x181..+0x197 fields)
 JUNGA01,21,A_021,is-playing query: global != 0

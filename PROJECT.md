@@ -116,8 +116,9 @@ at the end. Layout (all little-endian):
   tag does) remain the open item.
 - **Resource types** observed: **1** = RLE sprites — **fully decoded and
   verified** (118/118 sprites in OPTS render clean; see below);
-  **7** = audio — **confirmed 4-bit sign-magnitude coded samples, 2 per
-  byte, no header** (2026-07-28, see below); largest category by bytes;
+  **7** = audio — **fully decoded and verified** (2026-07-28): 28-byte
+  header + 4-bit IMA ADPCM → 22050 Hz mono 16-bit, 628/628 resources
+  decode via `tools/audio7l.py`; largest category by bytes;
   **14** = misc structs (resource #0 is always a scene descriptor w/ dimensions,
   e.g. 800×600 for credits); **9/10/13/15** = small-alphabet byte streams
   (text in custom encoding, or sequence data — TBD); 4/11/16 appear only in
@@ -1354,6 +1355,12 @@ byte-stream level. The most likely reading is ADPCM-style
 sign+magnitude excitation with a step that varies, but the exact step
 law is **not yet derived** (see open question below).
 
+**RESOLVED later the same day — see "Type-7 = IMA ADPCM" below.** The
+4-bit reading was right; the two guesses in the rest of this paragraph
+were not. There *is* a header (28 bytes), and the decoder lives in
+JUNGA01 after all, in a far function the instruction scans below could
+not see because it never touches a nibble mask.
+
 **Open question, sharply narrowed:** no binary in the game contains a
 4-bit unpack loop (`and *,0xF` / `shr *,4` in every encoding, plus the
 IMA/OKI/MS-ADPCM step and coefficient tables, all scanned across all
@@ -1369,11 +1376,123 @@ consider that the decoder may be table-driven (a 256-entry word LUT
 mapping a packed byte to two output samples needs no nibble
 instructions, which would explain the negative opcode scan).
 
-**Also note:** type-7 blobs have **no header** — `parse7l.py extract`
-writes exactly the stored bytes (the index record is only
-`{u16 type, u32 offset, u32 size}`), and the first words vary freely
-across the 99 resources. So sample rate/channel count are not stored
-with the blob; they come from the sound object or the script.
+**Also note — WRONG, corrected below:** this session concluded type-7
+blobs have no header, because the first words vary freely across the 99
+resources. They vary because the *first field is the length*; every
+other field is constant. There is a 28-byte header.
+
+### Type-7 = IMA ADPCM; 28-byte wave header; decoder at JUNGA01 `0x4590` (2026-07-28)
+
+Closes the last open piece of the audio track. Two independent
+derivations met in the middle: the container side (parse the 628 type-7
+resources' leading bytes) and the binary side (walk `A_011`'s data
+argument into JUNGA01 and find who consumes it).
+
+**Type-7 resource header — 28 bytes, then the coded payload.** Identical
+in all **628** type-7 resources across all 13 `.BIN` containers:
+
+| off | type | value | meaning |
+|---|---|---|---|
+| +0x00 | u32 | `size - 28` | payload byte count (only varying field besides +0x0A) |
+| +0x04 | u16 | 0 / 1 / 0x100 / 0x101 | two flag bytes, see below |
+| +0x06 | u16 | 1 | payload is coded |
+| +0x08 | u16 | 0 | — |
+| +0x0A | u16 | unique, monotone | serial/sound id (`0x8B67…` in JUNGMAIN) |
+| +0x0C | u16 | 1 | `wFormatTag` = WAVE_FORMAT_PCM |
+| +0x0E | u16 | 1 | `nChannels` |
+| +0x10 | u32 | 22050 | `nSamplesPerSec` |
+| +0x14 | u32 | 44100 | `nAvgBytesPerSec` |
+| +0x18 | u16 | 2 | `nBlockAlign` |
+| +0x1A | u16 | 16 | `wBitsPerSample` |
+
+`+0x0C..+0x1B` is a literal 16-byte `PCMWAVEFORMAT` **describing the
+decoded stream**, and it is copied verbatim (`rep movsw`, 8 words) into
+the channel struct at `chan+0x4C` by JUNGA01 `fcn.00002d16` — which is
+what pins the field offsets. The same function derives:
+`chan+0x78 = (hdr+4 >= 1)`, `chan+0x7B = (hdr+5 >= 1)`,
+`chan+0x72 = (hdr+5 == 0 ? hdr+8 : 0)`, and
+**`chan+0x7F = (hdr+6 >= 1)` = "payload is coded"**; when that is set it
+also sets **`chan+0x80` = 2 if `wBitsPerSample == 16` else 1**, the
+left-shift that converts a *coded* byte count/position into a *decoded*
+one. Shift 2 with 16-bit mono output = **4 bits per sample**, and the
+same rule gives 4 bits/sample for an 8-bit device. Every other use of
+`chan+0x80` in the DLL (0x2FEC, 0x3122, 0x32F8, 0x3E88, 0x40BA) is that
+same coded→decoded rescale for seek/duration math.
+
+**How the pointer gets there:** JUNGLE.EXE `fcn.00008C92` (the
+media-object playback starter) calls `A_011(chan=[0xE1C], desc=ss:&d,
+data=[obj+2]:[obj+0]+2)`. `obj+0/+2` is a far pointer to the in-memory
+resource block; the `+2` skips a 2-byte block prefix, landing exactly on
+the 28-byte header. `A_011` (`0x2F4C`, `retf 0xA`) allocates the channel
+(`0x2C0C`), optionally fires the descriptor's init callback, then calls
+`fcn.00002D16` with `(chan, descFar, dataFar)`.
+
+**Decoder: far function at JUNGA01 file offset `0x4590`**, called from
+`0x32EF` only when `chan+0x7F` is set, as
+`decode(stereoFlag, u32 srcBytes, far src, far dst, &chan+0x5C)` — dst
+is the device's mix buffer (`device+0x16/0x18`), and afterwards the
+channel's source pointer is repointed at that buffer and its count set
+to `srcBytes << chan+0x80`. It is **textbook 4-bit IMA/DVI ADPCM**, two
+nibbles per byte, **low nibble first**:
+
+```
+delta  = DELTA[index + (n & 7)]          ; DS:0x1E0, zero-extended word
+if n & 8: delta = -delta
+pred  += delta ; clamp to [-32768, 32767]   (clamped BEFORE the index update)
+index += ADJ[n & 0xF]                     ; DS:0x770
+        ; clamp to [0, 0x2C0]
+emit int16 pred
+```
+
+The two tables are the standard IMA constants, pre-expanded:
+
+- **`DS:0x1E0`** = 89 × 8 = **712 words**, entry `(index + magnitude)`,
+  holding the fully evaluated IMA reconstruction
+  `step>>3 (+ step>>2 if m&1) (+ step>>1 if m&2) (+ step if m&4)` for the
+  89-entry IMA step table. Regenerating it from those constants
+  reproduces JUNGA01's 712 words **byte-for-byte** (verified). The last
+  rows exceed `int16`; the decoder reads them zero-extended
+  (`xor eax,eax; mov ax,[bx+0x1E0]`), so they are unsigned.
+- **`DS:0x770`** = the 16-entry IMA index table `[-1,-1,-1,-1,2,4,6,8]`
+  (duplicated for the sign bit) **pre-multiplied by 8**, because "index"
+  here is a word offset into the big table, not a 0..88 step number.
+  Hence the clamp `0x2C0` = 88 × 8 = the last step.
+
+**State** = `chan+0x5C..0x67`: `i32 pred_L`, `i32 pred_R`, `u16 idx_L`,
+`u16 idx_R`. It is zeroed (`rep stosb`, 12 bytes, at `0x30E5` and
+`0x337A`) whenever the stream rewinds, so **a resource is one continuous
+ADPCM stream with no per-block preamble** — nothing like the WAV
+IMA-ADPCM block format. The stereo path (`0x46A9`) exists in the library
+but is unused by this title (every shipped resource is mono).
+
+**Verification:** `tools/audio7l.py` decodes **628/628** type-7
+resources across all 13 containers (~37 minutes of audio), zero format
+rejects. Output is well-behaved 16-bit speech/music: RMS ≈ −16 dBFS,
+9 clipped samples out of 8.27 M in JUNGMAIN, per-resource DC offset
+within ±400, zero-crossing rate 1.0–1.5 kHz.
+
+**Why previous scans missed it:** the nibble masks live in *registers*,
+not immediates. The decoder does `mov ebx,7` / `and bl,dl` (`66 BB 07 00
+00 00`, `22 DA`) and `mov bx,0xF` / `and bl,dl`, plus `test dl,8`
+(`F6 C2 08`) for the sign, then `shr dl,4` (`C0 EA 04`) to expose the
+high nibble. A byte-pattern search for `and *,0xF` therefore finds
+nothing anywhere in the file, which is exactly what the previous session
+observed and (reasonably) read as "no 4-bit unpack loop exists".
+The 256-entry-LUT theory was also wrong, and provably so: no separable
+byte→two-samples table exists in any of the six binaries.
+
+**Rewrite note:** the original expands ADPCM into a full decoded buffer
+(4× the coded size — ~16 MB decoded for JUNGMAIN's 4.1 MB) or streams it
+per mix block depending on `chan+0x78` and a free-memory test at
+`0x2E12`. A modern port can decode on the fly; the state is 12 bytes.
+
+**Tooling caveat found on the way:** the resource index's `offset` field
+is an **absolute file offset**, not heap-relative — for every shipped
+`.BIN`, `max(offset + size)` equals the index table's own offset exactly.
+`parse7l.py cmd_extract` and `render7l.py` add `HEAP_BASE` (0x110) to it;
+`render7l.py` only survives that because it rescans for the `14 00 …
+00 80` sprite magic inside the shifted blob. `tools/audio7l.py` uses the
+raw offset. Worth fixing in the other two.
 
 ### `0x3044` byte-run codec: signature correction (2026-07-28)
 
@@ -1507,7 +1626,12 @@ Use this as the starting point for Phase 1 instead of re-deriving.
       blocks, S_/A_ ordinal semantics, descriptor-table construction
 - [~] Identify types 9/10/13/15 (small-alphabet streams) and 4/7/11/16 —
       type 9 = script record sub-streams (confirmed via 0xE236)
-- [ ] Decode audio format(s) (Audio Library 2.2; MMSYSTEM import suggests WAV/MIDI)
+- [x] Decode audio format(s) — **type 7 solved 2026-07-28**: 28-byte
+      header (ending in a `PCMWAVEFORMAT`) + 4-bit IMA/DVI ADPCM, one
+      continuous stream, 22050 Hz mono → 16-bit. `tools/audio7l.py`
+      decodes 628/628 resources across all 13 containers. MIDI exists in
+      JUNGA01 (`midiOut*`, note-on handling at `0x2212`); which resource
+      type, if any, carries MIDI is still unknown
 - [ ] Decode animation/scene/script data driving each minigame
 - [ ] Converters: assets → open formats (PNG/WAV/JSON) for the rewrite, with
       byte-exact round-trip tests against originals

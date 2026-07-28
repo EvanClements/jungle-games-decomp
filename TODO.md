@@ -98,8 +98,21 @@ the quick status board. Dates are completion dates.
       contract unclear); how clip helper 0x2f1e's flags reach the RLE
       loop; the unresolved allocator call inside 0x3d5e (low priority —
       only matters for exact Win16 API fidelity). See PROJECT.md.
-- [~] A_ channel struct and type-7 audio blob format (2026-07-28) —
-      **channel struct done, type-7 half-open.** JUNGA01 is a PCM
+- [x] A_ channel struct and type-7 audio blob format — **CLOSED
+      2026-07-28.** Type-7 = **28-byte header + 4-bit IMA/DVI ADPCM**,
+      one continuous stream, decoding to 22050 Hz mono 16-bit. Header
+      +0x0C..+0x1B is a literal `PCMWAVEFORMAT` (copied into the channel
+      at `chan+0x4C` by JUNGA01 `fcn.00002D16`); +0x06 = coded flag →
+      `chan+0x7F`, which selects `chan+0x80` = coded→decoded shift (2 for
+      16-bit = 4 bits/sample). Decoder = JUNGA01 far function `0x4590`,
+      called from `0x32EF`; tables at `DS:0x1E0` (89x8 = 712 pre-expanded
+      IMA deltas, regenerates byte-for-byte from the standard constants)
+      and `DS:0x770` (IMA index table x8); state `chan+0x5C` = 12 bytes
+      {i32 pred L/R, u16 index L/R}, zeroed on rewind. Missed by earlier
+      scans because the nibble masks are register-held. Tool:
+      `tools/audio7l.py FILE.BIN OUTDIR` — 628/628 resources, ~37 min of
+      audio, 0 rejects. See PROJECT.md.
+      Earlier notes from the same day, still valid: JUNGA01 is a PCM
       mixer/resampler with no codec: device/channel struct solved
       (+0x08 WAVEHDR ring, +0x0C queued count, +0x10 hWaveOut, +0x14
       open flag, +0x44 cap flag, +0x4A..+0x59 WAVEFORMAT with
@@ -110,18 +123,12 @@ the quick status board. Dates are completion dates.
       **constructor** taking a 14-byte callback descriptor (was wrongly
       noted as stop/free); its provider callback (JUNGLE.EXE seg2
       0x818e) copies bytes verbatim via COPYHUGEBYTES. `AUDIO_READ`'s
-      two unresolved far calls = MMSYSTEM.1214 `mmioSeek` (closed).
-      Type-7 proven to be **4-bit sign-magnitude coded audio, 2
-      samples/byte, no header** (mirrored nibble histogram over 4.1 MB;
-      8-bit signed and unsigned PCM both ruled out); the previous
-      session's "type-7 = 0x3044 byte-run codec" theory is **disproven**
-      (and 0x3044's own signature/grammar corrected in PROJECT.md).
-      **Still open:** the step law, and where expansion happens — no
-      4-bit unpack loop exists in any binary, so start from the `A_011`
-      call site (JUNGLE.EXE 0x8cf7) and walk back to whoever fills
-      `obj+0x10/0x12` (data cursor) and `obj+0x20/0x22` (byte count);
-      a 256-entry word LUT decoder would explain the negative opcode
-      scan. See PROJECT.md.
+      two unresolved far calls = MMSYSTEM.1214 `mmioSeek` (closed). The
+      nibble-histogram analysis that established 4 bits/sample holds; its
+      "no header" and "sign-magnitude, expansion happens outside JUNGA01"
+      conclusions do not (superseded above). The older "type-7 = 0x3044
+      byte-run codec" theory stays **disproven** (and 0x3044's own
+      signature/grammar corrected in PROJECT.md).
 - [x] Per-type dispatcher trio case→type mapping SOLVED (2026-07-26):
       `case_index = resource_type_id - 1` (asm-confirmed index arithmetic,
       identical in all three dispatchers; cross-checked against the two
@@ -148,7 +155,16 @@ the quick status board. Dates are completion dates.
 
 ### Content pipeline
 - [ ] Asset converters → open formats (PNG/WAV/JSON) with byte-exact
-      round-trip tests
+      round-trip tests — **audio done** (`tools/audio7l.py`, 628/628
+      type-7 → WAV); sprites/PNG exist but need the round-trip test
+- [ ] Fix the resource-offset bug in `parse7l.py cmd_extract` and
+      `render7l.py`: index offsets are **absolute file offsets**, not
+      heap-relative, so adding `HEAP_BASE` (0x110) is wrong.
+      `max(offset + size)` == the index table's own offset in every
+      shipped `.BIN`. `render7l.py` currently survives it only because it
+      rescans for the sprite magic inside the shifted blob, so resource
+      indices in its output filenames are wrong and long sprites can be
+      truncated. `tools/audio7l.py` already uses the raw offset
 - [ ] Batch-render all 12 containers; resolve sprite header field B
 
 ### Rewrite (Phase 3 — unblocked)

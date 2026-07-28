@@ -38,6 +38,7 @@ python3 3_review.py --db ne_analysis.duckdb --export-findings findings/
 
 - `tools/parse7l.py info|extract|dir|dis FILE.BIN [...]` → `info` container structure, `extract` raw resource/palette dump, `dir` linear command-stream walk, `dis` branch-following script disassembly (the main script-analysis tool — 64–99% stream coverage)
 - `tools/render7l.py FILE.BIN OUTDIR [maxsprites]` → renders type-1 RLE sprites to PNG (format solved, verified against the engine's own decoder)
+- `tools/audio7l.py FILE.BIN OUTDIR [maxsounds]` → decodes type-7 audio (28-byte header + 4-bit IMA ADPCM) to WAV; solved, verified against JUNGA01's decoder at `0x4590`
 - `tools/7l.ksy` → Kaitai spec of the container + sprite format
 
 Container outer structure and sprites are done; the biggest open item is the directory/command stream (scene script) semantics — see PROJECT.md Phase 2.
