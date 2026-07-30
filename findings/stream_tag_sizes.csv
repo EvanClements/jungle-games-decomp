@@ -90,3 +90,6 @@ tag,size_rule,notes
 86,16,fixed total size from 0xD478
 119,16,fixed total size from 0xD478
 62,22,fixed total size from 0xD478
+113,6,2026-07-29: was listed as an unassigned/data-only tag; occurs 90+ times in type-14 resources as a 6-byte record
+38,u16@+2,"2026-07-29: total size is the u16 at +2 (was: compound, size 0). chain_step_size still steps 10 for branch-following"
+43,u16@+6,"2026-07-29: total size is the u16 at +6; the u16 at +4 is the guard-pool offset. Supersedes the old tbl+2+cnt*6 formula, which was off by 2"

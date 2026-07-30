@@ -18,15 +18,36 @@ Verified structure (see PROJECT.md "7L container format"):
   0x110  bulk of the resource heap. Heap ends exactly at slot 0's file
          offset.
 
-Index record: {u16 type, u32 offset, u32 size}. The offset is an
-**absolute file offset**, not relative to 0x110: in all 13 shipped
-containers max(offset + size) equals slot 0's own offset exactly, and
-resource 0 (always type 14, 329 bytes) starts at 0, overlapping the
-container header. Earlier revisions of this tool added 0x110 to the
-offset; that was wrong.
-Resource types seen: 1 (RLE sprite/image, partially decoded), 7 (large
-high-entropy blob, likely audio), 9/10/13/15 (small-alphabet data, TBD),
-14 (misc structs; resource #0 is a scene descriptor with dimensions).
+Index record: {u16 type, u32 offset, u32 size}. There are **two disjoint
+address spaces**, selected by the resource type:
+
+  * media types {1, 2, 4, 7, 8} -> `offset` is an **absolute file
+    offset** into the resource heap. Those records tile [286, slot0)
+    exactly: no overlaps, no gaps, and max(offset+size) == slot 0's own
+    file offset, in all 13 shipped containers.
+  * directory types {9, 10, 11, 13, 14, 15, 16} -> `offset` is relative
+    to **slot 5** (the "directory" blob). Those records also tile
+    [0, len(slot5)) exactly -- no overlaps, no gaps, and
+    max(offset+size) == slot 5's size, again in all 13 containers.
+
+So slot 5 is not one flat command stream: it is a second heap of small
+typed records, which is why a linear/branching walk of the whole blob
+never reached 100% coverage. Earlier revisions treated every offset as
+absolute (and, before that, added a bogus 0x110 heap base).
+
+Resource types, all now framed (see PROJECT.md for field semantics):
+  1  RLE sprite/image (tools/render7l.py)          -- media space
+  2  large blob, JUNGLE.BIN only (2 instances)     -- media space
+  4  large blob (9 instances)                      -- media space
+  7  audio: 28-byte header + 4-bit IMA ADPCM       -- media space
+  8  12 bytes, one instance (JUNGLE.BIN)           -- media space
+  9  script records, RECORD_SIZES framing (100%)   -- directory space
+  10 fixed 6 bytes: {u16 uid, i16, i16}            -- directory space
+  11 array of u16 uids (a uid collection)          -- directory space
+  13 records with their OWN opcode space (100%)    -- directory space
+  14 the real command stream, RECORD_SIZES (100%)  -- directory space
+  15 script object: 28 + 2*count bytes, uid list   -- directory space
+  16 fixed 18 bytes                                -- directory space
 """
 import argparse
 import struct
@@ -39,6 +60,11 @@ SLOT_NAMES = [
     "index", "unused1", "unused2", "small", "names",
     "directory", "palette", "unused7", "unused8",
 ]
+
+# Resource types whose index offset is relative to slot 5 rather than to the
+# start of the file. Verified by exact tiling of both spaces in all 13
+# shipped containers (see the module docstring).
+DIR_TYPES = frozenset({9, 10, 11, 13, 14, 15, 16})
 
 
 def parse_header(d):
@@ -59,6 +85,18 @@ def parse_index(d, slots):
         t, o, s = struct.unpack_from("<HII", d, off + 10 * i)
         recs.append((t, o, s))
     return recs
+
+
+def resource_base(slots, rtype):
+    """File offset that a resource of `rtype`'s index offset is relative to."""
+    return slots[5][0] if rtype in DIR_TYPES else 0
+
+
+def resource_bytes(d, slots, rec):
+    """Raw bytes of one index record, resolving its address space."""
+    t, o, s = rec
+    base = resource_base(slots, t)
+    return d[base + o:base + o + s]
 
 
 def parse_names(d, slots):
@@ -107,7 +145,7 @@ for _tags, _sz in [
     ((0x0D, 0x2C, 0x2D, 0x45), 2),
     ((0x10,), 24),
     ((0x14, 0x19, 0x1A, 0x1B, 0x1C, 0x20, 0x2F, 0x41, 0x42, 0x44, 0x47,
-      0x48, 0x49, 0x54, 0x57, 0x5E), 6),
+      0x48, 0x49, 0x54, 0x57, 0x5E, 0x71), 6),
     ((0x32,), 20),
     ((0x38,), 32),
     ((0x3D, 0x52, 0x56, 0x77), 16),
@@ -233,13 +271,63 @@ def record_size(s, i):
             return struct.unpack_from("<H", s, i + 4)[0]
         if tag == 0x59:                   # expression statement {size@+2, RPN}
             return struct.unpack_from("<H", s, i + 2)[0]
-        if tag == 0x2B:                   # switch-on-uid: match table at +[+4],
-            tbl = struct.unpack_from("<H", s, i + 4)[0]  # count byte at +8,
-            cnt = s[i + 8]                               # 6-byte entries
-            return tbl + 2 + cnt * 6
+        if tag == 0x26:                   # if-compare; u16 total length at +2
+            return struct.unpack_from("<H", s, i + 2)[0]
+        if tag == 0x2B:                   # switch-on-uid; u16 total length at
+            return struct.unpack_from("<H", s, i + 6)[0]   # +6 (guard-pool
+                                          # offset is the u16 at +4)
     except (IndexError, struct.error):    # size field past end of stream
         return 0
     return RECORD_SIZES.get(tag, 0)
+
+
+# ---------------------------------------------------------------------------
+# Type-13 resources use a SECOND, unrelated opcode space: small kind values
+# (0x01..0x16) with their own fixed sizes, sharing nothing with the type-9/14
+# command-stream tags above. Sizes were pinned from resources that hold a
+# single record (e.g. a 2-byte blob "08 00", a 4-byte "11 00 ff ff") and then
+# closed by constraint propagation over all 1,262 type-13 resources; kind 0x05
+# was the last one, fixed by intersecting its feasible sizes across the 14
+# resources that contain it. The table below walks 271,704 / 271,704 bytes.
+#
+# Kind 0x14 is the only variable-length one: its second word IS the record's
+# total size (6, 10, 12 all observed).
+#
+# The two most common kinds are uid-trigger records:
+#   0x01 (10 bytes)  {kind, uid_a, uid_b, u16 0, uid_target}
+#   0x02 (14 bytes)  {kind, uid[4] zero-padded, uid_target, u8 0, u8 n_used}
+# ---------------------------------------------------------------------------
+TYPE13_SIZES = {
+    0x01: 10, 0x02: 14, 0x05: 30, 0x06: 8, 0x07: 10, 0x08: 2, 0x09: 22,
+    0x0A: 8, 0x0B: 6, 0x0C: 8, 0x0D: 4, 0x0E: 4, 0x0F: 8, 0x10: 6,
+    0x11: 4, 0x16: 12,
+}
+TYPE13_VAR = frozenset({0x14})            # size is the u16 at +2
+
+
+def record_size_13(s, i):
+    """Total size of the type-13 record at s[i:]; 0 if it can't be framed."""
+    if i + 2 > len(s):
+        return 0
+    kind = struct.unpack_from("<H", s, i)[0]
+    if kind in TYPE13_VAR:
+        if i + 4 > len(s):
+            return 0
+        return struct.unpack_from("<H", s, i + 2)[0]
+    return TYPE13_SIZES.get(kind, 0)
+
+
+def walk_records(s, sizer):
+    """Yield (offset, tag, size) for a self-contained record list, stopping at
+    the first record that cannot be framed. Complete iff the last yielded
+    record ends exactly at len(s)."""
+    i = 0
+    while i < len(s):
+        size = sizer(s, i)
+        if not size or i + size > len(s):
+            return
+        yield i, struct.unpack_from("<H", s, i)[0], size
+        i += size
 
 
 def chain_step_size(s, i, tag):
@@ -532,6 +620,59 @@ def cmd_dir(path, maxrecs=None):
           f"{ {hex(k): v for k, v in sorted(hist.items())} }")
 
 
+def decode_dir_resource(rtype, b):
+    """Human-readable lines for one directory-space resource."""
+    if rtype == 10:                        # {uid, i16, i16}
+        uid, a, c = struct.unpack("<Hhh", b)
+        return [f"uid {uid:#06x}  {a:6d} {c:6d}"]
+    if rtype == 11:                        # uid collection
+        uids = struct.unpack_from(f"<{len(b) // 2}H", b, 0)
+        return ["uids " + " ".join(f"{u:#06x}" for u in uids)]
+    if rtype == 15:                        # script object
+        f0, n, n2 = struct.unpack_from("<3H", b, 0)
+        kind = struct.unpack_from("<H", b, 12)[0]
+        uids = struct.unpack_from(f"<{n}H", b, 20)
+        tail = b[20 + 2 * n:].hex(" ")
+        return [f"f0={f0:#06x} count={n}/{n2} kind={kind:#06x} "
+                f"uids " + " ".join(f"{u:#06x}" for u in uids) + f" tail {tail}"]
+    if rtype == 16:                        # fixed 18-byte record
+        return ["fields " + " ".join(f"{w:#06x}"
+                                     for w in struct.unpack("<9H", b))]
+    sizer = record_size_13 if rtype == 13 else record_size
+    out, end = [], 0
+    for off, tag, size in walk_records(b, sizer):
+        out.append(f"  +{off:04x} tag {tag:#04x} [{size:3d}] "
+                   f"{b[off + 2:off + size][:24].hex(' ')}")
+        end = off + size
+    if end != len(b):
+        out.append(f"  +{end:04x} !! unframed, {len(b) - end} bytes left: "
+                   f"{b[end:end + 16].hex(' ')}")
+    return out
+
+
+def cmd_res(path, want_type=None, maxres=None):
+    d = Path(path).read_bytes()
+    _, slots = parse_header(d)
+    recs = parse_index(d, slots)
+    shown = complete = framed = 0
+    for i, rec in enumerate(recs):
+        t = rec[0]
+        if t not in DIR_TYPES or (want_type is not None and t != want_type):
+            continue
+        if maxres is not None and shown >= maxres:
+            break
+        b = resource_bytes(d, slots, rec)
+        lines = decode_dir_resource(t, b)
+        framed += 1
+        if not any("!!" in ln for ln in lines):
+            complete += 1
+        print(f"res{i:04d} type {t:2d} +{len(b)}")
+        for ln in lines:
+            print("  " + ln)
+        shown += 1
+    print(f"{path}: {complete}/{framed} resources fully framed")
+
+
 def cmd_info(path):
     d = Path(path).read_bytes()
     version, slots = parse_header(d)
@@ -556,8 +697,9 @@ def cmd_extract(path, outdir):
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     recs = parse_index(d, slots)
-    for i, (t, o, s) in enumerate(recs):
-        (out / f"res{i:04d}_t{t:02d}.bin").write_bytes(d[o:o + s])
+    for i, rec in enumerate(recs):
+        (out / f"res{i:04d}_t{rec[0]:02d}.bin").write_bytes(
+            resource_bytes(d, slots, rec))
     pal = parse_palette(d, slots)
     with open(out / "palette.ppm", "wb") as f:
         f.write(b"P6\n16 16 255\n")
@@ -586,6 +728,12 @@ def main():
     p.add_argument("file")
     p.add_argument("maxrecs", nargs="?", type=int, default=None)
 
+    p = sub.add_parser("res", help="decode directory-space resources "
+                                   "(types 9/10/11/13/14/15/16)")
+    p.add_argument("file")
+    p.add_argument("--type", type=int, default=None, help="only this type")
+    p.add_argument("--max", type=int, default=None, dest="maxres")
+
     a = ap.parse_args()
     if a.cmd == "info":
         cmd_info(a.file)
@@ -593,6 +741,8 @@ def main():
         cmd_extract(a.file, a.outdir)
     elif a.cmd == "dir":
         cmd_dir(a.file, a.maxrecs)
+    elif a.cmd == "res":
+        cmd_res(a.file, a.type, a.maxres)
     else:
         cmd_dis(a.file, a.maxrecs)
     return 0

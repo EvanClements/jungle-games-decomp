@@ -44,6 +44,7 @@ PIPELINE_TABLES = ["files", "segments", "resources", "exports", "entry_points",
 # module docstring. Kept in a list so `3_review.py --export-findings` and any
 # future restore step agree on what "the findings" are.
 FINDINGS_TABLES = ["stream_tag_ops", "stream_tag_sizes", "stream_expr_tokens",
+                   "resource_type_notes", "type13_record_kinds",
                    "stream_builtins", "dll_export_notes",
                    "jump_table_787c", "jump_table_7698", "jump_table_79d3",
                    "branch_map_12e3b", "function_name_candidates",
@@ -187,6 +188,23 @@ def create_findings_schema(con: duckdb.DuckDBPyConnection) -> None:
         """CREATE TABLE IF NOT EXISTS stream_tag_sizes (
                tag       INTEGER PRIMARY KEY,
                size_rule VARCHAR,               -- engine RecordSize rule
+               notes     VARCHAR
+           )""",
+        # 7L container resource types: which address space the index offset
+        # lives in, and how each type's payload is framed (PROJECT.md
+        # "Resource types / directory address space").
+        """CREATE TABLE IF NOT EXISTS resource_type_notes (
+               resource_type INTEGER PRIMARY KEY,
+               address_space VARCHAR,             -- 'file' | 'slot5'
+               framing       VARCHAR,             -- fixed size / record list
+               layout        VARCHAR,
+               notes         VARCHAR
+           )""",
+        # Type-13 resources carry their own opcode space, unrelated to the
+        # type-9/14 command-stream tags in stream_tag_sizes.
+        """CREATE TABLE IF NOT EXISTS type13_record_kinds (
+               kind      INTEGER PRIMARY KEY,
+               size_rule VARCHAR,
                notes     VARCHAR
            )""",
         """CREATE TABLE IF NOT EXISTS stream_expr_tokens (

@@ -97,36 +97,41 @@ at the end. Layout (all little-endian):
 0x0BE  9 x {u32 file_offset, u32 size} section slots, in file order:
        [0] resource index  [3] small table (TBD, not always present)
        [4] name table      [5] directory/command stream   [6] palette
-0x110  bulk of the resource heap (resource 0 starts at offset 0 and
-       overlaps this header)
+0x110  no structural role; the media heap starts at 286 (0x11E)
 ```
 
-- **Resource index**: N × `{u16 type, u32 offset, u32 size}`; offsets are
-  **absolute file offsets** (corrected 2026-07-28 — see below; they are
-  *not* relative to 0x110). Entries are contiguous and end exactly at the
-  index's own position.
-  Confirmed on all 13 files (279 resources in OPTS … 7,110 in HIPP).
+- **Resource index**: N × `{u16 type, u32 offset, u32 size}`. The resource
+  **type selects the address space** (corrected 2026-07-29 — see "The index
+  has TWO address spaces" below): types 1/2/4/7/8 use **absolute file
+  offsets** and tile `[286, index_offset)`; types 9/10/11/13/14/15/16 use
+  offsets **relative to slot 5** and tile `[0, slot5_size)`. Both spaces
+  tile exactly — no gaps, no overlaps — in all 13 files (279 resources in
+  OPTS … 7,110 in HIPP).
 - **Name table**: NUL-separated strings — WIN.INI profile keys
   (`Timon and Pumbaa's Jungle Games.HippoHop`), printf formats, key names.
   (This table is also where the game title is spelled out.)
 - **Palette**: `{u8 r,g,b,0}` × ~236 entries (256 minus the 20 Windows system
   colors — classic Win3.1 palette discipline). Per-scene palettes.
-- **Directory/command stream**: tagged records — **framing SOLVED 2026-07-16**
-  by decoding the engine's own record-size routine (JUNGLE.EXE `0xD478`, see
-  "Command-stream architecture" below). Per-tag sizes are in `tools/7l.ksy`
-  and `tools/parse7l.py` (`RECORD_SIZES` / `record_size()`;
-  `parse7l.py dir FILE.BIN` walks a stream). Record *semantics* (what each
-  tag does) remain the open item.
-- **Resource types** observed: **1** = RLE sprites — **fully decoded and
-  verified** (all 13 containers batch-render clean: 11,475 sprites,
-  0 validation failures; see below);
-  **7** = audio — **fully decoded and verified** (2026-07-28): 28-byte
-  header + 4-bit IMA ADPCM → 22050 Hz mono 16-bit, 628/628 resources
-  decode via `tools/audio7l.py`; largest category by bytes;
-  **14** = misc structs (resource #0 is always a scene descriptor w/ dimensions,
-  e.g. 800×600 for credits); **9/10/13/15** = small-alphabet byte streams
-  (text in custom encoding, or sequence data — TBD); 4/11/16 appear only in
-  minigame files.
+- **Slot 5 ("directory")**: *not* one flat command stream — it is a second
+  heap, carved up by the index into resources of types 9/10/11/13/14/15/16
+  (see 2026-07-29 below). Record framing was SOLVED 2026-07-16 by decoding
+  the engine's own record-size routine (JUNGLE.EXE `0xD478`, see
+  "Command-stream architecture"); per-tag sizes live in `tools/7l.ksy` and
+  `tools/parse7l.py` (`RECORD_SIZES` / `record_size()`). Walking each
+  resource separately frames **100%** of the blob
+  (`parse7l.py res FILE.BIN`); `parse7l.py dir`/`dis` walk the blob as one
+  stream and so top out at 64–99%.
+- **Resource types** — all 12 shipped types are now framed; see the
+  2026-07-29 section and DB `resource_type_notes` for the table. Headlines:
+  **1** = RLE sprites, fully decoded and verified (11,475 sprites across
+  all 13 containers, 0 validation failures);
+  **7** = audio, fully decoded and verified (2026-07-28): 28-byte header +
+  4-bit IMA ADPCM → 22050 Hz mono 16-bit, 628/628 via `tools/audio7l.py`;
+  largest category by bytes;
+  **14** = **the command stream** (3,323 resources, 22k+ records);
+  **13** = records in a second, unrelated opcode space (17 kinds);
+  **9** = script records w/o control flow; **10/11/15/16** = fixed-layout
+  uid tables. Still opaque: **2/4/8**, all rare media-space blobs.
 
 ### Sprite format (type 1) — SOLVED (tools/render7l.py, spec in tools/7l.ksy)
 
@@ -1492,6 +1497,14 @@ per mix block depending on `chan+0x78` and a free-memory test at
 
 ### Resource-index offsets are absolute — `HEAP_BASE` bug fixed (2026-07-28)
 
+> **Superseded in part on 2026-07-29** — see "The index has TWO address
+> spaces" below. This section is correct for the *media* types (1/2/4/7/8),
+> which is everything `render7l.py` and `audio7l.py` touch, so its evidence
+> and its fix both stand. It is wrong for types 9/10/11/13/14/15/16, whose
+> offsets are relative to slot 5. In particular the "resource 0 overlaps the
+> container header" observation below has a mundane explanation: resource 0
+> is the first 329 bytes of slot 5, not of the file.
+
 Found while writing `audio7l.py`. The index record's `offset` field is an
 **absolute file offset**, not relative to the 0x110 heap base:
 
@@ -1561,6 +1574,115 @@ function's 32-bit return value and is written back to the caller's
 position field. So **JUNGR01's whole resource I/O layer is built on
 Windows MMIO** (`mmioRead`/`mmioSeek`/`mmioOpen`), not on raw file
 handles — worth remembering when reading the other RES\* exports.
+
+### The index has TWO address spaces; slot 5 fully decoded (2026-07-29)
+
+**The finding that unlocks resource types 9/10/11/13/14/15/16.** The index
+record `{u16 type, u32 offset, u32 size}` does not use one address space —
+the resource *type* selects which:
+
+| space | types | `offset` is relative to | tiles |
+|---|---|---|---|
+| media | 1, 2, 4, 7, 8 | start of file (absolute) | `[286, slot0_offset)` |
+| directory | 9, 10, 11, 13, 14, 15, 16 | **slot 5's file offset** | `[0, slot5_size)` |
+
+Both spaces tile **exactly** — zero overlaps, zero gaps — in all 13
+shipped containers, and each space's `max(offset+size)` equals its
+boundary exactly (`slot0_offset` and `slot5_size` respectively). That
+double coincidence across 13 files is the proof; the 286-byte leading gap
+in the media space is the container header.
+
+The previous session's "offsets are absolute" conclusion was right for the
+media space (which is all `render7l.py`/`audio7l.py` touch, so both remain
+correct) and wrong for everything else. It also explains the odd note that
+"resource 0 is always type 14, 329 bytes, at offset 0, i.e. it overlaps the
+container header": it never overlapped anything — it is the first 329 bytes
+of slot 5.
+
+**Consequence: slot 5 is not one flat command stream.** It is a second heap
+of small typed records. That is why `parse7l.py dis`, which walks the whole
+blob, plateaued at 64–99% coverage: the bytes it could not frame belong to
+resource types with different framing rules. Walking each resource
+*individually*, from its own offset 0, now frames the entire directory
+space:
+
+| type | resources | bytes | framed |
+|---|---|---|---|
+| 9 | 163 | 10,035 | 100% |
+| 10 | 4,755 | 28,530 | 100% |
+| 11 | 51 | 716 | 100% |
+| 13 | 1,262 | 271,704 | 100% |
+| 14 | 3,323 | 425,941 | 100% |
+| 15 | 1,304 | 73,484 | 100% |
+| 16 | 272 | 4,896 | 100% |
+| **total** | **11,130** | **815,306** | **100%** |
+
+Tool: `python3 tools/parse7l.py res FILE.BIN [--type N] [--max N]`.
+DB: `resource_type_notes`, `type13_record_kinds` (both in `findings/`).
+
+**Type 14 is the real command stream** — not type 9. 3,323 resources,
+22,000+ records, dominated by `0x4C` (statement, 11,304), `0x4D`/`0x4F`
+(if, 3,516), `0x25` (jmp, 1,548), `0x59` (expr, 465), `0x4E` (scene link,
+317), `0x2C` (end, 194). Type 9 (163 resources, 10 KB) shares the same tag
+space but carries **no control flow at all** — only `0x01`, `0x05`, `0x10`,
+`0x08`, `0x2D`, `0x4C` — so the `0xE236` "verifies resource type 9" note
+describes the descriptor/record-index path, not the script bodies.
+
+Closing type 14 to 100% required three corrections to `RecordSize`, all
+found by demanding an exact tile of each resource:
+
+- **tag `0x71` = 6 bytes.** Previously filed under the 25
+  "unassigned/data-only tags that never occur in shipped streams" — it
+  occurs 90+ times, in clean stride-6 runs (`71 00 0d 00 0e 00 …`).
+- **tag `0x26` (if-compare) total size = the `u16` at `+2`.** Was
+  returning 0 (compound).
+- **tag `0x2B` (switch) total size = the `u16` at `+6`.** The old
+  `tbl + 2 + cnt*6` formula was wrong (off by 2 on the first case checked);
+  the `u16` at `+4` is the guard-pool offset, and `+6` is the total. Both
+  verified against every `0x2B` occurrence in the corpus.
+
+`chain_step_size` still steps 10 for `0x26`/`0x2B` — that is the
+fall-through distance used by branch-following, which is a different
+quantity from the record's total size and remains correct.
+
+**Type 13 has its own opcode space**, sharing nothing with the type-9/14
+tags. 17 kinds, 22,819 records, `0x01`/`0x02` = 80% of them. Sizes are
+fixed per kind except `0x14`, whose **second word is the record's total
+size** (6/10/12 observed) — that single variable-length kind is why pure
+size-inference over the corpus stalled. Method: several kinds appear as
+*whole* one-record resources (a 2-byte `08 00`, a 4-byte `11 00 ff ff`, a
+6-byte `0b 00 cf 8a 00 00`), which pins their size for free; the rest fell
+out of constraint propagation, with kind `0x05` (= 30) closed last by
+intersecting its feasible sizes across the 14 resources containing it.
+
+The two dominant kinds are uid-trigger records:
+
+- `0x01`, 10 bytes: `{kind, uid_a, uid_b, u16 0, uid_target}`
+- `0x02`, 14 bytes: `{kind, uid[4] zero-padded, uid_target, u8 0, u8 n_used}`
+
+Full size table in `tools/parse7l.py TYPE13_SIZES` and DB
+`type13_record_kinds`.
+
+**Fixed-layout directory types:**
+
+- **type 10** — fixed 6 bytes, `{u16 uid, i16, i16}`. 4,755 instances,
+  every uid in the 0x8A.. range. The two signed fields read as a
+  coordinate/delta pair.
+- **type 11** — a bare `u16 uid[size/2]`, values in consecutive runs: a
+  **uid collection**. (Worth noting against the 2026-07-17 result that
+  *tag* `0x4A` is not a uid collection — the collection lives here.)
+- **type 15** (script object, builtins 101/102) — `size == 28 + 2*count`
+  holds for **1,304 / 1,304** instances. Layout: `{u16 0, u16 count,
+  u16 count, u8[6] 0, u16 kind, u8[6] 0, u16 uid[count], u8[8] 0}`. Word 0
+  is always 0 and `count` is duplicated at `+2` and `+4`; `kind` takes a
+  handful of values (`0xFFFF`, `0xFC17`, `0xFC57`, 0).
+- **type 16** — fixed 18 bytes, 272 instances but only 74 distinct values.
+  Words 2–3 are constant `0x806F`/`0x803E`, word 4 is a uid, word 7 steps
+  by 24 across sibling records. Field roles only partially assigned.
+
+Still opaque (all media-space, all rare): type 2 (2 instances, JUNGLE.BIN,
+~527 KB each), type 4 (9 instances, ~37 KB avg), type 8 (1 instance,
+12 bytes).
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 

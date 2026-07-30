@@ -1,0 +1,13 @@
+resource_type,address_space,framing,layout,notes
+1,file,RLE sprite chunk,see PROJECT.md sprite header,11506 instances; tools/render7l.py
+2,file,opaque blob,TBD,"2 instances, JUNGLE.BIN only, ~527KB each"
+4,file,opaque blob,TBD,"9 instances, ~37KB avg"
+7,file,28-byte header + 4-bit IMA ADPCM,see PROJECT.md audio,628 instances; tools/audio7l.py
+8,file,opaque blob,TBD,"1 instance, 12 bytes, JUNGLE.BIN"
+9,slot5,"record list, RECORD_SIZES framing",same tag space as type 14,"163 res / 10035 B, 100% framed; tags 0x01,0x05,0x10,0x08,0x2D,0x4C - no control flow"
+10,slot5,fixed 6 bytes,"{u16 uid, i16, i16}",4755 res; uid high bytes all in the 0x8A.. uid range
+11,slot5,array of u16,uid[size/2],51 res; consecutive uid runs - a uid collection
+13,slot5,"record list, OWN opcode space",see type13_record_kinds,"1262 res / 271704 B, 100% framed, 22819 records, 17 kinds"
+14,slot5,"record list, RECORD_SIZES framing",the real command stream,"3323 res / 425941 B, 100% framed, 22037+ records; 0x4C/0x4D/0x25/0x59/0x2C dominate"
+15,slot5,28 + 2*count bytes,"{u16 0, u16 count, u16 count, u8[6] 0, u16 kind, u8[6] 0, u16 uid[count], u8[8] 0}","1304 res, size formula holds for 1304/1304; word0 always 0, count duplicated at +2/+4"
+16,slot5,fixed 18 bytes,{u16 x9} - field roles partial,"272 res, 74 distinct values; words 2..3 constant 0x806f/0x803e, word 4 = uid"

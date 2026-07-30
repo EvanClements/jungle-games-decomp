@@ -1,0 +1,18 @@
+kind,size_rule,notes
+1,10,"uid-trigger: {kind, uid_a, uid_b, u16 0, uid_target}; 8543 records"
+2,14,"uid-trigger: {kind, uid[4] zero-padded, uid_target, u8 0, u8 n_used}; 9707 records"
+5,30,16 records; size pinned by intersecting feasible sizes over all 14 containing resources
+6,8,424 records
+7,10,76 records
+8,2,tag word only; 377 records; occurs as a whole 2-byte resource - separator/terminator
+9,22,97 records; payload mostly zero-filled
+10,8,10 records
+11,6,394 records; occurs as a whole 6-byte resource
+12,8,387 records
+13,4,221 records
+14,4,23 records
+15,8,63 records
+16,6,83 records
+17,4,"58 records; occurs as a whole 4-byte resource, always ""11 00 ff ff"""
+20,u16@+2,ONLY variable-length kind: second word is total record size (6/10/12 observed); 2339 records
+22,12,1 record (corpus-wide)

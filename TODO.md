@@ -146,12 +146,32 @@ the quick status board. Dates are completion dates.
       2 anchor types haven't been pdg-decompiled yet — do that next when
       picking up "Resource types 10/13" below, using this mapping.
       See PROJECT.md.
-- [ ] Resource types 10/13/14: format (type 14 unexpectedly the largest
-      on-disk category in several .BINs but wasn't previously listed here
-      — added after the dispatcher-mapping pass above); confirm 13/15
-      compression codec (bit-15-flagged first words); type-15
-      object-stream layout. Use the now-confirmed case→type dispatcher
-      mapping above to read each type's actual create/destroy case body.
+- [x] Resource types 10/13/14 — **CLOSED 2026-07-29.** Root cause of the
+      whole open item: the index has **two address spaces**. Types
+      1/2/4/7/8 use absolute file offsets; types 9/10/11/13/14/15/16 use
+      offsets **relative to slot 5**. Both tile exactly (0 gaps, 0
+      overlaps) in all 13 containers. So slot 5 is not one command stream
+      — it's a second heap of small typed records, which is why `dis`
+      never got past 64–99%. Walking each resource from its own offset 0
+      frames **100% of the directory space: 11,130 resources, 815,306
+      bytes.** Results: **type 14 is the real command stream** (not type
+      9) — 3,323 resources, 22k+ records; **type 13** has its own
+      17-kind opcode space, 100% framed (kind 0x14 is the one
+      variable-length kind: size = u16 at +2); **type 10** = fixed 6-byte
+      `{uid, i16, i16}`; **type 11** = bare `u16 uid[]` (the uid
+      collection); **type 15** = `28 + 2*count`, verified 1304/1304;
+      **type 16** = fixed 18 bytes (fields partial). Three `RecordSize`
+      corrections fell out: tag `0x71` = 6 (was filed "never occurs"),
+      `0x26` = u16@+2, `0x2B` = u16@+6 (old `tbl+2+cnt*6` was wrong).
+      No compression codec is involved in 13/15 — that hypothesis is
+      dead. Tool: `parse7l.py res FILE.BIN [--type N]`. DB:
+      `resource_type_notes`, `type13_record_kinds`. See PROJECT.md.
+      Open follow-up: rework `parse7l.py dis` to disassemble **per
+      type-14 resource** instead of walking slot 5 as one blob — that
+      alone should take script coverage from 74–92% to 100%, and it is
+      the natural next step for the rewrite's interpreter. Also still
+      open: media types 2/4/8 (rare, unread), and semantics (not just
+      framing) of the 17 type-13 kinds.
 
 ### Content pipeline
 - [ ] Asset converters → open formats (PNG/WAV/JSON) with byte-exact
