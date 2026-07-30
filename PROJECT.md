@@ -147,10 +147,15 @@ count × u16   : cumulative row-end offsets, stored in REVERSE row order,
 row data      : RLE per row; every row decodes to exactly `width` px:
                   0x00        end of row (2nd consecutive 00 = end sprite)
                   0x01..0x7F  run: c copies of next byte
-                  0x80..0xFE  literal run of (0xFF − c) bytes
-                  0xFF NN     literal run of NN bytes
+                  0x80..0xFE  literal run of (0xFF − c) bytes — opaque only
+                  0xFF NN     literal run of NN bytes — contains a pixel 0
                 Transparent = runs of pixel 0.
 ```
+
+The two literal forms are **not** a short/long count encoding; `0xFF` flags
+a literal that carries transparency. Exact correlation over all 853,661
+shipped rows — see "Asset converters are now two-way and round-trip
+verified (2026-07-30)", which also gives the matching encoder.
 
 **Grammar verified against the original engine decoder** — JUNGR01.DLL file
 offset 0xBC0 (reached via `RESEXPANDBITMAP` → dispatcher at 0x1D5A → stream
@@ -1405,7 +1410,7 @@ in all **628** type-7 resources across all 13 `.BIN` containers:
 | +0x00 | u32 | `size - 28` | payload byte count (only varying field besides +0x0A) |
 | +0x04 | u16 | 0 / 1 / 0x100 / 0x101 | two flag bytes, see below |
 | +0x06 | u16 | 1 | payload is coded |
-| +0x08 | u16 | 0 | — |
+| +0x08 | i16 | see below | **playback priority** (was wrongly recorded as always 0) |
 | +0x0A | u16 | unique, monotone | serial/sound id (`0x8B67…` in JUNGMAIN) |
 | +0x0C | u16 | 1 | `wFormatTag` = WAVE_FORMAT_PCM |
 | +0x0E | u16 | 1 | `nChannels` |
@@ -1683,6 +1688,90 @@ Full size table in `tools/parse7l.py TYPE13_SIZES` and DB
 Still opaque (all media-space, all rare): type 2 (2 instances, JUNGLE.BIN,
 ~527 KB each), type 4 (9 instances, ~37 KB avg), type 8 (1 instance,
 12 bytes).
+
+### Asset converters are now two-way and round-trip verified (2026-07-30)
+
+Every converter in `tools/` was decode-only. A decoder that drops a field
+looks perfectly healthy — the PNG still renders, the WAV still plays — so
+the only way to catch it is to encode back and demand the shipped bytes.
+Doing that immediately found one (see "priority" below).
+
+**Tool: `tools/roundtrip7l.py FILE.BIN... [--only sprites|audio] [--via-png]`.**
+It reports two separate claims per resource, which are not the same thing:
+
+- **lossless** — decode, re-encode, decode again: identical payload *and*
+  identical metadata. This is what the rewrite depends on. Gated: non-zero
+  exit if it is ever below 100%.
+- **byte-exact** — re-encoding reproduces the shipped bytes. This tests the
+  *encoder*, i.e. whether we recovered 7th Level's own choices rather than
+  merely a legal encoding.
+
+| type | resources | lossless | byte-exact | size vs shipped |
+|---|---|---|---|---|
+| 1 (sprite RLE) | 11,478 | **100.00%** | 63.55% (99.13% per row) | +12,446 B |
+| 7 (IMA ADPCM) | 628 | **100.00%** | **100.00%** | ±0 B |
+
+Type 7 is byte-exact because IMA ADPCM has a unique minimal-error nibble per
+sample, so re-encoding a stream we decoded reproduces the original nibbles
+exactly. `audio7l.encode_adpcm` runs the decoder's own state machine and
+picks that nibble.
+
+**Type-1 RLE encoder recovered** (`render7l.encode_row`). The run/literal
+decision rule, read off 853,661 shipped rows rather than guessed:
+
+- a maximal run of **>= 3** identical pixels is always a run op;
+- a maximal run of **exactly 2** is a run op only when it directly follows
+  another run op — otherwise it is folded into the literal;
+- everything else accumulates into a literal;
+- trailing transparency is emitted, never dropped.
+
+That is byte-exact on 99.13% of rows. The residual 0.87% are 2-runs at a row
+start that the original kept as runs; its tie-break there needs more than one
+segment of lookahead. Not worth chasing: the original is **not**
+minimal-length either (153 of 990 sampled rows are 1–5 bytes over the DP
+optimum), so there is no principle to recover, only a heuristic. A sprite
+counts byte-exact only if every row matches, which is why the whole-sprite
+rate (63.55%) sits well under the per-row rate.
+
+**Correction to the sprite format spec.** The two literal control forms are
+not a short/long *count* encoding. Across all 853,661 rows the correlation is
+exact with no counterexample:
+
+| control | meaning |
+|---|---|
+| `0x80..0xFE` | literal, length `0xFF-c`, containing **no** pixel 0 |
+| `0xFF NN` | literal, length `NN`, containing **at least one** pixel 0 |
+
+So `0xFF` is a *"this literal carries transparency"* flag and the separate
+count byte is incidental — which is why single-pixel literals appear in both
+forms (2,983 short vs 1,153 long in JUNGOPTS alone).
+
+**Bug the round-trip caught: type-7 header `+0x08` is playback priority.**
+It was recorded as "always 0" and `parse_wave_header` discarded it. It is
+**nonzero in 400 of the 628** shipped resources. Values are human-authored
+round numbers — 1, 2, 4, 5, 10, 20, 30, 40, 50, 100, 125, 150, 200, 1000,
+9000, 10000, 30000 — plus `0xFFFF` and `0xFFFB`, i.e. **-1 and -5 signed**.
+The engine chain closes end to end:
+
+- `fcn.00002D16` sets `chan+0x72 = (hdr+5 == 0 ? hdr+8 : 0)` (already
+  recorded above, but its source field was mis-typed as padding);
+- JUNGA01 `0x426E` sets `device+0x40 = chan+0x72` when a sound starts, so
+  the device remembers the priority of what is playing;
+- JUNGA01 `0x4032` starts a sound only if
+  `chan+0x7B != 0 || device+0x0C == 0 || device+0x40 <= chan+0x72` — the
+  override flag, or nothing queued, or **this sound outranks the playing
+  one**. A negative priority therefore means "always yield".
+
+**Archival format: `tools/assets7l.py export FILE.BIN OUTDIR`.** Writes
+colour-type-3 (paletted) PNGs — the stored byte per pixel is the engine's
+palette *index*, not RGB, because the remap table at `obj+0x44C` and the
+palette-fade routine both operate on indices — with `tRNS` marking index 0
+transparent, plus WAVs for type 7, plus one `manifest.json` per container
+holding the palette once and every resource's uid / stride / hot spot /
+priority. `roundtrip7l.py --via-png` pushes sprites through that format and
+back: **11,478/11,478 lossless**, identical to the in-memory path, so the
+open-format leg provably loses nothing. `render7l.py` keeps writing RGBA
+previews — those are for looking at, and cannot round-trip.
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 

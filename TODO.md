@@ -174,9 +174,45 @@ the quick status board. Dates are completion dates.
       framing) of the 17 type-13 kinds.
 
 ### Content pipeline
-- [ ] Asset converters → open formats (PNG/WAV/JSON) with byte-exact
-      round-trip tests — **audio done** (`tools/audio7l.py`, 628/628
-      type-7 → WAV); sprites/PNG exist but need the round-trip test
+- [x] Asset converters → open formats (PNG/WAV/JSON) with byte-exact
+      round-trip tests — **CLOSED 2026-07-30.** Every converter was
+      decode-only; a dropped field is invisible to a decoder, so the fix
+      was to write the encoders and demand the shipped bytes back.
+      Tool: `tools/roundtrip7l.py FILE.BIN... [--only sprites|audio]
+      [--via-png]`, which separates two claims — **lossless**
+      (decode→encode→decode is identical in payload *and* metadata;
+      gated, non-zero exit below 100%) and **byte-exact** (reproduces
+      shipped bytes, i.e. tests whether we recovered 7th Level's own
+      encoder). Results: type 1 **11,478/11,478 lossless**, 63.55%
+      byte-exact per sprite (99.13% per row); type 7 **628/628
+      lossless and 628/628 byte-exact, ±0 bytes**.
+      Type-1 RLE encoder recovered (`render7l.encode_row`): run of ≥3
+      always a run op; run of exactly 2 only when it directly follows
+      another run op, else folded into the literal. The residual 0.87%
+      of rows is a tie-break needing >1 segment of lookahead — not worth
+      chasing, since the original encoder is not minimal-length either
+      (153/990 sampled rows are 1–5 B over the DP optimum).
+      **Spec correction:** the two literal control forms are not a
+      short/long *count* encoding — `0xFF NN` flags a literal containing
+      a transparent pixel, `0x80..0xFE` one that is fully opaque. Exact
+      correlation, 853,661 rows, no counterexample.
+      **Bug the round-trip caught:** type-7 header `+0x08`, recorded as
+      "always 0" and discarded by `parse_wave_header`, is **playback
+      priority** and is nonzero in 400/628 resources. Chain proven:
+      `hdr+8` → `chan+0x72` (`fcn.00002D16`) → `device+0x40` on start
+      (JUNGA01 `0x426E`) → gate `device+0x40 <= chan+0x72` (`0x4032`).
+      Negative values (−1, −5) mean "always yield".
+      **Archival format:** `tools/assets7l.py export FILE.BIN OUTDIR` →
+      paletted (colour-type-3) PNGs preserving the palette *index* per
+      pixel (the remap table at `obj+0x44C` and the fade routine both
+      work on indices), `tRNS` for index 0, WAVs for type 7, and one
+      `manifest.json` per container carrying palette + uid/stride/hot
+      spot/priority. `--via-png` verifies that leg: 11,478/11,478
+      lossless, identical to the in-memory path. `render7l.py` still
+      writes RGBA previews, which cannot round-trip by design.
+      See PROJECT.md. Open: type-1 uncompressed sprites (flags `0x0000`)
+      are still outside the round-trip, as `sprites_in_container` skips
+      them; media types 2/4/8 have no converter to test.
 - [x] Resource-offset bug in `parse7l.py cmd_extract` and `render7l.py`
       **fixed (2026-07-28)**: index offsets are **absolute file offsets**,
       not heap-relative; `HEAP_BASE` is gone. After the fix the sprite

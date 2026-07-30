@@ -37,8 +37,10 @@ python3 3_review.py --db ne_analysis.duckdb --export-findings findings/
 **2. 7L content format** (`tools/`) — the game's 12 `.BIN` scene containers:
 
 - `tools/parse7l.py info|extract|dir|dis FILE.BIN [...]` → `info` container structure, `extract` raw resource/palette dump, `dir` linear command-stream walk, `dis` branch-following script disassembly (the main script-analysis tool — 64–99% stream coverage)
-- `tools/render7l.py FILE.BIN OUTDIR [maxsprites]` → renders type-1 RLE sprites to PNG (format solved, verified against the engine's own decoder)
-- `tools/audio7l.py FILE.BIN OUTDIR [maxsounds]` → decodes type-7 audio (28-byte header + 4-bit IMA ADPCM) to WAV; solved, verified against JUNGA01's decoder at `0x4590`
+- `tools/render7l.py FILE.BIN OUTDIR [maxsprites]` → RGBA **previews** of type-1 RLE sprites (for looking at; bakes the palette in, so it cannot round-trip). Also holds `encode_row`/`encode_sprite`, the recovered original RLE encoder
+- `tools/audio7l.py FILE.BIN OUTDIR [maxsounds]` → decodes type-7 audio (28-byte header + 4-bit IMA ADPCM) to WAV; solved, verified against JUNGA01's decoder at `0x4590`. Also holds `encode_adpcm`
+- `tools/assets7l.py export FILE.BIN OUTDIR` → the **archival** export: paletted (colour-type-3) PNGs preserving the palette index per pixel, WAVs, and one `manifest.json` per container with palette + uid/stride/hot spot/priority
+- `tools/roundtrip7l.py FILE.BIN... [--only sprites|audio] [--via-png]` → round-trip verification. Reports `lossless` (gated at 100%, non-zero exit otherwise) separately from `byte-exact`. **Re-run after touching any converter.** Current: type 1 11,478/11,478 lossless / 63.55% byte-exact; type 7 628/628 both
 - `tools/7l.ksy` → Kaitai spec of the container + sprite format
 
 Container outer structure and sprites are done; the biggest open item is the directory/command stream (scene script) semantics — see PROJECT.md Phase 2.

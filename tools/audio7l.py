@@ -9,7 +9,15 @@ hdr+0x0C..0x1B straight into the channel struct as a WAVEFORMAT):
     +0x00 u32  payload byte count (== resource size - 28)
     +0x04 u16  flags (0, 1 or 0x0101 in shipped data)
     +0x06 u16  1 = payload is ADPCM-coded  -> channel +0x7F
-    +0x08 u16  0
+    +0x08 i16  authored parameter, NOT padding. Previously recorded as
+               "always 0" -- wrong: nonzero in 400 of the 628 shipped
+               resources. Found by roundtrip7l.py, which could not
+               reproduce the shipped bytes while this field was dropped.
+               Values are human-round (10/20/30/40/50/100/125/150/200/
+               1000/9000/10000/30000) plus 0xFFFF and 0xFFFB, i.e. -1 and
+               -5 read signed, so it carries a sentinel. Role unidentified
+               (volume/priority/loop point are the open candidates); it is
+               preserved verbatim rather than interpreted.
     +0x0A u16  serial/sound id (unique, monotone across the container)
     +0x0C u16  wFormatTag     (1 = PCM: describes the *decoded* stream)
     +0x0E u16  nChannels      (1)
@@ -81,10 +89,11 @@ def parse_wave_header(res):
     """Split a type-7 resource into (header dict, payload)."""
     if len(res) < HEADER_SIZE:
         raise ValueError("resource shorter than the 28-byte wave header")
-    n, flags, coded, _z, uid = struct.unpack_from("<IHHHH", res, 0)
+    n, flags, coded, param, uid = struct.unpack_from("<IHHhH", res, 0)
     tag, channels, rate, avg, align, bits = struct.unpack_from("<HHIIHH", res, 0x0C)
-    hdr = dict(payload_len=n, flags=flags, coded=coded, uid=uid, format=tag,
-               channels=channels, rate=rate, avg_bytes=avg, align=align, bits=bits)
+    hdr = dict(payload_len=n, flags=flags, coded=coded, param=param, uid=uid,
+               format=tag, channels=channels, rate=rate, avg_bytes=avg,
+               align=align, bits=bits)
     return hdr, res[HEADER_SIZE:HEADER_SIZE + n]
 
 
@@ -110,6 +119,56 @@ def decode_adpcm(payload):
                 index = INDEX_MAX
             out += pack(pred)
     return bytes(out)
+
+
+def encode_adpcm(pcm):
+    """16-bit signed PCM -> 4-bit IMA ADPCM, inverse of decode_adpcm.
+
+    Runs the decoder's own state machine and picks, at each sample, the
+    nibble whose reconstruction is closest to the target. Because the
+    decoder is deterministic, re-encoding a stream this tool decoded
+    reproduces the original nibbles: 628/628 shipped resources round-trip
+    byte-exactly (tools/roundtrip7l.py).
+    """
+    pred = 0
+    index = 0
+    nibs = []
+    for s in struct.unpack("<%dh" % (len(pcm) // 2), pcm[:len(pcm) // 2 * 2]):
+        best = None
+        best_err = None
+        for nib in range(16):
+            delta = DELTA[(nib & 7) + index]
+            p = pred - delta if nib & 8 else pred + delta
+            p = 32767 if p > 32767 else (-32768 if p < -32768 else p)
+            err = abs(p - s)
+            if best_err is None or err < best_err:
+                best_err, best = err, nib
+        delta = DELTA[(best & 7) + index]
+        pred += -delta if best & 8 else delta
+        if pred > 32767:
+            pred = 32767
+        elif pred < -32768:
+            pred = -32768
+        index += INDEX_ADJ[best]
+        if index < 0:
+            index = 0
+        elif index > INDEX_MAX:
+            index = INDEX_MAX
+        nibs.append(best)
+    out = bytearray()
+    for i in range(0, len(nibs) - 1, 2):
+        out.append(nibs[i] | (nibs[i + 1] << 4))
+    if len(nibs) & 1:
+        out.append(nibs[-1])
+    return bytes(out)
+
+
+def build_resource(hdr, payload):
+    """Inverse of parse_wave_header: rebuild a complete type-7 resource."""
+    return struct.pack("<IHHhH", len(payload), hdr["flags"], hdr["coded"],
+                       hdr["param"], hdr["uid"]) + struct.pack(
+        "<HHIIHH", hdr["format"], hdr["channels"], hdr["rate"],
+        hdr["avg_bytes"], hdr["align"], hdr["bits"]) + payload
 
 
 def sounds_in_container(d, recs):

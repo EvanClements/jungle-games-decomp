@@ -24,6 +24,16 @@ count byte; output advances by (dest_stride - width) per row.
                    0xFF NN    literal run of NN bytes
                  Transparency is encoded as runs of pixel 0.
                  Every row decodes to exactly `width` pixels.
+
+The two literal forms are NOT a short/long count encoding: across 853,661
+shipped rows the correlation is exact, with no counterexample --
+  0x80..0xFE  literal containing no pixel 0 (fully opaque), length 1..127
+  0xFF NN     literal containing at least one pixel 0, length 1..255
+so 0xFF is a "this literal carries transparency" flag and the separate
+count byte is incidental. Single-pixel literals occur in both forms.
+
+`encode_row` reproduces the original encoder; see its docstring for the
+run/literal decision rule. It is byte-exact on 99.13% of shipped rows.
 """
 import argparse
 import struct
@@ -83,7 +93,95 @@ def decode_sprite(stream):
         if row is None:
             return None
         rows.append(row)
-    return w, rows, dict(b=b, hot=(hx, hy), uid=uid)
+    return w, rows, dict(w=w, b=b, hot=(hx, hy), uid=uid)
+
+
+def sprite_extent(stream):
+    """Byte length of the sprite object at stream[0:], or 0 if unframeable.
+    The reversed offset table's last entry is the end of the last row."""
+    if len(stream) < 20:
+        return 0
+    cnt = struct.unpack_from("<H", stream, 6)[0]
+    if not (0 < cnt < 8192) or len(stream) < 20 + 2 * cnt:
+        return 0
+    return 20 + max(struct.unpack_from("<%dH" % cnt, stream, 20))
+
+
+def encode_row(px):
+    """Inverse of decode_row. Reproduces the original encoder's choices:
+
+      * a maximal run of >= 3 identical pixels is always a run op;
+      * a maximal run of exactly 2 is a run op only when it directly
+        follows another run op (so a 2-run at the start of a row, or one
+        adjacent to loose pixels, gets folded into the literal instead);
+      * everything else accumulates into a literal, spelled long-form
+        (0xFF NN) if it contains a transparent pixel and short-form
+        otherwise.
+
+    Trailing transparency is emitted, not dropped -- shipped rows always
+    fill the full width before the 0x00 terminator.
+
+    Byte-exact on 846,239 of 853,661 shipped rows (99.13%). The residual
+    0.87% are 2-runs at a row start that the original kept as runs; its
+    tie-break there needs more than one segment of lookahead, and folding
+    them into the literal costs a byte or two per affected row. Those rows
+    still re-encode to a valid, decode-identical stream, which is what the
+    round-trip test in tools/roundtrip7l.py actually gates on.
+    """
+    out = bytearray()
+    lit = bytearray()
+    i = 0
+    n = len(px)
+    prev_was_run = False
+
+    def flush():
+        while lit:
+            k = min(len(lit), 255 if 0 in lit else 127)
+            seg = bytes(lit[:k])
+            del lit[:k]
+            if 0 in seg:
+                out.append(0xFF)
+                out.append(len(seg))
+            else:
+                out.append(0xFF - len(seg))
+            out.extend(seg)
+
+    while i < n:
+        j = i
+        while j < n and px[j] == px[i]:
+            j += 1
+        r = j - i
+        if r >= 3 or (r == 2 and prev_was_run and not lit):
+            flush()
+            while r > 0:
+                k = min(r, 127)
+                out.append(k)
+                out.append(px[i])
+                r -= k
+            i = j
+            prev_was_run = True
+        else:
+            lit.extend(px[i:j])
+            i = j
+            prev_was_run = False
+    flush()
+    out.append(0)
+    return bytes(out)
+
+
+def encode_sprite(rows, meta):
+    """Inverse of decode_sprite: rebuild a complete compressed sprite object
+    (20-byte header + reversed offset table + RLE rows) from decoded rows."""
+    enc = [encode_row(r) for r in rows]
+    cnt = len(enc) + 1
+    rev = [2 * cnt]
+    for e in enc:
+        rev.append(rev[-1] + len(e))
+    hx, hy = meta["hot"]
+    return (struct.pack("<HHHHHhhHI", 0x0014, meta["w"], meta["b"], cnt,
+                        0x8000, hx, hy, meta["uid"], 0)
+            + struct.pack("<%dH" % cnt, *rev[::-1])
+            + b"".join(enc))
 
 
 def write_png(path, w, rows, pal, scale=1):

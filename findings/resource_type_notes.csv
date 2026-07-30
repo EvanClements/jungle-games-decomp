@@ -1,8 +1,8 @@
 resource_type,address_space,framing,layout,notes
-1,file,RLE sprite chunk,see PROJECT.md sprite header,11506 instances; tools/render7l.py
+1,file,RLE sprite chunk,see PROJECT.md sprite header,"11506 instances; render7l.py (RGBA preview) + assets7l.py (paletted PNG, archival). Round-trip 2026-07-30: 11478/11478 lossless, 63.55% byte-exact per sprite (99.13% per row). Encoder rule: run>=3 always; run==2 only directly after another run op. Literal control 0xFF NN = literal CONTAINING a transparent pixel, 0x80..0xFE = fully opaque -- not a short/long count encoding."
 2,file,opaque blob,TBD,"2 instances, JUNGLE.BIN only, ~527KB each"
 4,file,opaque blob,TBD,"9 instances, ~37KB avg"
-7,file,28-byte header + 4-bit IMA ADPCM,see PROJECT.md audio,628 instances; tools/audio7l.py
+7,file,28-byte header + 4-bit IMA ADPCM,see PROJECT.md audio,"628 instances; audio7l.py + assets7l.py. Round-trip 2026-07-30: 628/628 lossless AND byte-exact, +-0 bytes (IMA ADPCM has a unique minimal-error nibble per sample). Header +0x08 is NOT padding: it is playback priority (nonzero in 400/628). hdr+8 -> chan+0x72 (fcn.00002D16) -> device+0x40 on start (0x426E); gate at 0x4032 is device+0x40 <= chan+0x72. Negative (-1,-5) = always yield."
 8,file,opaque blob,TBD,"1 instance, 12 bytes, JUNGLE.BIN"
 9,slot5,"record list, RECORD_SIZES framing",same tag space as type 14,"163 res / 10035 B, 100% framed; tags 0x01,0x05,0x10,0x08,0x2D,0x4C - no control flow"
 10,slot5,fixed 6 bytes,"{u16 uid, i16, i16}",4755 res; uid high bytes all in the 0x8A.. uid range
