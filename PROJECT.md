@@ -1711,6 +1711,10 @@ It reports two separate claims per resource, which are not the same thing:
 | 1 (sprite RLE) | 11,478 | **100.00%** | 63.55% (99.13% per row) | +12,446 B |
 | 7 (IMA ADPCM) | 628 | **100.00%** | **100.00%** | ±0 B |
 
+Superseded 2026-07-31, when the flags-`0x0000` scatter/LZW objects joined
+the scan: type 1 is now **11,506 / 11,506 lossless, 63.64% byte-exact**
+(the 28 newcomers are all byte-exact), same +12,446 B; type 7 unchanged.
+
 Type 7 is byte-exact because IMA ADPCM has a unique minimal-error nibble per
 sample, so re-encoding a stream we decoded reproduces the original nibbles
 exactly. `audio7l.encode_adpcm` runs the decoder's own state machine and
@@ -1769,9 +1773,98 @@ palette-fade routine both operate on indices — with `tRNS` marking index 0
 transparent, plus WAVs for type 7, plus one `manifest.json` per container
 holding the palette once and every resource's uid / stride / hot spot /
 priority. `roundtrip7l.py --via-png` pushes sprites through that format and
-back: **11,478/11,478 lossless**, identical to the in-memory path, so the
+back: **11,506/11,506 lossless** (11,478 at the time of writing), identical
+to the in-memory path, so the
 open-format leg provably loses nothing. `render7l.py` keeps writing RGBA
 previews — those are for looking at, and cannot round-trip.
+
+### The `flags 0x0000` sprites are LZW, and the palette is offset by 10 (2026-07-31)
+
+**The last hole in the type-1 round-trip is closed, and the flag's meaning
+was backwards.** 28 objects across the 13 containers — the 800×600 and
+640×480 backgrounds, one to three per container — carry a normal 20-byte
+sprite header with `flags = 0x0000`, and every tool skipped them as
+"uncompressed sprites the scan does not accept". (Five of the 28 share the
+same 37,028-byte size, but only two of those are byte-identical: JUNGBURP
+res59 and JUNGSHOT res59.)
+
+They are not uncompressed. `RESEXPANDBITMAP`'s driver, JUNGR01
+`fcn.00000c78`, allocates `hdr[0] + dest_stride * count` bytes and then
+branches on `test byte es:[bx+9], 0x80` — the *high byte of the flags word*:
+
+- **bit set** → `call 0xbc0`, the row-RLE sprite decoder, then `and byte
+  es:[bx+9], 0x7f` to mark the object expanded in place.
+- **bit clear** → copy the 20-byte header, then `lcall` the **scatter-list
+  reader at seg1 `0x2B1C`** with `(ctx = res_file+0x1B2, src = obj+0x14,
+  dst = new+0x14, count = dest_stride * count)`.
+
+So `0x8000` does not mean "compressed" — **both branches are compressed, and
+the flag picks which codec**. The `+0x1B2` argument is the decoder context
+allocated once per open file (stored at `0x1cbd`, freed at `0x1481`), which
+is what `func_0x00024da8` initializes: the LZW state struct.
+
+That makes the already-mapped pieces fit together — the scatter-list reader,
+the `0x3044` byte-run codec and the LZW at `0x2e00` were all traced on
+2026-07-27/28 from the *audio* side, and this is the first shipped resource
+proven to route through them.
+
+**Payload grammar** (implemented in `tools/scatter7l.py`):
+
+```
+u16 descriptor    tag = word & 0xE000    len = word & 0x1FFF
+  0x0000  plain bytes (COPYHUGEBYTES)
+  0x2000  byte-run codec 0x3044
+  0x4000/0x6000/0x8000  LZW, type 0x10/0x0B/0x0C -> width 11/11/12
+  0xE000  terminator, ends the list
+len bytes         for an LZW tag: {u16 n}{n bytes}, n == len-2 (the
+                  length-prefixed sub-record func_0x00002fca walks)
+```
+
+Every shipped background uses tag `0x6000` throughout — **fixed-width 11-bit
+MSB-first LZW**, dictionary from 256, frozen at the `0x7FF` EOI sentinel,
+KwKwK case included. All 28 decode to exactly `dest_stride * count` bytes
+with the terminator landing on the resource's last byte, zero slack.
+
+**Also note `count` means something different per codec:** the RLE form
+stores rows+1 (it is the offset-table entry count), the scatter form stores
+the row count itself.
+
+**The encoder is byte-exact, 28/28.** Record layout: the bitmap is cut into
+16,000-byte blocks, each block emitted as records of at most 8,191 raw bytes
+— hence the 8191, 7809, 8191, 7809 … pattern, with a short final record. The
+one non-obvious detail is the final flush: the original writes
+`ceil((total_bits + 4) / 8)` bytes, i.e. it behaves as though 4 bits are
+always still pending, so a byte-aligned stream still gets a trailing `0x00`
+and one with 5–7 leftover bits gets two bytes. Without that rule 31 of 60
+records come out one byte short; with it, all 1,470 shipped records match.
+The reader has already stopped at EOI, so those bytes are pure padding —
+matching them is what separates "a legal encoding" from "their encoder".
+
+**Second finding, and it invalidates every preview rendered before today:
+pixel values are palette indices offset by 10.** That is the Windows
+identity-palette convention — the system reserves indices 0–9 and 246–255,
+leaving 236 usable — so **palette entry = pixel − 10**.
+
+The evidence is stronger than a single container would give, because the
+palette length *varies* across the 13 containers (139, 228, 229, 231, 232,
+233 and 236 entries) while the index range tracks it exactly:
+
+| | |
+|---|---|
+| minimum non-zero pixel value | **10 in all 13 containers**, without exception |
+| maximum pixel value | `len(palette) + 9` in 12 of 13 (JUNGHIPP peaks 2 short) |
+| never observed | any value above `len(palette) + 9`, or 1..9 |
+
+So the palette occupies indices `10 .. len+9` and the model predicts the
+observed maximum per container rather than being fitted to it. The seven
+containers with 236 entries are using the full Windows free range 10..245,
+which independently confirms the 20-reserved-colour reading.
+`render7l.write_png`
+was indexing `pal[p]` directly, which shifted every colour by ten entries;
+the backgrounds are what made it obvious, since a shifted jungle scene reads
+as green-and-red confetti while a shifted sprite merely looks wrong. Fixed
+via `render7l.PALETTE_BASE`; `assets7l.png_indexed` now emits a PLTE shifted
+by the same amount, so the stored byte stays the engine's own index.
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 

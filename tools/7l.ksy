@@ -149,9 +149,17 @@ types:
 
   sprite:
     doc: |
-      Apply to a reassembled stream beginning at a sprite header
-      (scan type-1 chunks for u2 0x0014 with u2 0x8000 at +8).
-      Stored row count is num_offsets - 1. The offset table is stored
+      Apply to a reassembled stream beginning at a sprite header. Every
+      type-1 chunk starts with one, at offset 0, in all 13 containers
+      (11,506 of them).
+
+      `flags` selects the codec rather than marking compression -- both
+      forms are compressed. Bit 15 set is the row-RLE form described
+      below; clear is a scatter list of LZW records (see scatter_list),
+      used by the 800x600 / 640x480 backgrounds. RESEXPANDBITMAP's driver
+      (JUNGR01 fcn.00000c78) branches on it with `test byte [bx+9], 0x80`.
+
+      In the RLE form, stored row count is num_offsets - 1. The offset table is stored
       in REVERSE row order: read backwards, offsets[num_offsets-1]
       equals the table size (2*num_offsets) = start of row 0's data
       relative to table start, and each earlier entry is the cumulative
@@ -179,12 +187,18 @@ types:
           (dest_stride - width) at each end-of-row.
       - id: num_offsets
         type: u2
+        doc: |
+          RLE form: offset-table entry count, so the row count is this
+          minus 1. Scatter form: the row count itself, and there is no
+          offset table.
       - id: flags
         type: u2
-        valid: 0x8000
         doc: |
-          bit 15 = "compressed"; the engine clears it after expanding
-          the sprite in place (decompress-once cache)
+          bit 15 selects the codec: set = row RLE (JUNGR01 0xBC0), clear
+          = scatter list of LZW records (JUNGR01 0x2B1C). After the RLE
+          decoder expands an object in memory the engine clears the bit
+          on that copy (decompress-once cache), which is why the two
+          states also read as "compressed / already expanded" at runtime.
       - id: hot_x
         type: s2
       - id: hot_y
@@ -198,6 +212,39 @@ types:
         type: u2
         repeat: expr
         repeat-expr: num_offsets
+        if: flags == 0x8000
       - id: row_data
         size-eos: true
-        doc: rows sliced via reversed cumulative offsets; RLE per row
+        doc: |
+          RLE form: rows sliced via reversed cumulative offsets, RLE per
+          row. Scatter form: a scatter_list decoding to dest_stride *
+          num_offsets bytes of plain 8-bit pixels.
+
+  scatter_list:
+    doc: |
+      Chain of descriptor-prefixed chunks, walked by JUNGR01 seg1 file
+      offset 0x2B1C. Tag = word & 0xE000, length = word & 0x1FFF:
+        0x0000  plain bytes (COPYHUGEBYTES, JUNGU01 ordinal 2)
+        0x2000  byte-run codec at 0x3044
+        0x4000  LZW, type 0x10 -> outside the 9..12 clamp, so width 11
+        0x6000  LZW, type 0x0B -> width 11   (the only tag shipped type-1 uses)
+        0x8000  LZW, type 0x0C -> width 12
+        0xE000  terminator, ends the list
+      An LZW chunk's body is one length-prefixed sub-record, {u2 n}{n
+      bytes} with n == length - 2, holding fixed-width MSB-first LZW:
+      dictionary starts at 256, freezes at the (1<<width)-1 EOI code,
+      classic KwKwK case. Not expressible as Kaitai; see
+      tools/scatter7l.py.
+    seq:
+      - id: chunks
+        type: scatter_chunk
+        repeat: until
+        repeat-until: (_.descriptor & 0xE000) == 0xE000
+
+  scatter_chunk:
+    seq:
+      - id: descriptor
+        type: u2
+      - id: body
+        size: descriptor & 0x1FFF
+        if: (descriptor & 0xE000) != 0xE000

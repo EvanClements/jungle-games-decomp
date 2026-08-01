@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from parse7l import parse_header, parse_index, parse_palette
-from render7l import decode_sprite, sprites_in_container
+from render7l import PALETTE_BASE, decode_sprite, sprites_in_container
 from audio7l import decode_adpcm, parse_wave_header, write_wav
 
 
@@ -45,11 +45,15 @@ def _chunk(tag, payload):
 
 def png_indexed(w, rows, pal):
     """Serialize rows of palette indices as a paletted PNG with index 0
-    transparent. PLTE is padded to 256 entries so an index beyond the
-    container's palette (a few sprites do that) still round-trips."""
+    transparent. PLTE is always 256 entries and is shifted by PALETTE_BASE --
+    pixel value 10 is container palette entry 0 -- so the stored byte stays
+    the engine's own index while the colours still display correctly. Values
+    outside the container's range keep a marker colour and round-trip anyway,
+    since only the index is load-bearing."""
     plte = bytearray()
     for i in range(256):
-        plte += bytes(pal[i]) if i < len(pal) else b"\xff\x00\xff"
+        e = i - PALETTE_BASE
+        plte += bytes(pal[e]) if 0 <= e < len(pal) else b"\xff\x00\xff"
     raw = bytearray()
     for row in rows:
         raw.append(0)              # filter: none
@@ -158,7 +162,8 @@ def export(path, outdir):
         (outdir / name).write_bytes(png_indexed(w, rows, pal))
         entries.append(dict(res=i, uid=f"0x{meta['uid']:04x}", w=w,
                             h=len(rows), stride=meta["b"],
-                            hot=list(meta["hot"]), file=name))
+                            hot=list(meta["hot"]), flags=meta["flags"],
+                            file=name))
     manifest = dict(container=path.name, palette=[list(c) for c in pal],
                     sprites=entries, sounds=export_sounds(d, recs, outdir))
     (outdir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -173,7 +178,7 @@ def load_sprite(outdir, entry):
     """Rebuild (width, rows, meta) from a manifest entry and its PNG."""
     w, rows = parse_png_indexed((Path(outdir) / entry["file"]).read_bytes())
     meta = dict(w=w, b=entry["stride"], hot=tuple(entry["hot"]),
-                uid=int(entry["uid"], 16))
+                uid=int(entry["uid"], 16), flags=entry["flags"])
     return w, rows, meta
 
 

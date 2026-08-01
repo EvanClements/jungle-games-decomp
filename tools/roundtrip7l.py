@@ -77,9 +77,9 @@ def via_png(w, rows, meta, pal):
     assets7l.export writes and load_sprite reads."""
     w2, rows2 = parse_png_indexed(png_indexed(w, rows, pal))
     entry = dict(uid=f"0x{meta['uid']:04x}", stride=meta["b"],
-                 hot=list(meta["hot"]))
+                 hot=list(meta["hot"]), flags=meta["flags"])
     meta2 = dict(w=w2, b=entry["stride"], hot=tuple(entry["hot"]),
-                 uid=int(entry["uid"], 16))
+                 uid=int(entry["uid"], 16), flags=entry["flags"])
     return w2, rows2, meta2
 
 

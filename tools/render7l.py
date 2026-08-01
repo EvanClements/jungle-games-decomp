@@ -34,6 +34,16 @@ count byte is incidental. Single-pixel literals occur in both forms.
 
 `encode_row` reproduces the original encoder; see its docstring for the
 run/literal decision rule. It is byte-exact on 99.13% of shipped rows.
+
+Sprites with flags `0x0000` are NOT uncompressed: the flag selects a codec,
+and the clear case is a scatter list of LZW records (tools/scatter7l.py).
+Those objects also count `count` differently -- it is the row count itself,
+with no offset table, where the RLE form stores rows+1.
+
+Palette indices are offset by PALETTE_BASE: pixel value 10 is palette entry
+0. That is the Windows convention of reserving the first and last 10 system
+colours, and it is why the container's palette holds 232 entries rather than
+256. Shipped sprites use values 10..241 plus 0 for transparent.
 """
 import argparse
 import struct
@@ -42,6 +52,9 @@ import zlib
 from pathlib import Path
 
 from parse7l import parse_header, parse_index, parse_palette
+from scatter7l import decode_scatter, encode_scatter, scatter_extent
+
+PALETTE_BASE = 10
 
 
 def read_container(path):
@@ -80,8 +93,21 @@ def decode_sprite(stream):
     if len(stream) < 20 or stream[:2] != b"\x14\x00":
         return None
     w, b, cnt, flags, hx, hy, uid = struct.unpack_from("<HHHHhhH", stream, 2)
-    if flags != 0x8000 or not (0 < w < 2048) or not (0 < cnt < 8192):
+    if flags not in (0x8000, 0x0000) or not (0 < w < 2048) or not (0 < cnt < 8192):
         return None
+    meta = dict(w=w, b=b, hot=(hx, hy), uid=uid, flags=flags)
+    if flags == 0x0000:
+        # Scatter-list/LZW form: `cnt` is the row count and the payload
+        # decodes to a plain dest_stride * cnt bitmap. Rows are kept at full
+        # stride, so a sprite narrower than its stride would lose its pad
+        # bytes on re-encode -- none ship that way, and we skip it if one does.
+        if w != b:
+            return None
+        try:
+            raw = decode_scatter(stream, 20, b * cnt)
+        except (ValueError, struct.error):
+            return None
+        return w, [list(raw[r * b:(r + 1) * b]) for r in range(cnt)], meta
     table = list(struct.unpack_from("<%dH" % cnt, stream, 20))
     rev = table[::-1]
     if rev[0] != 2 * cnt or any(rev[i] > rev[i + 1] for i in range(cnt - 1)):
@@ -93,15 +119,21 @@ def decode_sprite(stream):
         if row is None:
             return None
         rows.append(row)
-    return w, rows, dict(w=w, b=b, hot=(hx, hy), uid=uid)
+    return w, rows, meta
 
 
 def sprite_extent(stream):
     """Byte length of the sprite object at stream[0:], or 0 if unframeable.
-    The reversed offset table's last entry is the end of the last row."""
+    The reversed offset table's last entry is the end of the last row; the
+    scatter-list form is bounded by its 0xE000 terminator instead."""
     if len(stream) < 20:
         return 0
-    cnt = struct.unpack_from("<H", stream, 6)[0]
+    cnt, flags = struct.unpack_from("<HH", stream, 6)
+    if flags == 0x0000:
+        try:
+            return 20 + scatter_extent(stream, 20)
+        except (ValueError, struct.error):
+            return 0
     if not (0 < cnt < 8192) or len(stream) < 20 + 2 * cnt:
         return 0
     return 20 + max(struct.unpack_from("<%dH" % cnt, stream, 20))
@@ -171,13 +203,18 @@ def encode_row(px):
 
 def encode_sprite(rows, meta):
     """Inverse of decode_sprite: rebuild a complete compressed sprite object
-    (20-byte header + reversed offset table + RLE rows) from decoded rows."""
+    (20-byte header + reversed offset table + RLE rows) from decoded rows,
+    or the header + scatter list for the flags-0x0000 form."""
+    hx, hy = meta["hot"]
+    if meta.get("flags", 0x8000) == 0x0000:
+        return (struct.pack("<HHHHHhhHI", 0x0014, meta["w"], meta["b"],
+                            len(rows), 0x0000, hx, hy, meta["uid"], 0)
+                + encode_scatter(b"".join(bytes(r) for r in rows)))
     enc = [encode_row(r) for r in rows]
     cnt = len(enc) + 1
     rev = [2 * cnt]
     for e in enc:
         rev.append(rev[-1] + len(e))
-    hx, hy = meta["hot"]
     return (struct.pack("<HHHHHhhHI", 0x0014, meta["w"], meta["b"], cnt,
                         0x8000, hx, hy, meta["uid"], 0)
             + struct.pack("<%dH" % cnt, *rev[::-1])
@@ -195,7 +232,8 @@ def write_png(path, w, rows, pal, scale=1):
                     if p == 0:
                         raw += b"\0\0\0\0"
                     else:
-                        r, g, b = pal[p] if p < len(pal) else (255, 0, 255)
+                        e = p - PALETTE_BASE
+                        r, g, b = pal[e] if 0 <= e < len(pal) else (255, 0, 255)
                         raw += bytes((r, g, b, 255))
     def chunk(tag, payload):
         c = struct.pack(">I", len(payload)) + tag + payload
@@ -211,18 +249,23 @@ def sprites_in_container(d, recs):
     """Yield (res_index, header_offset_in_res, stream) for sprite candidates.
     Streams are built across consecutive index chunks since long objects
     spill into them. With correct (absolute) index offsets the header is
-    always at k == 0 -- 122/123 type-1 chunks in OPTS, 1859/1861 in MAIN;
-    the misses are uncompressed sprites (flags 0x0000), which this scan
-    does not accept. The search over k is kept only as a safety net."""
+    always at k == 0 -- 123/123 type-1 chunks in OPTS, 1861/1861 in MAIN.
+    The search over k is kept only as a safety net.
+
+    Both codecs are accepted: flags 0x8000 (row RLE) and 0x0000 (scatter
+    list of LZW records -- the 800x600 and 640x480 backgrounds, which are
+    self-contained in one chunk, so they need no spill handling)."""
     t1 = [(i, o, s) for i, (t, o, s) in enumerate(recs) if t == 1]
     for n, (i, o, s) in enumerate(t1):
         blob = d[o:o + s]
         for k in range(len(blob) - 20):
             if blob[k:k + 2] == b"\x14\x00" and \
-               struct.unpack_from("<H", blob, k + 8)[0] == 0x8000:
+               struct.unpack_from("<H", blob, k + 8)[0] in (0x8000, 0x0000):
                 # build stream: rest of this chunk + following type-1 chunks
                 stream = bytearray(blob[k:])
                 need = 20 + (struct.unpack_from("<H", blob, k + 6)[0] * 2) * 2 + 0x40000
+                if struct.unpack_from("<H", blob, k + 8)[0] == 0x0000:
+                    need = 0
                 for j2, o2, s2 in t1[n + 1:]:
                     if len(stream) >= need:
                         break

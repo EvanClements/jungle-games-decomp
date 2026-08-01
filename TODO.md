@@ -183,9 +183,9 @@ the quick status board. Dates are completion dates.
       (decode→encode→decode is identical in payload *and* metadata;
       gated, non-zero exit below 100%) and **byte-exact** (reproduces
       shipped bytes, i.e. tests whether we recovered 7th Level's own
-      encoder). Results: type 1 **11,478/11,478 lossless**, 63.55%
-      byte-exact per sprite (99.13% per row); type 7 **628/628
-      lossless and 628/628 byte-exact, ±0 bytes**.
+      encoder). Results (2026-07-31, both codecs): type 1 **11,506/11,506
+      lossless**, 63.64% byte-exact per sprite (99.13% per row); type 7
+      **628/628 lossless and 628/628 byte-exact, ±0 bytes**.
       Type-1 RLE encoder recovered (`render7l.encode_row`): run of ≥3
       always a run op; run of exactly 2 only when it directly follows
       another run op, else folded into the literal. The residual 0.87%
@@ -207,12 +207,25 @@ the quick status board. Dates are completion dates.
       pixel (the remap table at `obj+0x44C` and the fade routine both
       work on indices), `tRNS` for index 0, WAVs for type 7, and one
       `manifest.json` per container carrying palette + uid/stride/hot
-      spot/priority. `--via-png` verifies that leg: 11,478/11,478
+      spot/priority. `--via-png` verifies that leg: 11,506/11,506
       lossless, identical to the in-memory path. `render7l.py` still
       writes RGBA previews, which cannot round-trip by design.
-      See PROJECT.md. Open: type-1 uncompressed sprites (flags `0x0000`)
-      are still outside the round-trip, as `sprites_in_container` skips
-      them; media types 2/4/8 have no converter to test.
+      See PROJECT.md. Open: media types 2/4/8 have no converter to test.
+- [x] Type-1 `flags 0x0000` objects — **CLOSED 2026-07-31.** They were
+      never "uncompressed": `RESEXPANDBITMAP`'s driver (JUNGR01
+      `fcn.00000c78`) tests `hdr+9 & 0x80` and sends the clear case to the
+      scatter-list reader at seg1 `0x2B1C`, so the flag picks a *codec*.
+      Payload = `{u16 tag|len}` descriptors, tag `0x6000` = fixed-width
+      11-bit MSB-first LZW, `0xE000` terminates. New `tools/scatter7l.py`
+      decodes and encodes; 28/28 objects (the 800x600 / 640x480
+      backgrounds) are **byte-exact and lossless**, including the
+      original's odd final flush of `ceil((bits+4)/8)` bytes. Note `count`
+      is the row count here, not rows+1.
+- [x] Palette base offset — **found 2026-07-31 while closing the above.**
+      Pixel values are palette index + 10 (Windows reserves system colours
+      0-9 and 246-255; the container palette has 232 entries). Every
+      preview PNG rendered before this was colour-shifted by ten entries.
+      `render7l.PALETTE_BASE`, and `assets7l` shifts its PLTE to match.
 - [x] Resource-offset bug in `parse7l.py cmd_extract` and `render7l.py`
       **fixed (2026-07-28)**: index offsets are **absolute file offsets**,
       not heap-relative; `HEAP_BASE` is gone. After the fix the sprite
@@ -221,11 +234,10 @@ the quick status board. Dates are completion dates.
       OPTS 118→122 sprites, MAIN 1700→1858, 0 validation failures, and
       pixel output for sprites present in both versions is identical
       (only the resource index in the filename changed). See PROJECT.md
-- [~] Batch-render all containers — **done 2026-07-28**: all 13 render
-      clean, 11,475 sprites, 0 validation failures. Still open: sprite
-      header field B, and uncompressed sprites (flags `0x0000`, the
-      800x600 backgrounds — 2-3 type-1 chunks per container) which
-      `render7l.py`'s scan skips
+- [x] Batch-render all containers — **done 2026-07-28**: all 13 render
+      clean, 0 validation failures. The flags-`0x0000` backgrounds were
+      folded in 2026-07-31 (see above), so every type-1 chunk is now
+      accounted for. Still open: sprite header field B
 
 ### Rewrite (Phase 3 — unblocked)
 - [ ] Scaffold: SDL3 + C11/C17, CMake, CI; layout `engine/` `tools/` `assets/`
