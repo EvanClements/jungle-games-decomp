@@ -36,7 +36,7 @@ python3 3_review.py --db ne_analysis.duckdb --export-findings findings/
 
 **2. 7L content format** (`tools/`) — the game's 12 `.BIN` scene containers:
 
-- `tools/parse7l.py info|extract|dir|dis FILE.BIN [...]` → `info` container structure, `extract` raw resource/palette dump, `dir` linear command-stream walk, `dis` branch-following script disassembly (the main script-analysis tool — 64–99% stream coverage)
+- `tools/parse7l.py info|extract|dir|dis|res FILE.BIN [...]` → `info` container structure, `extract` raw resource/palette dump, `dir` linear command-stream walk, `res` framing of directory-space resources (types 9/10/11/13/15/16), `dis` branch-following script disassembly **per type-14 resource** (the main script-analysis tool — 100% accounted, 0 stops; `--res N` for one resource, `--quiet` for totals)
 - `tools/render7l.py FILE.BIN OUTDIR [maxsprites]` → RGBA **previews** of type-1 sprites (for looking at; bakes the palette in, so it cannot round-trip). Also holds `encode_row`/`encode_sprite`, the recovered original RLE encoder, and `PALETTE_BASE` (pixel value = palette index + 10)
 - `tools/scatter7l.py` → scatter-list walker + the container's fixed-width LZW codec (both directions), used by type-1 sprites whose header flags are `0x0000` — the flag picks a codec, it does not mean "uncompressed"
 - `tools/audio7l.py FILE.BIN OUTDIR [maxsounds]` → decodes type-7 audio (28-byte header + 4-bit IMA ADPCM) to WAV; solved, verified against JUNGA01's decoder at `0x4590`. Also holds `encode_adpcm`

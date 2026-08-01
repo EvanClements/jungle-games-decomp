@@ -119,8 +119,10 @@ at the end. Layout (all little-endian):
   "Command-stream architecture"); per-tag sizes live in `tools/7l.ksy` and
   `tools/parse7l.py` (`RECORD_SIZES` / `record_size()`). Walking each
   resource separately frames **100%** of the blob
-  (`parse7l.py res FILE.BIN`); `parse7l.py dir`/`dis` walk the blob as one
-  stream and so top out at 64–99%.
+  (`parse7l.py res FILE.BIN`), and `parse7l.py dis` now does the same for
+  the type-14 scripts (100% accounted, 0 stops — see the 2026-07-31
+  section). Only `parse7l.py dir` still walks the blob as one stream, which
+  is why it stops at the first compound tag.
 - **Resource types** — all 12 shipped types are now framed; see the
   2026-07-29 section and DB `resource_type_notes` for the table. Headlines:
   **1** = RLE sprites, fully decoded and verified (11,475 sprites across
@@ -1605,10 +1607,11 @@ container header": it never overlapped anything — it is the first 329 bytes
 of slot 5.
 
 **Consequence: slot 5 is not one flat command stream.** It is a second heap
-of small typed records. That is why `parse7l.py dis`, which walks the whole
-blob, plateaued at 64–99% coverage: the bytes it could not frame belong to
-resource types with different framing rules. Walking each resource
-*individually*, from its own offset 0, now frames the entire directory
+of small typed records. That is why `parse7l.py dis`, which then walked the
+whole blob, plateaued at 64–99% coverage: the bytes it could not frame
+belong to resource types with different framing rules. (`dis` was reworked
+per type-14 resource on 2026-07-31 and now reaches 100%.) Walking each
+resource *individually*, from its own offset 0, frames the entire directory
 space:
 
 | type | resources | bytes | framed |
@@ -1865,6 +1868,62 @@ the backgrounds are what made it obvious, since a shifted jungle scene reads
 as green-and-red confetti while a shifted sprite merely looks wrong. Fixed
 via `render7l.PALETTE_BASE`; `assets7l.png_indexed` now emits a PLTE shifted
 by the same amount, so the stored byte stays the engine's own index.
+
+### `dis` reworked per type-14 resource — 100% accounted, and two real bugs (2026-07-31)
+
+**The command stream is now framed completely.** `dis` used to take slot 5
+as one 815,318-byte buffer, start at offset 0, and resync forward whenever
+the walk stalled; it plateaued at 74–92% and needed the `is_graze`
+heuristic to reject bogus restart points. It now disassembles **each
+type-14 resource separately**, each of which is a self-contained script
+with a single entry point at offset 0.
+
+| | old (slot 5 as one blob) | new (per type-14 resource) |
+|---|---|---|
+| bytes walked | 815,318 (all directory types) | 425,941 (type 14 only) |
+| coverage | 74–92% | **100.00% accounted, all 13 containers** |
+| walk stops | 4–52 per container | **0** |
+| resync needed | yes (`find_resync` + `is_graze`) | none |
+
+The two figures are not comparable and the new scope is the correct one:
+slot 5 also holds types 9/10/11/13/15/16, which have their own record
+grammars (type 13's is a separate 17-kind opcode space), so the old walk was
+disassembling non-script data as script records and counting it as covered.
+Those types are framed by `parse7l.py res`; together the two commands
+account for all of slot 5. Type 14 is 52.2% of the directory space.
+
+Scoping to one resource immediately exposed **two bugs that the big-buffer
+model had been hiding**:
+
+**1. Branch distances are signed int16.** Read unsigned, a backward branch
+of −27 becomes +65,509 — which, inside an 815 KB buffer, still lands on
+real bytes, so the disassembler silently followed garbage instead of closing
+a loop. Per resource it overshoots the end and becomes obvious. Proof:
+across all 3,323 type-14 resources, **every** overshooting target (365 of
+them) lands exactly on a known record start once reinterpreted as signed,
+distances −1,511..−23, all negative. This is very likely part of what the
+resync/graze machinery existed to clean up after — the disassembler's own
+wrong jumps, not genuine data.
+
+**2. The `0x2B` switch bound check was off by four.** The match table at
+`rec+tbl` is `cnt` **6-byte tag-`0x71` records** `{u16 0x71, u16 match
+value, u16 distance}`, so the k-th distance is at `tbl+6k+4` and the table
+occupies exactly `6*cnt` bytes. The check required `tbl+4+6*cnt` bytes to
+exist, which rejected every switch whose table tiles flush to the end of its
+resource — that was all 21 remaining walk stops, none of them real. Verified
+after the fix: **379/379 match-table entries across all containers carry tag
+`0x71`**, no exceptions.
+
+A target equal to the resource length is one-past-the-end, i.e. "end of
+script"; 1,278 branches do that and the listing now prints `goto end` for
+them rather than a dangling label.
+
+**Result: 3,323 resources, 24,446 records, 425,941 bytes — 98.77%
+disassembled as code, the remaining 5,250 bytes all `0x71` match tables
+(labelled as data), 100.00% accounted, 0 stops.** Seven of the 13 containers
+are 100% code with no leftover tables at all. `find_resync`/`is_graze` are
+deleted — nothing needs them now. New flags: `--res N` for a single
+resource, `--quiet` for totals only.
 
 ### NE relocation / inter-DLL call graph (added 2026-07-16)
 

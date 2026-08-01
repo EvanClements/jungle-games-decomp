@@ -364,42 +364,6 @@ def plausible_record(s, i, depth=3):
     return True
 
 
-def is_graze(s, i, min_records=5, max_records=12):
-    """True if the record chain starting at i dies ON a word with a
-    uid-array high byte (0x8A-0x8C) before producing min_records records —
-    the classic resync graze: a misaligned start inside a uid array parses
-    a few fake records, then the walk stops on a bare 0x8Bxx word. Chains
-    that reach a clean terminator (0x2C/0x00), keep parsing, or produce
-    enough records before dying are not grazes."""
-    n = 0
-    for _ in range(max_records):
-        if i + 2 > len(s):
-            return False
-        tag = struct.unpack_from("<H", s, i)[0]
-        if tag > 0x77:
-            return n < min_records and 0x8A <= (tag >> 8) <= 0x8C
-        if tag in (0x2C, 0x00):
-            return False
-        sz = chain_step_size(s, i, tag)
-        if sz < 2 or i + sz > len(s):
-            return False
-        n += 1
-        i += sz
-    return False
-
-
-def find_resync(s, start):
-    """Scan forward from `start` for the next offset where a plausible
-    record chain begins. Returns len(s) if none. Candidates whose chain
-    grazes a uid array (see is_graze) are skipped."""
-    i = start
-    while i + 2 <= len(s):
-        if plausible_record(s, i, depth=4) and not is_graze(s, i):
-            return i
-        i += 1
-    return len(s)
-
-
 def disassemble_stream(s, entries=(0,)):
     """Branch-following disassembly of a directory/command stream.
 
@@ -410,6 +374,15 @@ def disassemble_stream(s, entries=(0,)):
       records:      {offset: (tag, size, [branch_targets])}
       data_regions: [(start, end, kind)] — 0x2B match tables
       bad:          [(offset, tag)] — walk stopped, unknown size
+
+    Branch distances are **signed** int16: negative ones are backward
+    branches, i.e. loops. Reading them unsigned is survivable when the whole
+    of slot 5 is one buffer (a -27 read as +65509 still lands on real bytes
+    somewhere) and immediately obvious per resource, where it overshoots the
+    end. Measured across all 3,323 type-14 resources, every overshooting
+    target lands exactly on a known record start once read signed: 365/365,
+    distances -1511..-23. A target equal to len(s) is one-past-the-end and
+    ends the path rather than starting a record.
     """
     records, bad = {}, []
     data_regions = []
@@ -425,13 +398,13 @@ def disassemble_stream(s, entries=(0,)):
         succ = []
         if tag == 0x25:
             size = 4
-            succ = [i + struct.unpack_from("<H", s, i + 2)[0]]
+            succ = [i + struct.unpack_from("<h", s, i + 2)[0]]
             nxt = None                       # unconditional jump
         elif tag in (0x4D, 0x4F):
             if i + 6 > len(s):
                 bad.append((i, tag))
                 continue
-            skip = struct.unpack_from("<H", s, i + 2)[0]
+            skip = struct.unpack_from("<h", s, i + 2)[0]
             size = struct.unpack_from("<H", s, i + 4)[0]
             succ = [i + skip]
             nxt = i + size                   # condition-true arm
@@ -441,7 +414,7 @@ def disassemble_stream(s, entries=(0,)):
             if i + 10 > len(s):
                 bad.append((i, tag))
                 continue
-            skip = struct.unpack_from("<H", s, i + 2)[0]
+            skip = struct.unpack_from("<h", s, i + 2)[0]
             size = 10
             succ = [i + skip]
             nxt = i + 10                     # compare-true arm
@@ -449,10 +422,16 @@ def disassemble_stream(s, entries=(0,)):
             if i + 10 > len(s):
                 bad.append((i, tag))
                 continue
+            # Match table at i+tbl: `cnt` 6-byte entries, each one a tag-0x71
+            # record {u16 0x71, u16 match value, u16 distance}, so the k-th
+            # distance is at i+tbl+6k+4 and the table is exactly 6*cnt bytes.
+            # (An earlier +4 in the bound check assumed 4 leading bytes and
+            # rejected every switch whose table tiles flush to the end of its
+            # resource -- all 21 walk stops were that, not real data.)
             tbl = struct.unpack_from("<H", s, i + 4)[0]
-            dflt = struct.unpack_from("<H", s, i + 6)[0]
+            dflt = struct.unpack_from("<h", s, i + 6)[0]
             cnt = s[i + 8]
-            if i + tbl + 4 + 6 * cnt > len(s):
+            if i + tbl + 6 * cnt > len(s):
                 bad.append((i, tag))
                 continue
             size = 10
@@ -460,8 +439,8 @@ def disassemble_stream(s, entries=(0,)):
             succ = [i + dflt]
             for k in range(cnt):
                 succ.append(i + struct.unpack_from(
-                    "<H", s, i + tbl + 4 + 6 * k)[0])
-            data_regions.append((i + tbl, i + tbl + 2 + 6 * cnt, "0x2B table"))
+                    "<h", s, i + tbl + 4 + 6 * k)[0])
+            data_regions.append((i + tbl, i + tbl + 6 * cnt, "0x2B table"))
         elif tag in (0x2C, 0x00):
             # Path terminators, but blocks are laid out back-to-back:
             # fall through iff the next bytes start a plausible record.
@@ -482,11 +461,26 @@ def disassemble_stream(s, entries=(0,)):
     return records, data_regions, bad
 
 
+def is_match_table(s, a, b):
+    """True if s[a:b] is exactly a run of 6-byte tag-0x71 match entries.
+
+    Checked before the uid-array heuristic because the two overlap: a
+    match value like 0x7530 has a high byte inside the uid range, so a
+    table reads as "80% uid-shaped" and gets mislabelled."""
+    n = b - a
+    if not n or n % 6 or b > len(s):
+        return False
+    return all(struct.unpack_from("<H", s, a + k)[0] == 0x71
+               for k in range(0, n, 6))
+
+
 def classify_gap(s, a, b):
     """Best-effort label for an unvisited byte range."""
     chunk = s[a:b]
     if not any(chunk):
         return "zeros"
+    if is_match_table(s, a, b):
+        return "0x71 table"
     n = len(chunk) // 2
     uidish = sum(1 for k in range(n)
                  if 0x8A <= chunk[2 * k + 1] <= 0x8C or chunk[2 * k + 1] == 0)
@@ -495,86 +489,126 @@ def classify_gap(s, a, b):
     return "data/unreached"
 
 
-def cmd_dis(path, maxrecs=None):
-    d = Path(path).read_bytes()
-    _, slots = parse_header(d)
-    off, size = slots[5]
-    s = d[off:off + size]
+def gap_ranges(s, records, data_regions):
+    """Byte ranges of `s` covered by neither a record nor a data region."""
+    covered = sorted([(i, i + sz) for i, (_, sz, _) in records.items()] +
+                     [(a, b) for a, b, _ in data_regions])
+    out, pos = [], 0
+    for a, b in covered:
+        if a > pos:
+            out.append((pos, a))
+        pos = max(pos, b)
+    if pos < len(s):
+        out.append((pos, len(s)))
+    return out
 
-    # Iterate: traverse from known entries, then resync past unreachable
-    # regions (uid arrays, runtime-only-entered blocks) and re-traverse.
-    entries = [0]
-    tried = set()
 
-    def next_candidate(pos, limit, records):
-        # First fresh plausible start in [pos, limit); skips candidates
-        # already tried (e.g. starts inside data regions that yield no
-        # record) instead of stalling the whole scan on them.
-        while pos < limit:
-            cand = find_resync(s, pos)
-            if cand >= limit:
-                return None
-            if cand in records or cand in tried:
-                pos = cand + 1
-                continue
-            return cand
-        return None
+def dis_resource(s):
+    """Disassemble one type-14 resource from its single entry point at 0.
 
-    for _ in range(2000):
-        records, data_regions, bad = disassemble_stream(s, entries)
-        ivals = sorted([(i, i + sz) for i, (t, sz, _) in records.items()] +
-                       [(a, b) for a, b, _ in data_regions])
-        pos, nxt = 0, None
-        for a, b in ivals:
-            if a > pos + 1:
-                nxt = next_candidate(pos, a, records)
-                if nxt is not None:
-                    break
-            pos = max(pos, b)
-        if nxt is None:
-            nxt = next_candidate(pos, len(s), records)
-        if nxt is None:
-            break
-        tried.add(nxt)
-        entries.append(nxt)
+    Returns (records, data_regions, bad, gaps) where gaps is
+    [(start, end, kind)] for everything the walk did not reach. Across all
+    13 containers this leaves nothing but 0x71 match tables belonging to
+    switches in blocks the walk never enters, so records + data + gaps
+    accounts for 100% of every resource."""
+    records, data_regions, bad = disassemble_stream(s, entries=(0,))
+    gaps = [(a, b, classify_gap(s, a, b))
+            for a, b in gap_ranges(s, records, data_regions)]
+    return records, data_regions, bad, gaps
+
+
+def print_resource_dis(s, records, data_regions, bad, gaps, maxrecs=None):
+    """Print one resource's listing. Returns the number of records printed."""
     targets = {t for _, (_, _, succ) in records.items() for t in succ}
+    labelled = dict(((a, b), k) for a, b, k in gaps)
     shown = 0
     prev_end = 0
-    covered = sum(sz for _, (t, sz, _) in records.items())
     for i in sorted(records):
         tag, sz, succ = records[i]
         if i > prev_end:
-            kind = classify_gap(s, prev_end, i)
-            print(f"  ....gap {prev_end:#08x}..{i:#08x} ({i - prev_end} bytes, {kind})")
+            kind = labelled.get((prev_end, i)) or classify_gap(s, prev_end, i)
+            print(f"  ....gap +{prev_end:#06x}..{i:#06x} "
+                  f"({i - prev_end} bytes, {kind})")
         prev_end = max(prev_end, i + sz)
         shown += 1
-        if maxrecs and shown > maxrecs:
+        if maxrecs is not None and shown > maxrecs:
             continue
         label = f"L_{i:04x}:" if i in targets else " " * 7
         name = TAG_LABELS.get(tag, f"{tag:#04x}")
         body = s[i:i + sz]
+        end = f"end" if succ and succ[0] == len(s) else None
         if tag in (0x4C, 0x59):
             det = decode_expr(body[4:])
         elif tag in (0x4D, 0x4F):
-            det = (f"expr[{decode_expr(body[6:])}] else goto L_{succ[0]:04x}")
+            det = (f"expr[{decode_expr(body[6:])}] else goto "
+                   f"{end or f'L_{succ[0]:04x}'}")
         elif tag == 0x26:
             uid_a, uid_b = struct.unpack_from("<HH", body, 4)
             det = (f"cmp v{uid_a:04x} op{body[8]:02x} v{uid_b:04x}"
-                   f" else goto L_{succ[0]:04x}")
+                   f" else goto {end or f'L_{succ[0]:04x}'}")
         elif tag == 0x25:
-            det = f"goto L_{succ[0]:04x}"
+            det = f"goto {end or f'L_{succ[0]:04x}'}"
         elif tag == 0x2B:
-            det = ("cases " + ", ".join(f"L_{t:04x}" for t in succ))
+            det = ("cases " + ", ".join(
+                "end" if t == len(s) else f"L_{t:04x}" for t in succ))
         else:
             det = body[2:26].hex(" ")
-        print(f"{label} +{i:#08x} {name:11s} {det}")
+        print(f"{label} +{i:#06x} {name:11s} {det}")
     for a, b, kind in sorted(data_regions):
-        print(f"  [data {a:#08x}..{b:#08x} {kind}]")
+        print(f"  [data +{a:#06x}..{b:#06x} {kind}]")
+    for a, b, kind in gaps:
+        if a >= prev_end:
+            print(f"  ....gap +{a:#06x}..{b:#06x} ({b - a} bytes, {kind})")
     for i, t in bad[:8]:
         print(f"  !walk stopped at +{i:#x} tag {t:#x}")
-    n = len(s)
-    print(f"{path}: {len(records)} records, coverage {covered}/{n} "
-          f"({100 * covered / n:.1f}%), {len(bad)} stops")
+    return shown
+
+
+def cmd_dis(path, maxrecs=None, only_res=None, quiet=False):
+    """Disassemble the command stream, one type-14 resource at a time.
+
+    Type 14 is the real command stream, and each resource is a
+    self-contained script with a single entry point at offset 0 -- so this
+    needs no resync heuristics, unlike walking slot 5 as one blob (which
+    plateaued at 74-92% and had to guess where the next record chain
+    started). Branch distances are resource-relative, and a target equal to
+    the resource length means "end of script"."""
+    d = Path(path).read_bytes()
+    _, slots = parse_header(d)
+    recs = parse_index(d, slots)
+
+    n_res = n_rec = n_bad = 0
+    tot_bytes = tot_records = tot_data = tot_gap = 0
+    gap_kinds = {}
+    for ri, rec in enumerate(recs):
+        if rec[0] != 14 or (only_res is not None and ri != only_res):
+            continue
+        s = resource_bytes(d, slots, rec)
+        if not s:
+            continue
+        records, data_regions, bad, gaps = dis_resource(s)
+        n_res += 1
+        n_rec += len(records)
+        n_bad += len(bad)
+        tot_bytes += len(s)
+        tot_records += sum(sz for _, (_, sz, _) in records.items())
+        tot_data += sum(b - a for a, b, _ in data_regions)
+        for a, b, kind in gaps:
+            tot_gap += b - a
+            gap_kinds[kind] = gap_kinds.get(kind, 0) + (b - a)
+        if not quiet:
+            print(f"=== res{ri:04d}  {len(s)} bytes, {len(records)} records"
+                  + (f", {len(bad)} stops" if bad else ""))
+            print_resource_dis(s, records, data_regions, bad, gaps, maxrecs)
+
+    accounted = tot_records + tot_data + tot_gap
+    print(f"{path}: {n_res} type-14 resources, {n_rec} records, "
+          f"{tot_bytes} bytes")
+    print(f"  disassembled {tot_records} ({100.0 * tot_records / tot_bytes:.2f}%), "
+          f"match tables {tot_data}, unreached {tot_gap} "
+          f"{gap_kinds if gap_kinds else ''}")
+    print(f"  accounted {accounted}/{tot_bytes} "
+          f"({100.0 * accounted / tot_bytes:.2f}%), {n_bad} stops")
 
 
 def walk_directory(d, slots):
@@ -724,9 +758,15 @@ def main():
     p.add_argument("file")
     p.add_argument("maxrecs", nargs="?", type=int, default=40)
 
-    p = sub.add_parser("dis", help="branch-following disassembly of the stream")
+    p = sub.add_parser("dis", help="branch-following disassembly, per "
+                                   "type-14 resource")
     p.add_argument("file")
-    p.add_argument("maxrecs", nargs="?", type=int, default=None)
+    p.add_argument("maxrecs", nargs="?", type=int, default=None,
+                   help="cap records printed per resource")
+    p.add_argument("--res", type=int, default=None, dest="only_res",
+                   help="disassemble only this resource index")
+    p.add_argument("--quiet", action="store_true",
+                   help="totals only, no listings")
 
     p = sub.add_parser("res", help="decode directory-space resources "
                                    "(types 9/10/11/13/14/15/16)")
@@ -744,7 +784,7 @@ def main():
     elif a.cmd == "res":
         cmd_res(a.file, a.type, a.maxres)
     else:
-        cmd_dis(a.file, a.maxrecs)
+        cmd_dis(a.file, a.maxrecs, a.only_res, a.quiet)
     return 0
 
 

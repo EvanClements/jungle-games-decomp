@@ -44,8 +44,9 @@ the quick status board. Dates are completion dates.
       via 0x40AE (tag 0x59); external-DLL bridge confirmed UNUSED in title
 - [x] uid→handle binding: 0x3B/0x3C records = object-variable definitions
       (writer quartet 0xB9FA/0xBA7A/0xBAF2/0xBB7A)
-- [x] Branch-following disassembler: `parse7l.py dis` — 64–99% coverage,
-      labeled listings with inline expression source
+- [x] Branch-following disassembler: `parse7l.py dis` — labeled listings
+      with inline expression source (64–99% then; 100% since the
+      2026-07-31 per-resource rework)
 - [x] S_/A_ export semantics, first pass: 44 exports in DB
       `dll_export_notes` (sprite object system + audio channels);
       hot builtins mapped end-to-end (108 = show/hide, 112 = play, …)
@@ -166,12 +167,10 @@ the quick status board. Dates are completion dates.
       No compression codec is involved in 13/15 — that hypothesis is
       dead. Tool: `parse7l.py res FILE.BIN [--type N]`. DB:
       `resource_type_notes`, `type13_record_kinds`. See PROJECT.md.
-      Open follow-up: rework `parse7l.py dis` to disassemble **per
-      type-14 resource** instead of walking slot 5 as one blob — that
-      alone should take script coverage from 74–92% to 100%, and it is
-      the natural next step for the rewrite's interpreter. Also still
-      open: media types 2/4/8 (rare, unread), and semantics (not just
-      framing) of the 17 type-13 kinds.
+      Follow-up **done 2026-07-31** (see the `dis` item below): reworked
+      per type-14 resource, 100% accounted. Also still open: media types
+      2/4/8 (rare, unread), and semantics (not just framing) of the 17
+      type-13 kinds.
 
 ### Content pipeline
 - [x] Asset converters → open formats (PNG/WAV/JSON) with byte-exact
@@ -240,6 +239,22 @@ the quick status board. Dates are completion dates.
       accounted for. Still open: sprite header field B
 
 ### Rewrite (Phase 3 — unblocked)
+- [x] Rework `dis` per type-14 resource — **CLOSED 2026-07-31.** Each
+      type-14 resource is a self-contained script with one entry at
+      offset 0, so the resync heuristics are gone entirely.
+      **100.00% accounted in all 13 containers, 0 stops** (was 74-92%
+      with 4-52 stops): 3,323 resources, 24,446 records, 425,941 bytes,
+      98.77% disassembled as code, remainder all `0x71` match tables.
+      Scoping to one resource exposed two bugs the big-buffer walk hid:
+      **branch distances are signed** (365/365 overshooting targets land
+      on a known record start when read signed, all negative — unsigned
+      reads silently followed garbage inside the big buffer), and the
+      `0x2B` table bound check was off by 4 (the table is `cnt` 6-byte
+      tag-`0x71` records = exactly `6*cnt` bytes; 379/379 entries carry
+      tag `0x71`). New flags `--res N`, `--quiet`. Note the byte counts
+      are not comparable to the old ones: slot 5 also holds types
+      9/10/11/13/15/16, which `res` frames, and the old walk was
+      disassembling those as script records.
 - [ ] Scaffold: SDL3 + C11/C17, CMake, CI; layout `engine/` `tools/` `assets/`
 - [ ] Interpreter core: record executor + expression VM + 114 builtins
       (skip external bridge — unused), uid tables, locals frames,
