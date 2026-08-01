@@ -6,3 +6,6 @@ borland_cpp_4_5/
 *.img
 __pycache__/
 *.duckdb
+
+# git worktrees (SDD isolation)
+.claude/worktrees/
