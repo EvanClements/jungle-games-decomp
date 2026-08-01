@@ -139,12 +139,29 @@ compressed:
 
 - `0x8000` — row RLE. `count` is the offset-table entry count, so rows =
   `count − 1`. Table is stored reversed.
-- `0x0000` — scatter list. `count` is the row count itself and there is no
-  offset table. Payload is `{u16 tag|len}` descriptors: `tag = word &
-  0xE000`, `len = word & 0x1FFF`; `0x6000` is fixed-width 11-bit MSB-first
-  LZW (dictionary from 256, frozen at the `0x7FF` EOI, KwKwK case included),
-  `0xE000` terminates. An LZW descriptor's body is one length-prefixed
-  sub-record `{u16 n}{n bytes}` with `n == len − 2`.
+- `0x0000` (header flag) — scatter list. `count` is the row count itself and
+  there is no offset table. Payload is `{u16 tag|len}` descriptors: `tag =
+  word & 0xE000`, `len = word & 0x1FFF`. The tag names the record's codec —
+  note that `0x0000` as a *descriptor tag* means something different from
+  `0x0000` as the *header flag* above:
+
+  | tag | codec |
+  |---|---|
+  | `0x0000` | plain bytes, copied verbatim |
+  | `0x2000` | byte-run codec |
+  | `0x4000` | LZW, width 11 |
+  | `0x6000` | LZW, width 11 |
+  | `0x8000` | LZW, width 12 |
+  | `0xE000` | terminator |
+
+  The LZW is fixed-width MSB-first (dictionary from 256, KwKwK case included).
+  **Width and EOI are derived from the tag, not constants**: EOI = `(1 <<
+  width) − 1`, so `0x7FF` at width 11 but `0xFFF` at width 12. An LZW
+  descriptor's body is one length-prefixed sub-record `{u16 n}{n bytes}` with
+  `n == len − 2`. Only `0x6000` appears in shipped sprites (1470 descriptors
+  across the 28 backgrounds), but the decoder must handle the whole tag set —
+  the re-encoder emits `0x0000` plain records for blocks that fail to compress,
+  and a theme asset can carry any tag.
 
 v1 implements **decoding for both paths** — the RLE decoder is smaller than
 the LZW one and fully specified, so splitting them across commits costs more
@@ -160,8 +177,10 @@ is `len(palette) + 9` in 12 of 13. Index 0 is transparent.
 
 ### Vertical slice data flow
 
-`main.c` parses argv → opens the container → finds a type-1 resource with
-`flags == 0x0000` → `sprite.c` dispatches on flags → `lzw.c` walks the
+`main.c` parses argv → opens the container → takes the **first** type-1
+resource with `flags == 0x0000` (JUNGMAIN has two: res69 800×600, res70
+640×480; first-match gives res69) → sizes the window from that sprite's
+`width` × `count` → `sprite.c` dispatches on flags → `lzw.c` walks the
 scatter list into a caller-sized buffer → `palette.c` supplies the palette →
 `plat_present` puts it on screen → loop until quit or Escape.
 
@@ -212,6 +231,10 @@ These parsers consume files the engine does not control, so:
   file is trusted before validation.
 - The LZW decoder writes into a caller-supplied buffer of known size and
   refuses to exceed it, rather than trusting the header's implied size.
+- A scatter decode is **strict on size**: it fails if the walked output is
+  not exactly `dest_stride × count` bytes, matching `decode_scatter`'s `want`
+  check in `tools/scatter7l.py`. A short or over-long result is a corrupt (or
+  incompatible-theme) asset, not something to render partially.
 - Failures return a status plus a `jg_error` message. Library code never
   calls `abort()` or `exit()`; only `main.c` decides to stop.
 
