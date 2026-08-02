@@ -9,3 +9,6 @@ __pycache__/
 
 # git worktrees (SDD isolation)
 .claude/worktrees/
+
+# CMake build tree for the engine scaffold
+engine/build/

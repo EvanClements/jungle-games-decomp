@@ -2036,16 +2036,24 @@ Use this as the starting point for Phase 1 instead of re-deriving.
 
 ### Phase 3 — Rewrite scaffold
 
-- [ ] Choose SDL version (SDL3 recommended for a new codebase) and C standard (C11/C17)
-- [ ] Repo layout: `engine/` (player + 4 library equivalents), `tools/` (extractors),
-      `assets/` pipeline, `docs/`
-- [ ] CMake (or similar) cross-platform build; CI for Linux/Windows/macOS
-- [ ] Core loop: timing, event handling, 640×480 palettized rendering path
-- [ ] Reimplement the four libraries against their documented API surface:
-      Utils → platform/FS/memory; Resource → .BIN loading; Sprite → blitting,
-      dirty rects, palette; Audio → mixer
+**v1 scaffold landed 2026-08-02** (branch `engine-scaffold-v1`, 11-task TDD plan,
+merged to `dev` at 516779f). C11 + SDL3, engine library is SDL-free (only the
+player links SDL3, auto-skipped when absent). 8 synthetic unit tests + one opt-in
+corpus test; real `JUNGMAIN.BIN` decodes 2 scatter backgrounds through the full
+container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
+
+- [x] Choose SDL version (**SDL3**) and C standard (**C11**)
+- [x] Repo layout: `engine/{include,src,tests}` established (`src/res/`, `src/platform/`)
+- [x] CMake cross-platform build; CI 3-OS matrix (gcc/clang/msvc) + ASan/UBSan job
+- [~] Core loop: event handling + palettized ARGB8888 present path done (static-image
+      player); timing/pacing + dirty-rect blitting still TODO
+- [~] Reimplement the four libraries: **Resource** (.BIN loading, two address spaces,
+      uid map) ✓; **Sprite** (RLE `0x8000` + scatter `0x0000` decode, LZW, byte-run,
+      palette LUT) ✓ decode-only — blitting TODO; **Utils** partial (error/blob/platform
+      seam); **Audio** (type-7 mixer) NOT started
 - [ ] Runtime Player equivalent: scene/script interpreter running the original
-      (converted) content
+      (converted) content — **the biggest remaining item** (record executor + RPN VM
+      + 114 builtins, see Open questions)
 
 ### Phase 4 — Game correctness
 
