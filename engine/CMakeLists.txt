@@ -15,6 +15,7 @@ endif()
 add_library(jungle STATIC
   src/error.c
   src/res/lzw.c
+  src/res/rle.c
 )
 target_include_directories(jungle PUBLIC include)
 
@@ -33,6 +34,7 @@ endfunction()
 jg_add_test(test_smoke)
 jg_add_test(test_lzw)
 jg_add_test(test_runs)
+jg_add_test(test_rle)
 
 # --- player executable (needs SDL3; auto-skips if absent) ---
 find_package(SDL3 QUIET)
