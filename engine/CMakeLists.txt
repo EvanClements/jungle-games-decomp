@@ -17,6 +17,7 @@ add_library(jungle STATIC
   src/res/lzw.c
   src/res/rle.c
   src/res/palette.c
+  src/res/container.c
 )
 target_include_directories(jungle PUBLIC include)
 
@@ -37,6 +38,7 @@ jg_add_test(test_lzw)
 jg_add_test(test_runs)
 jg_add_test(test_rle)
 jg_add_test(test_palette)
+jg_add_test(test_container)
 
 # --- player executable (needs SDL3; auto-skips if absent) ---
 find_package(SDL3 QUIET)
