@@ -73,3 +73,40 @@ jg_status jg_lzw_decode(const uint8_t *src, size_t src_len, int width,
         prev = (long)code;
     }
 }
+
+jg_status jg_runs_decode(const uint8_t *src, size_t src_len,
+                         uint8_t *dst, size_t dst_cap, size_t *out_len,
+                         jg_error *e) {
+    size_t i = 0, out = 0;
+    while (i < src_len) {
+        uint8_t c = src[i++];
+        if (c == 0) {
+            if (i + 2 > src_len) { jg_error_set(e, "runs: truncated int16"); return JG_ERR; }
+            int16_t v = (int16_t)(src[i] | (src[i + 1] << 8));
+            i += 2;
+            if (v < 0) {                       /* literal run of -v */
+                size_t n = (size_t)(-v);
+                if (i + n > src_len)   { jg_error_set(e, "runs: literal past end"); return JG_ERR; }
+                if (out + n > dst_cap) { jg_error_set(e, "runs: output overflow"); return JG_ERR; }
+                for (size_t k = 0; k < n; k++) dst[out++] = src[i++];
+            } else {                            /* fill run of v */
+                if (i >= src_len)      { jg_error_set(e, "runs: fill has no byte"); return JG_ERR; }
+                uint8_t fill = src[i++];
+                if (out + (size_t)v > dst_cap) { jg_error_set(e, "runs: output overflow"); return JG_ERR; }
+                for (int k = 0; k < v; k++) dst[out++] = fill;
+            }
+        } else if (c <= 200) {                  /* fill run of c */
+            if (i >= src_len)      { jg_error_set(e, "runs: fill has no byte"); return JG_ERR; }
+            uint8_t fill = src[i++];
+            if (out + c > dst_cap) { jg_error_set(e, "runs: output overflow"); return JG_ERR; }
+            for (int k = 0; k < c; k++) dst[out++] = fill;
+        } else {                                /* literal run of c-200 */
+            size_t n = (size_t)c - 200;
+            if (i + n > src_len)   { jg_error_set(e, "runs: literal past end"); return JG_ERR; }
+            if (out + n > dst_cap) { jg_error_set(e, "runs: output overflow"); return JG_ERR; }
+            for (size_t k = 0; k < n; k++) dst[out++] = src[i++];
+        }
+    }
+    *out_len = out;
+    return JG_OK;
+}

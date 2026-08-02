@@ -32,6 +32,7 @@ endfunction()
 
 jg_add_test(test_smoke)
 jg_add_test(test_lzw)
+jg_add_test(test_runs)
 
 # --- player executable (needs SDL3; auto-skips if absent) ---
 find_package(SDL3 QUIET)
