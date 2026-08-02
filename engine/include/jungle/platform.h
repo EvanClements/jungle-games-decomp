@@ -1,0 +1,24 @@
+#ifndef JG_PLATFORM_H
+#define JG_PLATFORM_H
+#include <stdbool.h>
+#include <stdint.h>
+#include "jungle/palette.h"
+
+typedef enum { JG_EVENT_NONE = 0, JG_EVENT_QUIT } jg_event_kind;
+typedef struct { jg_event_kind kind; } jg_event;
+
+/* Create a window of w x h. Returns false on failure. */
+bool     plat_init(int w, int h, const char *title);
+
+/* Present one indexed frame: indices is a w*h (row pitch = `pitch`) buffer of
+   palette indices; the backend expands via lut and puts it on screen. */
+void     plat_present(const uint8_t *indices, int pitch, const jg_lut *lut);
+
+/* Pop one pending event; returns false when the queue is empty. Escape and
+   window-close both surface as JG_EVENT_QUIT. */
+bool     plat_poll(jg_event *out);
+
+uint32_t plat_ticks_ms(void);
+void     plat_quit(void);
+
+#endif
