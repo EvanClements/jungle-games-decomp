@@ -268,7 +268,7 @@ Ports `parse7l.py` `disassemble_stream` (+ its `chain_step_size` / `plausible_re
 - Consumes: `jg_record_size_raw` (Task 1).
 - Produces:
   - `#define JG_MAX_SUCC 260`
-  - `typedef struct { int32_t offset; uint16_t tag; uint16_t size; int32_t succ[JG_MAX_SUCC]; uint8_t succ_count; } jg_walk_rec;`
+  - `typedef struct { int32_t offset; uint16_t tag; uint16_t size; int32_t succ[JG_MAX_SUCC]; uint16_t succ_count; } jg_walk_rec;` (counter is `uint16_t`: a switch can have up to 256 successors, which overflows `uint8_t`)
   - `jg_status jg_stream_walk(const uint8_t *buf, size_t len, size_t entry, void (*emit)(void *ctx, const jg_walk_rec *r), void *ctx, size_t *stops_out, jg_error *e);` — calls `emit` once per reachable record; sets `*stops_out` to the count of records that could not be framed (walk stops). Returns `JG_ERR` only on allocation failure or a switch with more than `JG_MAX_SUCC` cases.
 
 - [ ] **Step 1: Write the failing test**
@@ -355,7 +355,7 @@ typedef struct {
     uint16_t tag;
     uint16_t size;     /* size as the walk records it (== --trace) */
     int32_t  succ[JG_MAX_SUCC];  /* branch targets, in engine order */
-    uint8_t  succ_count;
+    uint16_t succ_count;   /* up to 256 (255 switch cases + default) — must not be uint8_t */
 } jg_walk_rec;
 
 /* Branch-following disassembly from `entry`. Calls emit(ctx, &rec) once per
@@ -506,7 +506,7 @@ jg_status jg_stream_walk(const uint8_t *buf, size_t len, size_t entry,
         if (have_nxt && nxt + 2 <= len) {
             if (!wl_push(&w, nxt)) { jg_error_set(e, "walk: oom"); rc = JG_ERR; goto done; }
         }
-        for (uint8_t k = 0; k < r.succ_count; k++) {
+        for (uint16_t k = 0; k < r.succ_count; k++) {
             int32_t t = r.succ[k];
             if (t >= 0 && (size_t)t + 2 <= len) {
                 if (!wl_push(&w, (size_t)t)) { jg_error_set(e, "walk: oom"); rc = JG_ERR; goto done; }
@@ -601,7 +601,7 @@ static int by_offset(const void *a, const void *b) {
 /* Format one record's canonical trace line into buf. */
 static void fmt_line(char *buf, size_t cap, size_t res, const jg_walk_rec *r) {
     int off = snprintf(buf, cap, "%zu\t%d\t%u\t%u\t", res, r->offset, r->tag, r->size);
-    for (uint8_t k = 0; k < r->succ_count && off < (int)cap; k++)
+    for (uint16_t k = 0; k < r->succ_count && off < (int)cap; k++)
         off += snprintf(buf + off, cap - off, "%s%d", k ? "," : "", r->succ[k]);
 }
 
@@ -613,8 +613,10 @@ static int check_bin(const char *dir, const char *name) {
 
     jg_container c; jg_error e;
     if (jg_container_open(path, &c, &e) != JG_OK) {
-        fprintf(stderr, "SKIP %s: %s\n", name, e.msg);
-        return 0;   /* absent BIN is fine; missing trace is the hard error below */
+        /* The caller only calls check_bin for BINs that passed the fopen probe,
+           so absence is already handled; an open failure here is a real defect. */
+        fprintf(stderr, "FAIL %s: open failed: %s\n", name, e.msg);
+        return 1;
     }
     FILE *tf = fopen(tpath, "r");
     if (!tf) {
