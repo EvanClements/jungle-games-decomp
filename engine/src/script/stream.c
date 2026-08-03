@@ -1,4 +1,6 @@
 #include "jungle/stream.h"
+#include <stdlib.h>
+#include <string.h>
 
 static uint16_t rd16(const uint8_t *b, size_t p) {
     return (uint16_t)(b[p] | (uint16_t)(b[p + 1] << 8));
@@ -71,4 +73,154 @@ jg_status jg_record_size(const uint8_t *buf, size_t len, size_t pos,
     if (tag)  *tag = t;
     if (size) *size = sz;
     return JG_OK;
+}
+
+/* Fall-through step used when scanning a chain linearly: RecordSize, except
+   the branching compounds step by their fall-through distance (0x26/0x2B: 10;
+   0x4D/0x4F: u16 @ +4, which record_size already returns). */
+static uint16_t chain_step(const uint8_t *buf, size_t len, size_t pos) {
+    if (pos + 2 > len) return 0;
+    uint16_t tag = rd16(buf, pos);
+    if (tag == 0x26 || tag == 0x2B) return 10;
+    return jg_record_size_raw(buf, len, pos);
+}
+
+/* True if `depth` consecutive records frame cleanly from pos (or the chain
+   hits a terminator / end of stream). Port of plausible_record. */
+static int plausible_record(const uint8_t *buf, size_t len, size_t pos) {
+    for (int d = 0; d < 3; d++) {
+        if (pos == len) return 1;
+        if (pos + 2 > len) return 0;
+        uint16_t tag = rd16(buf, pos);
+        if (tag > 0x77) return 0;
+        if (tag == 0x2C || tag == 0x00) return 1;
+        uint16_t sz = chain_step(buf, len, pos);
+        if (sz < 2 || pos + sz > len) return 0;
+        pos += sz;
+    }
+    return 1;
+}
+
+typedef struct { size_t *v; size_t n, cap; } worklist;
+static int wl_push(worklist *w, size_t x) {
+    if (w->n == w->cap) {
+        size_t nc = w->cap ? w->cap * 2 : 64;
+        size_t *nv = realloc(w->v, nc * sizeof *nv);
+        if (!nv) return 0;
+        w->v = nv; w->cap = nc;
+    }
+    w->v[w->n++] = x;
+    return 1;
+}
+
+jg_status jg_stream_walk(const uint8_t *buf, size_t len, size_t entry,
+                         void (*emit)(void *ctx, const jg_walk_rec *r),
+                         void *ctx, size_t *stops_out, jg_error *e) {
+    size_t stops = 0;
+    if (stops_out) *stops_out = 0;
+    if (len < 2) return JG_OK;
+
+    unsigned char *visited = calloc(len, 1);
+    size_t (*dr)[2] = NULL;                 /* data regions [start,end) */
+    size_t dr_n = 0, dr_cap = 0;
+    worklist w = {0};
+    if (!visited || !wl_push(&w, entry)) {
+        free(visited); free(w.v);
+        jg_error_set(e, "walk: out of memory");
+        return JG_ERR;
+    }
+
+    jg_status rc = JG_OK;
+    while (w.n) {
+        size_t i = w.v[--w.n];
+        if (i + 2 > len) continue;
+        if (visited[i]) continue;
+
+        int in_data = 0;
+        for (size_t k = 0; k < dr_n; k++)
+            if (dr[k][0] <= i && i < dr[k][1]) { in_data = 1; break; }
+        if (in_data) continue;
+
+        uint16_t tag = rd16(buf, i);
+        jg_walk_rec r;
+        memset(&r, 0, sizeof r);
+        r.offset = (int32_t)i;
+        r.tag = tag;
+        size_t nxt = 0;
+        int have_nxt = 1;
+
+        if (tag == 0x25) {                        /* jmp */
+            r.size = 4;
+            r.succ[r.succ_count++] = (int32_t)i + (int16_t)rd16(buf, i + 2);
+            have_nxt = 0;
+        } else if (tag == 0x4D || tag == 0x4F) {  /* if */
+            if (i + 6 > len) { stops++; continue; }
+            int16_t skip = (int16_t)rd16(buf, i + 2);
+            uint16_t size = rd16(buf, i + 4);
+            r.size = size;
+            r.succ[r.succ_count++] = (int32_t)i + skip;
+            nxt = i + size;
+        } else if (tag == 0x26) {                 /* if-compare */
+            if (i + 10 > len) { stops++; continue; }
+            int16_t skip = (int16_t)rd16(buf, i + 2);
+            r.size = 10;
+            r.succ[r.succ_count++] = (int32_t)i + skip;
+            nxt = i + 10;
+        } else if (tag == 0x2B) {                 /* switch */
+            if (i + 10 > len) { stops++; continue; }
+            uint16_t tbl = rd16(buf, i + 4);
+            int16_t dflt = (int16_t)rd16(buf, i + 6);
+            uint8_t cnt = buf[i + 8];
+            if (i + tbl + (size_t)6 * cnt > len) { stops++; continue; }
+            r.size = 10;
+            nxt = i + 10;
+            r.succ[r.succ_count++] = (int32_t)i + dflt;
+            for (uint8_t k = 0; k < cnt; k++) {
+                unsigned succ_n = r.succ_count; /* widen: uint8_t vs JG_MAX_SUCC (260)
+                                                    trips -Wtype-limits on the bare field */
+                if (succ_n >= JG_MAX_SUCC) {
+                    jg_error_set(e, "walk: switch at %zu exceeds %d cases", i, JG_MAX_SUCC);
+                    rc = JG_ERR; goto done;
+                }
+                r.succ[r.succ_count++] =
+                    (int32_t)i + (int16_t)rd16(buf, i + tbl + 4 + (size_t)6 * k);
+            }
+            if (dr_n == dr_cap) {
+                size_t nc = dr_cap ? dr_cap * 2 : 8;
+                size_t (*nd)[2] = realloc(dr, nc * sizeof *nd);
+                if (!nd) { jg_error_set(e, "walk: oom"); rc = JG_ERR; goto done; }
+                dr = nd; dr_cap = nc;
+            }
+            dr[dr_n][0] = i + tbl;
+            dr[dr_n][1] = i + tbl + (size_t)6 * cnt;
+            dr_n++;
+        } else if (tag == 0x2C || tag == 0x00) {  /* terminators */
+            r.size = (tag == 0x00) ? 4 : 2;
+            nxt = i + r.size;
+            if (!(nxt + 2 <= len && plausible_record(buf, len, nxt))) have_nxt = 0;
+        } else {                                  /* everything else */
+            uint16_t sz = jg_record_size_raw(buf, len, i);
+            if (sz < 2 || i + sz > len) { stops++; continue; }
+            r.size = sz;
+            nxt = i + sz;
+        }
+
+        visited[i] = 1;
+        emit(ctx, &r);
+
+        if (have_nxt && nxt + 2 <= len) {
+            if (!wl_push(&w, nxt)) { jg_error_set(e, "walk: oom"); rc = JG_ERR; goto done; }
+        }
+        for (uint8_t k = 0; k < r.succ_count; k++) {
+            int32_t t = r.succ[k];
+            if (t >= 0 && (size_t)t + 2 <= len) {
+                if (!wl_push(&w, (size_t)t)) { jg_error_set(e, "walk: oom"); rc = JG_ERR; goto done; }
+            }
+        }
+    }
+
+done:
+    free(visited); free(w.v); free(dr);
+    if (rc == JG_OK && stops_out) *stops_out = stops;
+    return rc;
 }

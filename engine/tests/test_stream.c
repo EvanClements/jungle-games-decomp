@@ -2,6 +2,7 @@
 #include "test_util.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 /* Build a record: tag (u16 LE) then payload bytes. */
 static size_t put16(uint8_t *p, uint16_t v) { p[0] = v & 0xFF; p[1] = v >> 8; return 2; }
@@ -66,8 +67,54 @@ static int test_record_size(void) {
     return 0;
 }
 
+/* --- walk collector --- */
+typedef struct { jg_walk_rec recs[64]; size_t n; } collector;
+static void collect(void *ctx, const jg_walk_rec *r) {
+    collector *c = ctx;
+    if (c->n < 64) c->recs[c->n++] = *r;
+}
+static const jg_walk_rec *find_at(collector *c, int32_t off) {
+    for (size_t i = 0; i < c->n; i++) if (c->recs[i].offset == off) return &c->recs[i];
+    return NULL;
+}
+
+static int test_walk(void) {
+    /* Layout (offsets):
+       0x00: 0x25 jmp  +8   -> targets 0x08, no fall-through
+       0x04: 0x05 sprite (8 bytes)   [UNREACHABLE - jmp skips it]
+       0x08: 0x4D if  skip=+12 size=6  -> succ 0x14 (false), fall-through 0x0E
+       0x0E: 0x05 sprite (8 bytes)   [true arm, offset 0x0E, ends at 0x16]
+       0x14: 0x2C END (2)            [false arm target]  */
+    uint8_t b[64];
+    memset(b, 0, sizeof b);
+    put16(b + 0x00, 0x25); put16(b + 0x02, 8);          /* jmp +8 -> 0x08 */
+    put16(b + 0x04, 0x05);                               /* unreachable sprite */
+    put16(b + 0x08, 0x4D); put16(b + 0x0A, 12); put16(b + 0x0C, 6); /* if skip+12,size6 */
+    put16(b + 0x0E, 0x05);                               /* true-arm sprite (8) */
+    put16(b + 0x14, 0x2C);                               /* END */
+
+    collector c = {0};
+    size_t stops = 99;
+    jg_error e;
+    CHECK(jg_stream_walk(b, sizeof b, 0, collect, &c, &stops, &e) == JG_OK);
+    CHECK(stops == 0);
+
+    const jg_walk_rec *r;
+    r = find_at(&c, 0x00); CHECK(r && r->tag == 0x25 && r->size == 4);
+    CHECK(r->succ_count == 1 && r->succ[0] == 0x08);     /* jmp target */
+
+    r = find_at(&c, 0x08); CHECK(r && r->tag == 0x4D && r->size == 6);
+    CHECK(r->succ_count == 1 && r->succ[0] == 0x14);     /* if false arm */
+
+    CHECK(find_at(&c, 0x0E) != NULL);                    /* true arm reached */
+    CHECK(find_at(&c, 0x14) != NULL);                    /* END reached */
+    CHECK(find_at(&c, 0x04) == NULL);                    /* jmp skipped it */
+    return 0;
+}
+
 int main(void) {
     if (test_record_size()) return 1;
-    printf("stream: record_size ok\n");
+    if (test_walk()) return 1;
+    printf("stream: record_size + walk ok\n");
     return 0;
 }
