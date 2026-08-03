@@ -22,7 +22,7 @@ typedef struct {
     uint16_t tag;
     uint16_t size;     /* size as the walk records it (== --trace) */
     int32_t  succ[JG_MAX_SUCC];  /* branch targets, in engine order */
-    uint8_t  succ_count;
+    uint16_t succ_count;
 } jg_walk_rec;
 
 /* Branch-following disassembly from `entry`. Calls emit(ctx, &rec) once per

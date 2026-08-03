@@ -150,6 +150,7 @@ jg_status jg_stream_walk(const uint8_t *buf, size_t len, size_t entry,
         int have_nxt = 1;
 
         if (tag == 0x25) {                        /* jmp */
+            if (i + 4 > len) { stops++; continue; }
             r.size = 4;
             r.succ[r.succ_count++] = (int32_t)i + (int16_t)rd16(buf, i + 2);
             have_nxt = 0;
@@ -176,9 +177,7 @@ jg_status jg_stream_walk(const uint8_t *buf, size_t len, size_t entry,
             nxt = i + 10;
             r.succ[r.succ_count++] = (int32_t)i + dflt;
             for (uint8_t k = 0; k < cnt; k++) {
-                unsigned succ_n = r.succ_count; /* widen: uint8_t vs JG_MAX_SUCC (260)
-                                                    trips -Wtype-limits on the bare field */
-                if (succ_n >= JG_MAX_SUCC) {
+                if (r.succ_count >= JG_MAX_SUCC) {
                     jg_error_set(e, "walk: switch at %zu exceeds %d cases", i, JG_MAX_SUCC);
                     rc = JG_ERR; goto done;
                 }
@@ -211,7 +210,7 @@ jg_status jg_stream_walk(const uint8_t *buf, size_t len, size_t entry,
         if (have_nxt && nxt + 2 <= len) {
             if (!wl_push(&w, nxt)) { jg_error_set(e, "walk: oom"); rc = JG_ERR; goto done; }
         }
-        for (uint8_t k = 0; k < r.succ_count; k++) {
+        for (uint16_t k = 0; k < r.succ_count; k++) {
             int32_t t = r.succ[k];
             if (t >= 0 && (size_t)t + 2 <= len) {
                 if (!wl_push(&w, (size_t)t)) { jg_error_set(e, "walk: oom"); rc = JG_ERR; goto done; }
