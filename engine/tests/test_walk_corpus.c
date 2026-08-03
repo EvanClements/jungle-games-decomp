@@ -47,8 +47,10 @@ static int check_bin(const char *dir, const char *name) {
 
     jg_container c; jg_error e;
     if (jg_container_open(path, &c, &e) != JG_OK) {
-        fprintf(stderr, "SKIP %s: %s\n", name, e.msg);
-        return 0;   /* absent BIN is fine; missing trace is the hard error below */
+        /* The caller only calls check_bin for BINs that passed the fopen probe,
+           so absence is already handled; an open failure here is a real defect. */
+        fprintf(stderr, "FAIL %s: open failed: %s\n", name, e.msg);
+        return 1;
     }
     FILE *tf = fopen(tpath, "r");
     if (!tf) {
