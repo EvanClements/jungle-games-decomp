@@ -20,6 +20,7 @@ add_library(jungle STATIC
   src/res/container.c
   src/res/sprite.c
   src/res/res.c
+  src/script/stream.c
 )
 target_include_directories(jungle PUBLIC include)
 
@@ -45,6 +46,7 @@ jg_add_test(test_sprite)
 jg_add_test(test_res)
 jg_add_test(test_corpus)
 set_tests_properties(test_corpus PROPERTIES SKIP_RETURN_CODE 77)
+jg_add_test(test_stream)
 
 # --- player executable (needs SDL3; auto-skips if absent) ---
 find_package(SDL3 QUIET)
