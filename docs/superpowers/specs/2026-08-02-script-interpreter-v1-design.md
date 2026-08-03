@@ -286,4 +286,22 @@ dependency.
 - All CI jobs green (3 OS × compilers + sanitizers).
 - `PROJECT.md` Phase 3 checkbox for the interpreter updated to reflect the landed
   structural walk + isolated VM; v2 (live execution) noted as the next item.
+
+## v2-forward notes (carried from the v1 final review)
+
+These do not affect v1 (the VM is never executed by the walk), but must be
+resolved before the live executor lands:
+
+- **Array element stride / uid address space.** v1 implements `idx.addr`/`arr.read`
+  with `base + idx*2`, matching `findings/stream_expr_tokens.csv` (the real
+  `0x2DD2` handler addresses 2-byte words). But the VM's abstract lvalue model
+  treats a uid as a *slot index*, and the two only agree if `push.addr`/`store`
+  also operate in byte-offset space. Pin the whole uid address model (slot-index
+  vs byte-offset, and therefore the stride) against the real `0x2DD2` handler and
+  the `0x151E`/`0x27FC` variable tables when wiring live execution. The `test_array`
+  unit test locks the current `*2` choice so a v2 change is a deliberate, visible edit.
+- **`call.builtin` argc cap.** v1 caps builtin argc at 16 (fixed `args[16]`). Verify
+  against the real builtin library `0x1E32`; widen if any builtin takes more.
+- **`call.extern` frame operand.** The v1 stub reads `argc` but ignores the
+  `frame_size` word; v2's locals-frame push (`0x2D3E`, DS:0x10AC) needs it.
 ```
