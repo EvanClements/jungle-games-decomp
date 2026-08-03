@@ -28,7 +28,6 @@ jg_status jg_expr_eval(const uint8_t *buf, size_t len,
     vm m = { .sp = 0, .e = e, .err = 0 };
     size_t i = 0;
     int32_t a, b;
-    (void)env;   /* used in Task 5 opcodes */
 
     while (i < len) {
         uint8_t opc = buf[i++];
@@ -84,6 +83,89 @@ jg_status jg_expr_eval(const uint8_t *buf, size_t len,
             default:   r = w16(a ^ b); break;       /* 0x20 */
             }
             if (!push(&m, r)) return JG_ERR;
+            break;
+        }
+        case 0x02:                                  /* push.var u16 uid */
+            if (i + 2 > len) { jg_error_set(e, "expr: truncated push.var"); return JG_ERR; }
+            if (!env || !env->var_read) { jg_error_set(e, "expr: push.var without env"); return JG_ERR; }
+            if (!push(&m, env->var_read(env->ctx, rd16(buf, i)))) return JG_ERR;
+            i += 2; break;
+        case 0x04:                                  /* push.addr u16 uid (pushes the uid token) */
+            if (i + 2 > len) { jg_error_set(e, "expr: truncated push.addr"); return JG_ERR; }
+            if (!push(&m, (int32_t)rd16(buf, i))) return JG_ERR;
+            i += 2; break;
+        case 0x05:                                  /* deref: TOS uid -> value */
+            if (!env || !env->var_read) { jg_error_set(e, "expr: deref without env"); return JG_ERR; }
+            if (!pop(&m, &a)) return JG_ERR;
+            if (!push(&m, env->var_read(env->ctx, (uint16_t)a))) return JG_ERR;
+            break;
+        case 0x27:                                  /* dup.deref: push *TOS without popping */
+            if (!env || !env->var_read) { jg_error_set(e, "expr: dup.deref without env"); return JG_ERR; }
+            if (m.sp < 1) { jg_error_set(e, "expr: dup.deref underflow"); return JG_ERR; }
+            if (!push(&m, env->var_read(env->ctx, (uint16_t)m.s[m.sp - 1]))) return JG_ERR;
+            break;
+        case 0x06:                                  /* idx.addr: pop idx, TOS = base + idx */
+            if (!pop(&m, &b)) return JG_ERR;         /* idx */
+            if (!pop(&m, &a)) return JG_ERR;         /* base uid */
+            if (!push(&m, a + b)) return JG_ERR;
+            break;
+        case 0x03:                                  /* arr.read: pop idx, pop base, push *(base+idx) */
+            if (!env || !env->var_read) { jg_error_set(e, "expr: arr.read without env"); return JG_ERR; }
+            if (!pop(&m, &b)) return JG_ERR;
+            if (!pop(&m, &a)) return JG_ERR;
+            if (!push(&m, env->var_read(env->ctx, (uint16_t)(a + b)))) return JG_ERR;
+            break;
+        case 0x08:                                  /* store: pop value, pop uid, write, push value */
+            if (!env || !env->var_write) { jg_error_set(e, "expr: store without env"); return JG_ERR; }
+            if (!pop(&m, &b)) return JG_ERR;         /* value */
+            if (!pop(&m, &a)) return JG_ERR;         /* uid */
+            env->var_write(env->ctx, (uint16_t)a, w16(b));
+            if (!push(&m, w16(b))) return JG_ERR;
+            break;
+        case 0x21: case 0x22: case 0x23: case 0x24: { /* pre/post inc/dec on a uid on TOS */
+            if (!env || !env->var_read || !env->var_write) { jg_error_set(e, "expr: inc/dec without env"); return JG_ERR; }
+            if (!pop(&m, &a)) return JG_ERR;          /* uid */
+            int32_t old = env->var_read(env->ctx, (uint16_t)a);
+            int32_t nw  = (opc == 0x21 || opc == 0x22) ? w16(old + 1) : w16(old - 1);
+            env->var_write(env->ctx, (uint16_t)a, nw);
+            if (!push(&m, (opc == 0x21 || opc == 0x23) ? nw : old)) return JG_ERR; /* pre pushes new, post pushes old */
+            break;
+        }
+        case 0x25:                                  /* sc.or skip */
+        case 0x26: {                                /* sc.and skip */
+            if (i + 2 > len) { jg_error_set(e, "expr: truncated short-circuit"); return JG_ERR; }
+            uint16_t skip = rd16(buf, i);
+            i += 2;
+            if (!pop(&m, &a)) return JG_ERR;
+            int shorts = (opc == 0x25) ? (a != 0) : (a == 0);
+            if (shorts) {
+                if (!push(&m, opc == 0x25 ? 1 : 0)) return JG_ERR;
+                i += skip;
+            }
+            break;
+        }
+        case 0x0C: {                                /* call.builtin: u16 unused, u16 argc */
+            if (i + 4 > len) { jg_error_set(e, "expr: truncated call.builtin"); return JG_ERR; }
+            uint16_t argc = rd16(buf, i + 2);
+            i += 4;
+            if (!env || !env->call_builtin) { jg_error_set(e, "expr: call.builtin without env"); return JG_ERR; }
+            if (argc > 16) { jg_error_set(e, "expr: builtin argc %u too large", argc); return JG_ERR; }
+            int32_t args[16];
+            for (int k = argc - 1; k >= 0; k--) if (!pop(&m, &args[k])) return JG_ERR;
+            int32_t fn;
+            if (!pop(&m, &fn)) return JG_ERR;
+            if (!push(&m, env->call_builtin(env->ctx, (uint16_t)fn, args, argc))) return JG_ERR;
+            break;
+        }
+        case 0x0D: {                                /* call.extern (v1 stub): pop args + handle, push 0 */
+            if (i + 4 > len) { jg_error_set(e, "expr: truncated call.extern"); return JG_ERR; }
+            uint16_t argc = rd16(buf, i + 2);
+            i += 4;
+            if (argc > 16) { jg_error_set(e, "expr: extern argc %u too large", argc); return JG_ERR; }
+            int32_t tmp;
+            for (uint16_t k = 0; k < argc; k++) if (!pop(&m, &tmp)) return JG_ERR;
+            if (!pop(&m, &tmp)) return JG_ERR;       /* fn handle */
+            if (!push(&m, 0)) return JG_ERR;
             break;
         }
         default:
