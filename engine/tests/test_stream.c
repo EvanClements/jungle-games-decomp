@@ -55,6 +55,14 @@ static int test_record_size(void) {
     /* Out of bounds (pos past end) -> JG_ERR. */
     CHECK(jg_record_size(b, 1, 0, &tag, &sz, &e) == JG_ERR);
 
+    /* Variable: tag 0x4F (if-variant) -> u16 @ +4. */
+    memset(b, 0, sizeof b); put16(b, 0x4F); put16(b + 4, 16);
+    CHECK(jg_record_size(b, sizeof b, 0, &tag, &sz, &e) == JG_OK && sz == 16);
+
+    /* Declared size larger than the buffer -> JG_ERR (overrun path). */
+    memset(b, 0, sizeof b); put16(b, 0x4C); put16(b + 2, 9999);
+    CHECK(jg_record_size(b, sizeof b, 0, &tag, &sz, &e) == JG_ERR);
+
     return 0;
 }
 
