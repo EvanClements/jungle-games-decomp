@@ -564,7 +564,7 @@ def print_resource_dis(s, records, data_regions, bad, gaps, maxrecs=None):
     return shown
 
 
-def cmd_dis(path, maxrecs=None, only_res=None, quiet=False):
+def cmd_dis(path, maxrecs=None, only_res=None, quiet=False, trace=False):
     """Disassemble the command stream, one type-14 resource at a time.
 
     Type 14 is the real command stream, and each resource is a
@@ -587,6 +587,11 @@ def cmd_dis(path, maxrecs=None, only_res=None, quiet=False):
         if not s:
             continue
         records, data_regions, bad, gaps = dis_resource(s)
+        if trace:
+            for i in sorted(records):
+                tag, sz, succ = records[i]
+                print(f"{ri}\t{i}\t{tag}\t{sz}\t{','.join(map(str, succ))}")
+            continue
         n_res += 1
         n_rec += len(records)
         n_bad += len(bad)
@@ -601,14 +606,15 @@ def cmd_dis(path, maxrecs=None, only_res=None, quiet=False):
                   + (f", {len(bad)} stops" if bad else ""))
             print_resource_dis(s, records, data_regions, bad, gaps, maxrecs)
 
-    accounted = tot_records + tot_data + tot_gap
-    print(f"{path}: {n_res} type-14 resources, {n_rec} records, "
-          f"{tot_bytes} bytes")
-    print(f"  disassembled {tot_records} ({100.0 * tot_records / tot_bytes:.2f}%), "
-          f"match tables {tot_data}, unreached {tot_gap} "
-          f"{gap_kinds if gap_kinds else ''}")
-    print(f"  accounted {accounted}/{tot_bytes} "
-          f"({100.0 * accounted / tot_bytes:.2f}%), {n_bad} stops")
+    if not trace:
+        accounted = tot_records + tot_data + tot_gap
+        print(f"{path}: {n_res} type-14 resources, {n_rec} records, "
+              f"{tot_bytes} bytes")
+        print(f"  disassembled {tot_records} ({100.0 * tot_records / tot_bytes:.2f}%), "
+              f"match tables {tot_data}, unreached {tot_gap} "
+              f"{gap_kinds if gap_kinds else ''}")
+        print(f"  accounted {accounted}/{tot_bytes} "
+              f"({100.0 * accounted / tot_bytes:.2f}%), {n_bad} stops")
 
 
 def walk_directory(d, slots):
@@ -767,6 +773,8 @@ def main():
                    help="disassemble only this resource index")
     p.add_argument("--quiet", action="store_true",
                    help="totals only, no listings")
+    p.add_argument("--trace", action="store_true",
+                   help="machine-readable TSV of the walk (for C-port diffing)")
 
     p = sub.add_parser("res", help="decode directory-space resources "
                                    "(types 9/10/11/13/14/15/16)")
@@ -784,7 +792,7 @@ def main():
     elif a.cmd == "res":
         cmd_res(a.file, a.type, a.maxres)
     else:
-        cmd_dis(a.file, a.maxrecs, a.only_res, a.quiet)
+        cmd_dis(a.file, a.maxrecs, a.only_res, a.quiet, a.trace)
     return 0
 
 
