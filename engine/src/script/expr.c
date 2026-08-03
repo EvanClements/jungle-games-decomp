@@ -104,16 +104,18 @@ jg_status jg_expr_eval(const uint8_t *buf, size_t len,
             if (m.sp < 1) { jg_error_set(e, "expr: dup.deref underflow"); return JG_ERR; }
             if (!push(&m, env->var_read(env->ctx, (uint16_t)m.s[m.sp - 1]))) return JG_ERR;
             break;
-        case 0x06:                                  /* idx.addr: pop idx, TOS = base + idx */
+        case 0x06:                                  /* idx.addr: pop idx, TOS = base + idx*2 */
             if (!pop(&m, &b)) return JG_ERR;         /* idx */
             if (!pop(&m, &a)) return JG_ERR;         /* base uid */
-            if (!push(&m, a + b)) return JG_ERR;
+            /* element stride is 2 (16-bit words); verify against 0x2DD2 in v2 */
+            if (!push(&m, a + b * 2)) return JG_ERR;
             break;
-        case 0x03:                                  /* arr.read: pop idx, pop base, push *(base+idx) */
+        case 0x03:                                  /* arr.read: pop idx, pop base, push *(base+idx*2) */
             if (!env || !env->var_read) { jg_error_set(e, "expr: arr.read without env"); return JG_ERR; }
             if (!pop(&m, &b)) return JG_ERR;
             if (!pop(&m, &a)) return JG_ERR;
-            if (!push(&m, env->var_read(env->ctx, (uint16_t)(a + b)))) return JG_ERR;
+            /* element stride is 2 (16-bit words); verify against 0x2DD2 in v2 */
+            if (!push(&m, env->var_read(env->ctx, (uint16_t)(a + b * 2)))) return JG_ERR;
             break;
         case 0x08:                                  /* store: pop value, pop uid, write, push value */
             if (!env || !env->var_write) { jg_error_set(e, "expr: store without env"); return JG_ERR; }

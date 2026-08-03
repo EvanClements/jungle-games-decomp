@@ -148,12 +148,25 @@ static int test_builtin(void) {
     return 0;
 }
 
+static int test_array(void) {
+    asm_t a;
+    memset(g_vars, 0, sizeof g_vars);
+    g_vars[16] = 777;   /* base 10 + idx 3 * 2 = 16 */
+    g_vars[13] = 555;   /* base 10 + idx 3 * 1 = 13 (the WRONG slot) */
+    /* arr.read: push base uid 10, push idx 3, arr.read -> var_read(10 + 3*2) = g_vars[16] = 777 */
+    memset(&a, 0, sizeof a);
+    addr(&a, 10); imm(&a, 3); op(&a, 0x03); op(&a, 0x00);
+    CHECK(eval_env(&a, 777));
+    return 0;
+}
+
 int main(void) {
     if (test_arith()) return 1;
     if (test_errors()) return 1;
     if (test_lvalue()) return 1;
     if (test_shortcircuit()) return 1;
     if (test_builtin()) return 1;
+    if (test_array()) return 1;
     printf("expr: all opcodes ok\n");
     return 0;
 }

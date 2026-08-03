@@ -133,7 +133,7 @@ jg_status jg_stream_walk(const uint8_t *buf, size_t len, size_t entry,
     jg_status rc = JG_OK;
     while (w.n) {
         size_t i = w.v[--w.n];
-        if (i + 2 > len) continue;
+        if (i >= len || len - i < 2) continue;
         if (visited[i]) continue;
 
         int in_data = 0;
