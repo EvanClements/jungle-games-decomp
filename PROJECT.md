@@ -2051,9 +2051,13 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       uid map) ✓; **Sprite** (RLE `0x8000` + scatter `0x0000` decode, LZW, byte-run,
       palette LUT) ✓ decode-only — blitting TODO; **Utils** partial (error/blob/platform
       seam); **Audio** (type-7 mixer) NOT started
-- [ ] Runtime Player equivalent: scene/script interpreter running the original
-      (converted) content — **the biggest remaining item** (record executor + RPN VM
-      + 114 builtins, see Open questions)
+- [~] Runtime Player equivalent: scene/script interpreter. **v1 landed
+      2026-08-03**: structural walk (record sizer `jg_record_size` + branch-following
+      CFG walk `jg_stream_walk`, ports of parse7l.py record_size/disassemble_stream)
+      proven byte-for-byte against `dis --trace` across all 13 containers, plus the
+      40-opcode RPN VM (`jg_expr_eval`) built and unit-tested in isolation. Deferred
+      to v2: live value execution (VM driven by the walk, runtime branch decisions),
+      effect handlers (sprite/audio/window), and the 114 real builtins.
 
 ### Phase 4 — Game correctness
 
