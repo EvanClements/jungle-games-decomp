@@ -47,6 +47,8 @@ jg_add_test(test_res)
 jg_add_test(test_corpus)
 set_tests_properties(test_corpus PROPERTIES SKIP_RETURN_CODE 77)
 jg_add_test(test_stream)
+jg_add_test(test_walk_corpus)
+set_tests_properties(test_walk_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
 # --- player executable (needs SDL3; auto-skips if absent) ---
 find_package(SDL3 QUIET)
