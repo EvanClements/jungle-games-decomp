@@ -26,4 +26,9 @@ bool     plat_poll(jg_event *out);
 uint32_t plat_ticks_ms(void);
 void     plat_quit(void);
 
+/* --- audio playback (22050 Hz mono 16-bit) --------------------------- */
+bool     plat_audio_init(void);
+void     plat_audio_play(const int16_t *pcm, size_t bytes);
+void     plat_audio_quit(void);
+
 #endif

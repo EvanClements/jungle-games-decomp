@@ -72,6 +72,7 @@ int main(int argc, char **argv) {
         jg_scene_close(s);
         return 1;
     }
+    plat_audio_init();   /* best-effort; sound playback is wired later */
 
     for (;;) {
         jg_event ev;

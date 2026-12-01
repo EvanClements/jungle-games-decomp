@@ -76,7 +76,33 @@ bool plat_poll(jg_event *out) {
 
 uint32_t plat_ticks_ms(void) { return (uint32_t)SDL_GetTicks(); }
 
+/* --- audio playback --------------------------------------------------- */
+static SDL_AudioStream *g_astream;
+
+bool plat_audio_init(void) {
+    if (!SDL_Init(SDL_INIT_AUDIO)) return false;
+    SDL_AudioSpec spec;
+    spec.format = SDL_AUDIO_S16;
+    spec.channels = 1;
+    spec.freq = 22050;
+    g_astream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+                                          &spec, NULL, NULL);
+    if (!g_astream) return false;
+    SDL_ResumeAudioStreamDevice(g_astream);
+    return true;
+}
+
+void plat_audio_play(const int16_t *pcm, size_t bytes) {
+    if (!g_astream) return;
+    SDL_PutAudioStreamData(g_astream, pcm, (int)bytes);
+}
+
+void plat_audio_quit(void) {
+    if (g_astream) { SDL_DestroyAudioStream(g_astream); g_astream = NULL; }
+}
+
 void plat_quit(void) {
+    plat_audio_quit();
     free(g_scratch); g_scratch = NULL;
     if (g_texture)  SDL_DestroyTexture(g_texture);
     if (g_renderer) SDL_DestroyRenderer(g_renderer);
