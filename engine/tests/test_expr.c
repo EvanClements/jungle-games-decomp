@@ -72,7 +72,7 @@ static int32_t v_builtin(void *ctx, uint16_t fn, const int32_t *args, uint16_t a
     }
     return -1;
 }
-static jg_expr_env FAKE = { v_read, v_write, v_builtin, NULL };
+static jg_expr_env FAKE = { v_read, v_write, v_builtin, NULL, NULL };
 
 static void addr(asm_t *a, uint16_t uid) { a->b[a->n++] = 0x04; a->b[a->n++] = uid & 0xFF; a->b[a->n++] = uid >> 8; }
 static void var(asm_t *a, uint16_t uid)  { a->b[a->n++] = 0x02; a->b[a->n++] = uid & 0xFF; a->b[a->n++] = uid >> 8; }

@@ -35,6 +35,13 @@ typedef struct {
        used. See runtime.c for the (best-effort) default op encoding. */
     bool (*compare)(void *ctx, int32_t b, int32_t a, uint8_t op, int32_t *out);
 
+    /* Script-function call (expr token 0x0D). The runtime has already pushed
+       the locals frame and copied args into local uids 0x159E, 0x159D, ...;
+       run the callee. Its return value is read from DS:0x40AE (set by the
+       callee's 0x59 records), matching the original VM. May be NULL. */
+    void (*call_script)(void *ctx, uint16_t fn, const int32_t *args,
+                        uint16_t argc);
+
     void *ctx;
 } jg_runtime_ops;
 

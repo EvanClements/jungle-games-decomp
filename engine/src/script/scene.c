@@ -1,5 +1,6 @@
 #include "jungle/scene.h"
 #include <stdlib.h>
+#include <string.h>
 
 struct jg_scene {
     jg_container container;
@@ -20,13 +21,10 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     }
 
     jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
     /* No ops for now: the interpreter runs control flow, variable writes and
-       builtins; effect records (sprite/audio/window) are no-ops until the
-       player wires them up. */
-    ops.effect = NULL;
-    ops.builtin = NULL;
-    ops.compare = NULL;
-    ops.ctx = NULL;
+       builtins; effect records (sprite/audio/window) and script calls are
+       no-ops until the player wires them up. */
 
     s->runtime = jg_runtime_create(&ops);
     if (!s->runtime) {

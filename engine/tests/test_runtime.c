@@ -220,6 +220,49 @@ static int test_if_compare(void) {
     return 0;
 }
 
+/* Script-function calls (expr token 0x0D): locals frame + args + return. */
+static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out);
+typedef struct { jg_runtime *rt; int fn; int argc; int arg0; int local0; } call_log;
+static void mock_script(void *ctx, uint16_t fn, const int32_t *args, uint16_t argc) {
+    call_log *log = ctx;
+    log->fn = fn;
+    log->argc = argc;
+    log->arg0 = argc ? args[0] : -999;
+    log->local0 = (int)jg_runtime_var_get(log->rt, 0x159E);   /* first local */
+    jg_runtime_global_set(log->rt, 0x40AE, 42);               /* callee return */
+}
+
+static int test_script_call(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, 0x62);              /* fn handle */
+    e_imm(&b, 777);               /* arg 0 */
+    put8(&b, 0x0D);               /* call.extern */
+    put16(&b, 2); put16(&b, 1);   /* frame_size=2, argc=1 */
+    e_end(&b);
+
+    call_log log;
+    memset(&log, 0, sizeof log);
+
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.call_script = mock_script;
+    ops.ctx = &log;
+
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    log.rt = rt;
+
+    int32_t out = 0;
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out == 42);
+    CHECK(log.fn == 0x62 && log.argc == 1 && log.arg0 == 777);
+    CHECK(log.local0 == 777);                    /* arg copied into uid 0x159E */
+    CHECK(jg_runtime_var_get(rt, 0x159E) == 0); /* frame popped afterwards */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Builtins through the runtime's expression environment. */
 static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out) {
     jg_error e;
@@ -295,6 +338,7 @@ int main(void) {
     if (test_switch_match()) return 1;
     if (test_switch_default()) return 1;
     if (test_if_compare()) return 1;
+    if (test_script_call()) return 1;
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;
     if (test_effect_forwarding()) return 1;

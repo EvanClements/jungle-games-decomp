@@ -9,6 +9,11 @@ typedef struct jg_expr_env {
     void    (*var_write)(void *ctx, uint16_t uid, int32_t val);
     int32_t (*call_builtin)(void *ctx, uint16_t fn_id,
                             const int32_t *args, uint16_t argc);
+    /* Script-function call (expr token 0x0D). frame_size words of locals are
+       already pushed when this runs; it runs the callee and returns its
+       result (the callee's DS:0x40AE return register). May be NULL (0). */
+    int32_t (*call_script)(void *ctx, uint16_t fn, const int32_t *args,
+                           uint16_t argc, uint16_t frame_size);
     void *ctx;
 } jg_expr_env;
 

@@ -161,15 +161,20 @@ jg_status jg_expr_eval(const uint8_t *buf, size_t len,
             if (!push(&m, env->call_builtin(env->ctx, (uint16_t)fn, args, argc))) return JG_ERR;
             break;
         }
-        case 0x0D: {                                /* call.extern (v1 stub): pop args + handle, push 0 */
+        case 0x0D: {                                /* call.extern: {u16 frame_size, u16 argc} */
             if (i + 4 > len) { jg_error_set(e, "expr: truncated call.extern"); return JG_ERR; }
+            uint16_t frame_size = rd16(buf, i);
             uint16_t argc = rd16(buf, i + 2);
             i += 4;
             if (argc > 16) { jg_error_set(e, "expr: extern argc %u too large", argc); return JG_ERR; }
-            int32_t tmp;
-            for (uint16_t k = 0; k < argc; k++) if (!pop(&m, &tmp)) return JG_ERR;
-            if (!pop(&m, &tmp)) return JG_ERR;       /* fn handle */
-            if (!push(&m, 0)) return JG_ERR;
+            int32_t args[16];
+            for (int k = argc - 1; k >= 0; k--) if (!pop(&m, &args[k])) return JG_ERR;
+            int32_t fn;
+            if (!pop(&m, &fn)) return JG_ERR;        /* script fn handle */
+            int32_t result = 0;
+            if (env && env->call_script)
+                result = env->call_script(env->ctx, (uint16_t)fn, args, argc, frame_size);
+            if (!push(&m, result)) return JG_ERR;
             break;
         }
         default:

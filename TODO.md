@@ -255,10 +255,15 @@ the quick status board. Dates are completion dates.
       are not comparable to the old ones: slot 5 also holds types
       9/10/11/13/15/16, which `res` frames, and the old walk was
       disassembling those as script records.
-- [ ] Scaffold: SDL3 + C11/C17, CMake, CI; layout `engine/` `tools/` `assets/`
-- [ ] Interpreter core: record executor + expression VM + 114 builtins
+- [x] Scaffold: SDL3 + C11/C17, CMake, CI; layout `engine/` `tools/` `assets/`
+- [~] Interpreter core: record executor + expression VM + 114 builtins
       (skip external bridge — unused), uid tables, locals frames,
-      descriptor banks
+      descriptor banks — record executor (jg_script_exec) + full RPN VM +
+      live runtime (uid tables, locals frames, DS globals, pure builtins)
+      landed; script-call token 0x0D now pushes a locals frame, copies
+      args into uids 0x159E.. and returns via DS:0x40AE through a
+      jg_runtime_ops.call_script hook. Still open: fn-handle -> callee
+      resource resolution, descriptor banks, and the effect builtins.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets

@@ -5,12 +5,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VAR_COUNT    0x1600u   /* uid 0x0000 .. 0x159F (exclusive) */
-#define GLOBAL_COUNT 0x10000u  /* one int32 per DS word address */
+#define GLOBAL_VARS  0x13FEu    /* uid 0x0000 .. 0x13FD (globals) */
+#define LOCAL_RANGE  0x1A1u     /* 0x13FE..0x159E inclusive = 417 words */
+#define MAX_FRAMES   30u        /* engine nesting cap (error 0x6A) */
+#define LOCALS_CAP   (LOCAL_RANGE * (MAX_FRAMES + 1))
+#define GLOBAL_COUNT 0x10000u   /* one int32 per DS word address */
 #define MAX_STEPS    1000000u
 
 struct jg_runtime {
-    int32_t       *vars;      /* VAR_COUNT entries, uid-indexed */
+    int32_t       *vars;      /* GLOBAL_VARS entries, uid-indexed */
+    int32_t        locals[LOCALS_CAP];
+    int32_t        fp;        /* index of local uid 0x159E's word */
     int32_t       *globals;   /* GLOBAL_COUNT entries, address-indexed */
     uint32_t       rng;
     jg_runtime_ops ops;
@@ -29,12 +34,17 @@ static int16_t rds16(const uint8_t *b, size_t p) {
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid) {
     jg_runtime *rt = ctx;
     if (uid >= 0x159F) return (int32_t)uid + 0x7531;   /* object handle */
+    if (uid >= 0x13FE) return rt->locals[rt->fp + (0x159E - uid)];
     return rt->vars[uid];
 }
 
 void jg_runtime_var_write_cb(void *ctx, uint16_t uid, int32_t val) {
     jg_runtime *rt = ctx;
     if (uid >= 0x159F) return;                          /* handles are read-only */
+    if (uid >= 0x13FE) {
+        rt->locals[rt->fp + (0x159E - uid)] = (int16_t)val;
+        return;
+    }
     rt->vars[uid] = (int16_t)val;                       /* engine word truncation */
 }
 
@@ -44,6 +54,27 @@ void jg_runtime_var_set(jg_runtime *rt, uint16_t uid, int32_t val) {
 
 int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid) {
     return jg_runtime_var_read_cb((void *)rt, uid);
+}
+
+/* ---- script function calls ------------------------------------------ */
+
+static int32_t call_script_cb(void *ctx, uint16_t fn, const int32_t *args,
+                              uint16_t argc, uint16_t frame_size) {
+    jg_runtime *rt = ctx;
+    if (frame_size > LOCAL_RANGE || rt->fp - (int32_t)frame_size < 0)
+        return 0;
+
+    rt->fp -= (int32_t)frame_size;
+    for (uint16_t k = 0; k < argc && k < frame_size; k++)
+        rt->locals[rt->fp + k] = args[k];   /* args -> uids 0x159E, 0x159D, ... */
+
+    jg_runtime_global_set(rt, 0x40AE, 0);   /* zero the return register */
+    if (rt->ops.call_script)
+        rt->ops.call_script(rt->ops.ctx, fn, args, argc);
+    int32_t result = jg_runtime_global_get(rt, 0x40AE);
+
+    rt->fp += (int32_t)frame_size;
+    return result;
 }
 
 /* ---- globals --------------------------------------------------------- */
@@ -128,18 +159,20 @@ static int32_t compare_cb(void *ctx, int32_t b, int32_t a, uint8_t op) {
 jg_runtime *jg_runtime_create(const jg_runtime_ops *ops) {
     jg_runtime *rt = calloc(1, sizeof *rt);
     if (!rt) return NULL;
-    rt->vars = calloc(VAR_COUNT, sizeof *rt->vars);
+    rt->vars = calloc(GLOBAL_VARS, sizeof *rt->vars);
     rt->globals = calloc(GLOBAL_COUNT, sizeof *rt->globals);
     if (!rt->vars || !rt->globals) {
         free(rt->vars); free(rt->globals); free(rt);
         return NULL;
     }
+    rt->fp = LOCAL_RANGE * MAX_FRAMES;
     rt->rng = 0x12345678u;
     if (ops) rt->ops = *ops;
 
     rt->env.var_read     = jg_runtime_var_read_cb;
     rt->env.var_write    = jg_runtime_var_write_cb;
     rt->env.call_builtin = builtin_cb;
+    rt->env.call_script  = call_script_cb;
     rt->env.ctx          = rt;
     return rt;
 }
