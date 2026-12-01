@@ -1,0 +1,60 @@
+# Sprite object struct + position ordinals (confirmed via Ghidra on JUNGS01.DLL)
+
+Imported JUNGS01.DLL into Ghidra (NE, 219 functions) and decompiled the
+sprite-object accessor ordinals. This pins the object layout the earlier
+`dll_export_notes.csv` inferred. All offsets are byte offsets into the
+sprite-object struct (the `param_3`/`param_4` object pointer in the S_* bodies).
+
+## Object struct layout (word-pair fields)
+
+| offset | field | set by |
+|---|---|---|
+| +0x04 / +0x06 | current rect LEFT / TOP | (not set by a direct S_* accessor seen so far) |
+| +0x08 / +0x0A | current rect RIGHT / BOTTOM | S_033 |
+| +0x0C / +0x0E | previous-rect erase cache | S_035 |
+| +0x10 / +0x12 | previous-rect erase cache (2nd half) | S_050 |
+| +0x14 / +0x16 | Timer B due-time | S_036, S_041, S_059 |
+| +0x18 / +0x1A | Timer A due-time | S_036, S_040 |
+| +0x1C / +0x1E | Timer interval | S_041 |
+| +0x20 / +0x22 | second interval | S_036 |
+| +0x28 / +0x2A | (S_043 reads) | |
+| +0x34 | sub-part array pointer | S_051 |
+| +0x38 | group id | S_044 |
+| +0x3C | word | S_034 |
+| +0x40 / +0x44 / +0x46 | frame fields | S_043 |
+| +0x4E | status byte (active/visible) | S_025, S_043, S_063 |
+| +0x50 | bool flag | S_046 |
+| +0x56 / +0x57 | flags | S_025 |
+| +0x58 | flag | S_049 |
+| +0x5A | byte | S_004 |
+| +0x450 | word | S_040 |
+| +0x45C | busy word | S_030 |
+
+## Decompiled bodies (key ones)
+
+```c
+void S_033(u16 a, u16 b, obj *o)   { o->w8  = a; o->wA = b; }          // right/bottom
+void S_035(u16 a, u16 b, obj *o)   { o->wC  = a; o->wE = b; }          // prev rect
+void S_050(u16 a, u16 b, obj *o)   { o->w10 = a; o->w12 = b; }         // prev rect 2
+void S_040(u16 a, u16 b, u16 c, obj *o) { o->w18 = b; o->w1A = c; o->w450 = a; }
+void S_034(u16 a, obj *o)          { o->w3C = a; }
+void S_004(u8  a, obj *o)          { o->b5A = a; }
+void S_046(int a, obj *o)          { o->b50 = (a == 0) ? 0 : 1; }
+bool S_060(u16 *out, u16 u, obj *o){ out[0]=o->w4; out[1]=o->w6; out[2]=o->w8; out[3]=o->wA; return o!=0; }
+bool S_054(u16 *out, u16 u, u16 *p){ out[0]=p[0]; out[1]=p[1]; return p!=0; }
+```
+
+S_036 sets +0x20/+0x22 then computes BOTH due-times from timeGetTime +
+interval. S_041 sets +0x1C/+0x1E and Timer B due-time. S_051 is a composite
+sub-part MOVE (calls FUN_1000_37ca, then adds deltas to +0x34 sub-part
+offsets); it does not set the top-level rect directly.
+
+## Conclusion for the rewrite
+
+- The current rect is LEFT/TOP/RIGHT/BOTTOM at +0x04..+0x0A; S_033 sets
+  RIGHT/BOTTOM. The LEFT/TOP setter was not found among the imported
+  accessors, so it is likely written by the blit/present path or by an
+  internal JUNGS01 routine rather than a script tag.
+- v1 rendering should track `x,y` (LEFT/TOP) and `w,h` (RIGHT/BOTTOM) per
+  object and update them from the S_* records the scripts actually emit
+  (S_035/S_040/S_050/S_051 are imported by JUNGLE.EXE; S_033 is not).
