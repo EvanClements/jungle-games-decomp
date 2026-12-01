@@ -1,0 +1,303 @@
+#include "jungle/runtime.h"
+#include "test_util.h"
+#include <stdio.h>
+#include <string.h>
+
+/* --- byte-buffer assembler -------------------------------------------- */
+typedef struct { uint8_t b[512]; size_t n; } buf_t;
+static void put8(buf_t *b, uint8_t v)  { b->b[b->n++] = v; }
+static void put16(buf_t *b, uint16_t v){ put8(b, v & 0xFF); put8(b, v >> 8); }
+static void patch16(buf_t *b, size_t at, uint16_t v) {
+    b->b[at] = v & 0xFF; b->b[at + 1] = v >> 8;
+}
+static void tag(buf_t *b, uint16_t t)  { put16(b, t); }
+
+/* RPN expression helpers */
+static void e_imm(buf_t *b, int16_t v)  { put8(b, 0x01); put16(b, (uint16_t)v); }
+static void e_var(buf_t *b, uint16_t u) { put8(b, 0x02); put16(b, u); }
+static void e_addr(buf_t *b, uint16_t u){ put8(b, 0x04); put16(b, u); }
+static void e_store(buf_t *b)           { put8(b, 0x08); }
+static void e_end(buf_t *b)             { put8(b, 0x00); }
+
+/* STMT (0x4C): assign var uid = val. */
+static size_t stmt_assign(buf_t *b, uint16_t uid, int16_t val) {
+    size_t start = b->n;
+    tag(b, 0x4C);
+    put16(b, 0);                    /* size, patched below */
+    e_addr(b, uid); e_imm(b, val); e_store(b); e_end(b);
+    patch16(b, start + 2, (uint16_t)(b->n - start));
+    return b->n - start;
+}
+
+/* EXPR (0x59): evaluate, keep result as the script return value. */
+static size_t expr_ret(buf_t *b, int16_t val) {
+    size_t start = b->n;
+    tag(b, 0x59);
+    put16(b, 0);                    /* size, patched below */
+    e_imm(b, val); e_end(b);
+    patch16(b, start + 2, (uint16_t)(b->n - start));
+    return b->n - start;
+}
+
+static size_t jmp(buf_t *b, int16_t dist) {
+    size_t start = b->n;
+    tag(b, 0x25); put16(b, (uint16_t)dist);
+    return b->n - start;
+}
+static size_t end(buf_t *b) { tag(b, 0x2C); return b->n; }
+
+/* --- tests ------------------------------------------------------------- */
+
+static int test_end(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    end(&b);
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_error e; int32_t rv = -1;
+    CHECK(jg_script_exec(rt, b.b, b.n, &rv, &e) == JG_OK);
+    CHECK(rv == 0);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static int test_stmt_and_return(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    stmt_assign(&b, 0x10, 5);
+    expr_ret(&b, 42);
+    end(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_error e; int32_t rv = -1;
+    CHECK(jg_script_exec(rt, b.b, b.n, &rv, &e) == JG_OK);
+    CHECK(jg_runtime_var_get(rt, 0x10) == 5);
+    CHECK(rv == 42);
+    CHECK(jg_runtime_global_get(rt, 0x40AE) == 42);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Build the IF test script. Returns the false-arm offset. */
+static size_t build_if_script(buf_t *b) {
+    /* IF (0x4D) header at 0, size 10, expr = push.var(0x10); end. */
+    size_t if_at = b->n;
+    tag(b, 0x4D);
+    put16(b, 0);                    /* skip (false arm), patched */
+    put16(b, 10);                   /* size */
+    e_var(b, 0x10); e_end(b);
+
+    size_t true_at = b->n;          /* pos 10 */
+    stmt_assign(b, 0x20, 99);
+    jmp(b, 0);                      /* dist patched below */
+    size_t false_at = b->n;         /* pos 22 + jmp size (4) = 26 */
+    stmt_assign(b, 0x20, -1);
+    size_t end_at = b->n;
+    end(b);
+
+    /* true-arm JMP at true_at+12 -> end_at */
+    patch16(b, true_at + 12 + 2, (uint16_t)(end_at - (true_at + 12)));
+    /* IF skip -> false_at */
+    patch16(b, if_at + 2, (uint16_t)(false_at - if_at));
+    return false_at;
+}
+
+static int test_if_true(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    build_if_script(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x10, 1);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_var_get(rt, 0x20) == 99);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static int test_if_false(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    build_if_script(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x10, 0);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_var_get(rt, 0x20) == -1);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static void build_switch_script(buf_t *b) {
+    /* SWITCH (0x2B): uid 0x10, table at +10, 2 cases. */
+    size_t sw = b->n;
+    tag(b, 0x2B);
+    put16(b, 0x10);                 /* uid */
+    put16(b, 10);                   /* table offset */
+    put16(b, 0);                    /* default dist, patched */
+    put8(b, 2); put8(b, 0);         /* count + pad */
+
+    /* match table: two {0x71, match, dist} entries */
+    tag(b, 0x71); put16(b, 1); put16(b, 0);   /* dist patched */
+    tag(b, 0x71); put16(b, 2); put16(b, 0);   /* dist patched */
+
+    size_t case1 = b->n;
+    stmt_assign(b, 0x30, 111);
+    jmp(b, 0);                      /* patched to end */
+    size_t case2 = b->n;
+    stmt_assign(b, 0x30, 222);
+    jmp(b, 0);                      /* patched to end */
+    size_t dflt = b->n;
+    stmt_assign(b, 0x30, -1);
+    size_t end_at = b->n;
+    end(b);
+
+    /* patch distances */
+    patch16(b, sw + 6, (uint16_t)(dflt - sw));          /* default */
+    patch16(b, sw + 10 + 4, (uint16_t)(case1 - sw));    /* entry0 dist */
+    patch16(b, sw + 10 + 4 + 6, (uint16_t)(case2 - sw));/* entry1 dist */
+    patch16(b, case1 + 12 + 2, (uint16_t)(end_at - (case1 + 12)));
+    patch16(b, case2 + 12 + 2, (uint16_t)(end_at - (case2 + 12)));
+}
+
+static int test_switch_match(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    build_switch_script(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x10, 2);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_var_get(rt, 0x30) == 222);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static int test_switch_default(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    build_switch_script(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x10, 9);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_var_get(rt, 0x30) == -1);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static int test_if_compare(void) {
+    /* IF-compare (0x26): else_dist, uidA, uidB, op. 10 bytes. */
+    buf_t b; memset(&b, 0, sizeof b);
+    size_t ifc = b.n;
+    tag(&b, 0x26);
+    put16(&b, 0);                   /* else dist, patched */
+    put16(&b, 0x10);                /* uidA = 3 */
+    put16(&b, 0x11);                /* uidB = 5 */
+    put8(&b, 4); put8(&b, 0);       /* op 4 = greater: valB > valA */
+    size_t true_at = b.n;           /* pos 10 */
+    stmt_assign(&b, 0x40, 1);
+    jmp(&b, 0);
+    size_t false_at = b.n;          /* pos 22+4=26 */
+    stmt_assign(&b, 0x40, 0);
+    size_t end_at = b.n;
+    end(&b);
+
+    patch16(&b, ifc + 2, (uint16_t)(false_at - ifc));
+    patch16(&b, true_at + 12 + 2, (uint16_t)(end_at - (true_at + 12)));
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x10, 3);
+    jg_runtime_var_set(rt, 0x11, 5);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_var_get(rt, 0x40) == 1);   /* 5 > 3 -> true */
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Builtins through the runtime's expression environment. */
+static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out) {
+    jg_error e;
+    return jg_expr_eval(buf, n, jg_runtime_env(rt), out, &e) == JG_OK ? 0 : 1;
+}
+
+static int test_builtin_abs(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, 98); e_imm(&b, -5);
+    put8(&b, 0x0C); put16(&b, 0); put16(&b, 1);   /* call.builtin argc=1 */
+    e_end(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out == 5);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static int test_builtin_minmax(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, 135); e_imm(&b, 10); e_imm(&b, 3);
+    put8(&b, 0x0C); put16(&b, 0); put16(&b, 2);
+    e_end(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out == 3);                /* min(10,3) */
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Effect records are forwarded to the hook; NOP (0x2D) is not. */
+typedef struct { uint16_t tags[8]; uint16_t lens[8]; int n; } effect_log;
+static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len) {
+    (void)rec;
+    effect_log *log = ctx;
+    if (log->n < 8) { log->tags[log->n] = tag; log->lens[log->n] = len; log->n++; }
+}
+
+static int test_effect_forwarding(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x19); put16(&b, 0); put16(&b, 0);   /* sprite, 6 bytes */
+    tag(&b, 0x2D);                               /* NOP, no effect */
+    tag(&b, 0x19); put16(&b, 1); put16(&b, 2);
+    end(&b);
+
+    effect_log log; memset(&log, 0, sizeof log);
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.effect = effect_cb;
+    ops.ctx = &log;
+
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(log.n == 2);
+    CHECK(log.tags[0] == 0x19 && log.lens[0] == 6);
+    CHECK(log.tags[1] == 0x19 && log.lens[1] == 6);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+int main(void) {
+    if (test_end()) return 1;
+    if (test_stmt_and_return()) return 1;
+    if (test_if_true()) return 1;
+    if (test_if_false()) return 1;
+    if (test_switch_match()) return 1;
+    if (test_switch_default()) return 1;
+    if (test_if_compare()) return 1;
+    if (test_builtin_abs()) return 1;
+    if (test_builtin_minmax()) return 1;
+    if (test_effect_forwarding()) return 1;
+    printf("runtime: live executor ok\n");
+    return 0;
+}

@@ -1,0 +1,66 @@
+#ifndef JG_RUNTIME_H
+#define JG_RUNTIME_H
+#include <stdbool.h>
+#include <stdint.h>
+#include "jungle/error.h"
+#include "jungle/expr.h"
+
+/* Live script runtime: the state an executing type-14 command stream sees.
+
+   This is the behavioural port of the JUNGLE.EXE script VM's data side:
+     - the uid -> value store (the two range-split word tables DS:0x151E /
+       DS:0x27FC collapsed into one flat uid-indexed array),
+     - the DS globals the record handlers and builtins read/write,
+     - the expression environment (bound to the store), and
+     - a record executor that steps one type-14 resource from offset 0.
+
+   Effect records (sprite/audio/window/...) are forwarded to the optional
+   `effect` hook; the engine player implements the actual side effects there.
+   This keeps the interpreter platform-free and unit-testable. */
+
+typedef struct jg_runtime jg_runtime;
+
+typedef struct {
+    /* Called for every non-control record that is executed. `rec` points at
+       the full record (tag word + payload). May be NULL. */
+    void (*effect)(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len);
+
+    /* Builtin override. Return true and set *out to handle fn; otherwise the
+       built-in table handles it (pure builtins) or returns 0 (stubs). */
+    bool (*builtin)(void *ctx, uint16_t fn, const int32_t *args,
+                    uint16_t argc, int32_t *out);
+
+    /* 0x26 if-compare override. Comparator arg order is (valB, valA, op).
+       Return true and set *out to handle op; otherwise the default table is
+       used. See runtime.c for the (best-effort) default op encoding. */
+    bool (*compare)(void *ctx, int32_t b, int32_t a, uint8_t op, int32_t *out);
+
+    void *ctx;
+} jg_runtime_ops;
+
+jg_runtime *jg_runtime_create(const jg_runtime_ops *ops);
+void        jg_runtime_destroy(jg_runtime *rt);
+
+/* Direct variable access. uids >= 0x159F are object handles and are computed
+   as uid + 0x7531 (read-only; writes are ignored). */
+void    jg_runtime_var_set(jg_runtime *rt, uint16_t uid, int32_t val);
+int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid);
+
+/* jg_expr_env callbacks (ctx is the jg_runtime*). */
+int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);
+void    jg_runtime_var_write_cb(void *ctx, uint16_t uid, int32_t val);
+
+/* DS-global access by 16-bit address. */
+void    jg_runtime_global_set(jg_runtime *rt, uint16_t addr, int32_t val);
+int32_t jg_runtime_global_get(const jg_runtime *rt, uint16_t addr);
+
+/* The expression environment bound to this runtime (valid for rt's lifetime). */
+const jg_expr_env *jg_runtime_env(jg_runtime *rt);
+
+/* Execute one type-14 resource from offset 0. Stops at END (0x2C) or the
+   end-of-block marker (0x00). On success the last 0x59 result (the script's
+   return value, DS:0x40AE) is written to *retval when non-NULL. */
+jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
+                         int32_t *retval, jg_error *e);
+
+#endif

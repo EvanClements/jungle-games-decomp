@@ -1,0 +1,286 @@
+#include "jungle/runtime.h"
+#include "jungle/stream.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define VAR_COUNT    0x1600u   /* uid 0x0000 .. 0x159F (exclusive) */
+#define GLOBAL_COUNT 0x10000u  /* one int32 per DS word address */
+#define MAX_STEPS    1000000u
+
+struct jg_runtime {
+    int32_t       *vars;      /* VAR_COUNT entries, uid-indexed */
+    int32_t       *globals;   /* GLOBAL_COUNT entries, address-indexed */
+    uint32_t       rng;
+    jg_runtime_ops ops;
+    jg_expr_env    env;
+};
+
+static uint16_t rd16(const uint8_t *b, size_t p) {
+    return (uint16_t)(b[p] | (uint16_t)(b[p + 1] << 8));
+}
+static int16_t rds16(const uint8_t *b, size_t p) {
+    return (int16_t)rd16(b, p);
+}
+
+/* ---- variable store -------------------------------------------------- */
+
+int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid) {
+    jg_runtime *rt = ctx;
+    if (uid >= 0x159F) return (int32_t)uid + 0x7531;   /* object handle */
+    return rt->vars[uid];
+}
+
+void jg_runtime_var_write_cb(void *ctx, uint16_t uid, int32_t val) {
+    jg_runtime *rt = ctx;
+    if (uid >= 0x159F) return;                          /* handles are read-only */
+    rt->vars[uid] = (int16_t)val;                       /* engine word truncation */
+}
+
+void jg_runtime_var_set(jg_runtime *rt, uint16_t uid, int32_t val) {
+    jg_runtime_var_write_cb(rt, uid, val);
+}
+
+int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid) {
+    return jg_runtime_var_read_cb((void *)rt, uid);
+}
+
+/* ---- globals --------------------------------------------------------- */
+
+void jg_runtime_global_set(jg_runtime *rt, uint16_t addr, int32_t val) {
+    rt->globals[addr] = (int16_t)val;
+}
+
+int32_t jg_runtime_global_get(const jg_runtime *rt, uint16_t addr) {
+    return rt->globals[addr];
+}
+
+/* ---- builtins -------------------------------------------------------- */
+
+static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
+                          uint16_t argc) {
+    jg_runtime *rt = ctx;
+    int32_t out = 0;
+    if (rt->ops.builtin && rt->ops.builtin(rt->ops.ctx, fn, args, argc, &out))
+        return out;
+
+    switch (fn) {
+    case 46: {                       /* random(min,max) */
+        if (argc < 2) return 0;
+        int32_t lo = args[0] < args[1] ? args[0] : args[1];
+        int32_t hi = args[0] < args[1] ? args[1] : args[0];
+        uint32_t span = (uint32_t)(hi - lo) + 1u;
+        rt->rng = rt->rng * 1103515245u + 12345u;
+        return lo + (int32_t)(((rt->rng >> 16) & 0x7FFFu) % span);
+    }
+    case 98:                          /* abs(x) */
+        return argc ? (args[0] < 0 ? -args[0] : args[0]) : 0;
+    case 135:                         /* min(a,b) */
+        return argc >= 2 ? (args[0] < args[1] ? args[0] : args[1]) : 0;
+    case 136:                         /* max(a,b) */
+        return argc >= 2 ? (args[0] > args[1] ? args[0] : args[1]) : 0;
+    case 129:                         /* get current object global [0x14E2] */
+        return jg_runtime_global_get(rt, 0x14E2);
+    case 139:                         /* CD drive index [0x14D8] */
+        return jg_runtime_global_get(rt, 0x14D8);
+    case 140:                         /* function/object handle [0x10C4] */
+        return jg_runtime_global_get(rt, 0x10C4);
+    case 105: {                       /* swap current-X global, return old */
+        int32_t old = jg_runtime_global_get(rt, 0x14E4);
+        jg_runtime_global_set(rt, 0x14E4, argc ? args[0] : 0);
+        return old;
+    }
+    case 110:                         /* set bool global 0x5A57 */
+        jg_runtime_global_set(rt, 0x5A57, (argc && args[0] >= 1) ? 1 : 0);
+        return 0;
+    case 130:                         /* set bool global 0x5A58 */
+        jg_runtime_global_set(rt, 0x5A58, (argc && args[0] != 0) ? 1 : 0);
+        return 0;
+    default:
+        return 0;                     /* return-only stubs and not-yet-wired */
+    }
+}
+
+/* ---- 0x26 comparator ------------------------------------------------- */
+
+static int32_t compare_cb(void *ctx, int32_t b, int32_t a, uint8_t op) {
+    jg_runtime *rt = ctx;
+    int32_t out;
+    if (rt->ops.compare && rt->ops.compare(rt->ops.ctx, b, a, op, &out))
+        return out;
+
+    /* Best-effort op encoding (see research notes): the low bits are condition
+       flags (1=less, 2=equal, 4=greater) and 0x80 negates. Verified common ops
+       in shipped streams are 0,1,2,4 and 0x81,0x82,0x84 -- consistent with
+       this reading. Override via jg_runtime_ops.compare if it is ever wrong. */
+    uint8_t base = op & 0x7F;
+    int r = 0;
+    if (base & 1)      r = (b < a);
+    else if (base & 2) r = (b == a);
+    else if (base & 4) r = (b > a);
+    if (op & 0x80) r = !r;
+    return r;
+}
+
+/* ---- lifecycle ------------------------------------------------------- */
+
+jg_runtime *jg_runtime_create(const jg_runtime_ops *ops) {
+    jg_runtime *rt = calloc(1, sizeof *rt);
+    if (!rt) return NULL;
+    rt->vars = calloc(VAR_COUNT, sizeof *rt->vars);
+    rt->globals = calloc(GLOBAL_COUNT, sizeof *rt->globals);
+    if (!rt->vars || !rt->globals) {
+        free(rt->vars); free(rt->globals); free(rt);
+        return NULL;
+    }
+    rt->rng = 0x12345678u;
+    if (ops) rt->ops = *ops;
+
+    rt->env.var_read     = jg_runtime_var_read_cb;
+    rt->env.var_write    = jg_runtime_var_write_cb;
+    rt->env.call_builtin = builtin_cb;
+    rt->env.ctx          = rt;
+    return rt;
+}
+
+void jg_runtime_destroy(jg_runtime *rt) {
+    if (!rt) return;
+    free(rt->vars);
+    free(rt->globals);
+    free(rt);
+}
+
+const jg_expr_env *jg_runtime_env(jg_runtime *rt) { return &rt->env; }
+
+/* ---- executor -------------------------------------------------------- */
+
+static jg_status fail(jg_error *e, const char *fmt, ...);
+
+jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
+                         int32_t *retval, jg_error *e) {
+    size_t pos = 0;
+    uint32_t steps = 0;
+    int32_t rv = 0;
+
+    while (pos + 2 <= len) {
+        if (++steps > MAX_STEPS) {
+            jg_error_set(e, "script: step limit (%u) exceeded", MAX_STEPS);
+            return JG_ERR;
+        }
+        uint16_t tag = rd16(buf, pos);
+
+        if (tag == 0x25) {                               /* jmp */
+            if (pos + 4 > len) return fail(e, "script: jmp truncated at %zu", pos);
+            int32_t t = (int32_t)pos + rds16(buf, pos + 2);
+            if (t < 0) return fail(e, "script: jmp to negative at %zu", pos);
+            pos = (size_t)t;
+            if (pos >= len) break;                       /* goto end */
+            continue;
+        }
+
+        if (tag == 0x4D || tag == 0x4F) {                /* if / if2 */
+            if (pos + 6 > len) return fail(e, "script: if truncated at %zu", pos);
+            int32_t  skip = rds16(buf, pos + 2);
+            uint16_t size = rd16(buf, pos + 4);
+            if (size < 6 || pos + size > len)
+                return fail(e, "script: if size %u at %zu", size, pos);
+            int32_t cond;
+            jg_status s = jg_expr_eval(buf + pos + 6, size - 6, &rt->env,
+                                       &cond, e);
+            if (s != JG_OK) return s;
+            if (cond) pos += size;
+            else {
+                int32_t t = (int32_t)pos + skip;
+                if (t < 0) return fail(e, "script: if branch negative at %zu", pos);
+                pos = (size_t)t;
+                if (pos >= len) break;
+            }
+            continue;
+        }
+
+        if (tag == 0x26) {                               /* if-compare */
+            if (pos + 10 > len) return fail(e, "script: ifcmp truncated at %zu", pos);
+            int32_t  else_d = rds16(buf, pos + 2);
+            uint16_t ua = rd16(buf, pos + 4);
+            uint16_t ub = rd16(buf, pos + 6);
+            uint8_t  op = buf[pos + 8];
+            int32_t va = jg_runtime_var_get(rt, ua);
+            int32_t vb = jg_runtime_var_get(rt, ub);
+            int32_t cond = compare_cb(rt, vb, va, op);
+            if (cond) pos += 10;
+            else {
+                int32_t t = (int32_t)pos + else_d;
+                if (t < 0) return fail(e, "script: ifcmp branch negative at %zu", pos);
+                pos = (size_t)t;
+                if (pos >= len) break;
+            }
+            continue;
+        }
+
+        if (tag == 0x2B) {                               /* switch-on-uid */
+            if (pos + 10 > len) return fail(e, "script: switch truncated at %zu", pos);
+            uint16_t uid  = rd16(buf, pos + 2);
+            uint16_t tbl  = rd16(buf, pos + 4);
+            int32_t  dflt = rds16(buf, pos + 6);
+            uint8_t  cnt  = buf[pos + 8];
+            if (pos + tbl + (size_t)6 * cnt > len)
+                return fail(e, "script: switch table overrun at %zu", pos);
+            int32_t v = jg_runtime_var_get(rt, uid);
+            int32_t dist = dflt;
+            for (uint8_t k = 0; k < cnt; k++) {
+                size_t p = pos + tbl + (size_t)6 * k;
+                if (rd16(buf, p) == 0x71 && rd16(buf, p + 2) == (uint16_t)v) {
+                    dist = rds16(buf, p + 4);
+                    break;
+                }
+            }
+            int32_t t = (int32_t)pos + dist;
+            if (t < 0) return fail(e, "script: switch branch negative at %zu", pos);
+            pos = (size_t)t;
+            if (pos >= len) break;
+            continue;
+        }
+
+        if (tag == 0x59 || tag == 0x4C) {                /* expr stmt / return */
+            if (pos + 4 > len) return fail(e, "script: stmt truncated at %zu", pos);
+            uint16_t size = rd16(buf, pos + 2);
+            if (size < 4 || pos + size > len)
+                return fail(e, "script: stmt size %u at %zu", size, pos);
+            int32_t out;
+            jg_status s = jg_expr_eval(buf + pos + 4, size - 4, &rt->env,
+                                       &out, e);
+            if (s != JG_OK) return s;
+            if (tag == 0x59) {
+                jg_runtime_global_set(rt, 0x40AE, out);  /* DS:0x40AE return reg */
+                rv = out;
+            }
+            pos += size;
+            continue;
+        }
+
+        if (tag == 0x2C) break;                          /* END */
+        if (tag == 0x00) break;                          /* end-of-block (v1) */
+
+        /* Side-effect record: frame it, forward it, advance. */
+        uint16_t size = jg_record_size_raw(buf, len, pos);
+        if (size < 2 || pos + size > len)
+            return fail(e, "script: tag %#x unframeable at %zu", tag, pos);
+        if (tag != 0x2D && rt->ops.effect)              /* 0x2D = NOP */
+            rt->ops.effect(rt->ops.ctx, tag, buf + pos, size);
+        pos += size;
+    }
+
+    if (retval) *retval = rv;
+    return JG_OK;
+}
+
+static jg_status fail(jg_error *e, const char *fmt, ...) {
+    if (e) {
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(e->msg, sizeof e->msg, fmt, ap);
+        va_end(ap);
+    }
+    return JG_ERR;
+}

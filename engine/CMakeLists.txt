@@ -22,6 +22,7 @@ add_library(jungle STATIC
   src/res/res.c
   src/script/stream.c
   src/script/expr.c
+  src/script/runtime.c
 )
 target_include_directories(jungle PUBLIC include)
 
@@ -49,6 +50,7 @@ jg_add_test(test_corpus)
 set_tests_properties(test_corpus PROPERTIES SKIP_RETURN_CODE 77)
 jg_add_test(test_stream)
 jg_add_test(test_expr)
+jg_add_test(test_runtime)
 jg_add_test(test_walk_corpus)
 set_tests_properties(test_walk_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
