@@ -143,6 +143,8 @@ jg_status jg_expr_eval(const uint8_t *buf, size_t len,
             if (shorts) {
                 if (!push(&m, opc == 0x25 ? 1 : 0)) return JG_ERR;
                 i += skip;
+            } else {
+                if (!push(&m, a)) return JG_ERR;   /* left operand stays */
             }
             break;
         }
@@ -176,6 +178,13 @@ jg_status jg_expr_eval(const uint8_t *buf, size_t len,
         }
         if (m.err) return JG_ERR;
     }
-    jg_error_set(e, "expr: ran off the end without `end`");
+    /* A short-circuit skip may jump past the terminating `end` to the very
+       end of the buffer; the original VM treats that as normal termination
+       with the top of stack as the result. */
+    if (m.sp >= 1) {
+        *out = m.s[m.sp - 1];
+        return JG_OK;
+    }
+    jg_error_set(e, "expr: ran off the end without a result");
     return JG_ERR;
 }

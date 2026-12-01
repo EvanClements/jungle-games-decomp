@@ -130,6 +130,24 @@ static int test_shortcircuit(void) {
     imm(&a, 9);
     op(&a, 0x00);
     CHECK(eval_ok(&a, 0));
+
+    /* 0 sc.or(4) 1 || -> 0 || 1 = 1. The left operand (0) must survive the
+       non-short-circuit path so the combining `||` can consume it. */
+    memset(&a, 0, sizeof a);
+    imm(&a, 0);
+    a.b[a.n++] = 0x25; a.b[a.n++] = 4; a.b[a.n++] = 0;   /* skip imm(1)+lor */
+    imm(&a, 1);
+    op(&a, 0x1D);
+    op(&a, 0x00);
+    CHECK(eval_ok(&a, 1));
+
+    /* short-circuit skip jumps past the terminating `end` to buffer end */
+    memset(&a, 0, sizeof a);
+    imm(&a, 1);
+    a.b[a.n++] = 0x25; a.b[a.n++] = 4; a.b[a.n++] = 0;   /* skip imm(7)+end */
+    imm(&a, 7);
+    op(&a, 0x00);
+    CHECK(eval_ok(&a, 1));
     return 0;
 }
 

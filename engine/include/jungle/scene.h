@@ -1,0 +1,36 @@
+#ifndef JG_SCENE_H
+#define JG_SCENE_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "jungle/container.h"
+#include "jungle/error.h"
+#include "jungle/runtime.h"
+
+/* A loaded scene: one 7L container plus the live script runtime that executes
+   it. This is the top-level glue between the Resource library (container) and
+   the script interpreter (runtime). v1 covers variable initialisation (slot 3)
+   and running the main type-14 command stream; sprite/audio effect wiring is
+   the caller's job through jg_runtime_ops. */
+
+typedef struct jg_scene jg_scene;
+
+jg_scene    *jg_scene_open(const char *path, jg_error *e);
+void         jg_scene_close(jg_scene *s);
+
+jg_container *jg_scene_container(jg_scene *s);
+jg_runtime  *jg_scene_runtime(jg_scene *s);
+
+/* Load slot 3 {u16 uid, u16 init} pairs into the runtime variable store.
+   Idempotent; a scene with an empty slot 3 simply loads nothing. */
+jg_status    jg_scene_load_inits(jg_scene *s, jg_error *e);
+
+/* Locate the type-14 resource at slot-5-relative offset `slot5_off`. */
+bool         jg_scene_find_script(const jg_scene *s, uint32_t slot5_off,
+                                  size_t *index_out);
+
+/* Run the main command stream (the type-14 resource at slot-5 offset 0).
+   retval may be NULL. */
+jg_status    jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e);
+
+#endif
