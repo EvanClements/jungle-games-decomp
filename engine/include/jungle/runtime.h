@@ -26,10 +26,11 @@ typedef struct jg_runtime jg_runtime;
    stepped and observed. */
 typedef struct {
     uint16_t uid;
-    uint16_t res1;   /* resource index (0x8000 flag cleared) */
+    uint16_t res1;   /* resource index (0x8000 flag cleared) = v1 handle */
     uint16_t res2;
     uint8_t  flags;
     bool     alive;
+    bool     visible;
 } jg_object;
 
 typedef struct {

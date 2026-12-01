@@ -17,6 +17,7 @@ static void e_imm(buf_t *b, int16_t v)  { put8(b, 0x01); put16(b, (uint16_t)v); 
 static void e_var(buf_t *b, uint16_t u) { put8(b, 0x02); put16(b, u); }
 static void e_addr(buf_t *b, uint16_t u){ put8(b, 0x04); put16(b, u); }
 static void e_store(buf_t *b)           { put8(b, 0x08); }
+static void e_call(buf_t *b, uint16_t argc) { put8(b, 0x0C); put16(b, 0); put16(b, argc); }
 static void e_end(buf_t *b)             { put8(b, 0x00); }
 
 /* STMT (0x4C): assign var uid = val. */
@@ -263,6 +264,43 @@ static int test_script_call(void) {
     return 0;
 }
 
+/* Show/hide builtins (108/109) and status (68) over the object table. */
+static int test_showhide(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+
+    /* bind uid 0x10 -> res1 46 */
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x3B); put16(&b, 0x10); put16(&b, 0x802E); put16(&b, 0x8008);
+    put8(&b, 0); put8(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_objects(rt)[0].visible == true);
+
+    int32_t out = 0;
+    buf_t q; memset(&q, 0, sizeof q);          /* 68(46) */
+    e_imm(&q, 68); e_imm(&q, 46); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0); CHECK(out == 1);
+
+    memset(&q, 0, sizeof q);                   /* 108(0,0) hide all */
+    e_imm(&q, 108); e_imm(&q, 0); e_imm(&q, 0); e_call(&q, 2); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(jg_runtime_objects(rt)[0].visible == false);
+
+    memset(&q, 0, sizeof q);                   /* 68(46) -> 0 */
+    e_imm(&q, 68); e_imm(&q, 46); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0); CHECK(out == 0);
+
+    memset(&q, 0, sizeof q);                   /* 108(0,1) show all */
+    e_imm(&q, 108); e_imm(&q, 0); e_imm(&q, 1); e_call(&q, 2); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(jg_runtime_objects(rt)[0].visible == true);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Object binding (0x3B/0x3C) and create/destroy (0x02/0x03). */
 static int test_objects(void) {
     buf_t b; memset(&b, 0, sizeof b);
@@ -367,6 +405,7 @@ int main(void) {
     if (test_if_compare()) return 1;
     if (test_script_call()) return 1;
     if (test_objects()) return 1;
+    if (test_showhide()) return 1;
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;
     if (test_effect_forwarding()) return 1;

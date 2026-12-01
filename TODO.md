@@ -271,8 +271,10 @@ the quick status board. Dates are completion dates.
       event/timer handlers are still no-ops. Object binding (0x3B/0x3C) and
       create/destroy (0x02/0x03) now maintain a v1 object table (uid ->
       res1/res2/liveness; handle = res1 for now); JUNGMAIN builds 6 objects
-      across its call tree. Still open: descriptor banks, and the effect
-      builtins (sprite/audio/window/event/timer).
+      across its call tree. Hot effect builtins 108/109 (show/hide, S_072)
+      and 68 (status, S_063) now operate on the object table; 112 (A_025
+      play) is a no-op until the audio mixer lands. Still open: descriptor
+      banks, sprite blit pipeline, audio mixer, and the event/timer records.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets

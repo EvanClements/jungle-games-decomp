@@ -76,9 +76,16 @@ static void jg_runtime_bind(jg_runtime *rt, uint16_t uid, uint16_t res1,
     o->res2 = res2;
     o->flags = flags;
     o->alive = false;
+    o->visible = true;
     /* v1: the object handle is the resource index; a real sprite/audio object
        system will replace this with a proper handle allocation. */
     jg_runtime_var_set(rt, uid, (int16_t)res1);
+}
+
+static jg_object *object_by_handle(jg_runtime *rt, uint16_t handle) {
+    for (size_t i = 0; i < rt->object_count; i++)
+        if (rt->objects[i].res1 == handle) return &rt->objects[i];
+    return NULL;
 }
 
 static void jg_runtime_set_alive(jg_runtime *rt, uint16_t uid, bool alive) {
@@ -161,6 +168,31 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         return 0;
     case 130:                         /* set bool global 0x5A58 */
         jg_runtime_global_set(rt, 0x5A58, (argc && args[0] != 0) ? 1 : 0);
+        return 0;
+    case 68: {                        /* S_063: get object status (visible) */
+        if (argc < 1) return 0;
+        jg_object *o = object_by_handle(rt, (uint16_t)args[0]);
+        return o ? (o->visible ? 1 : 0) : 0;
+    }
+    case 108: {                       /* S_072: show/hide (uid, flag); 0 = all */
+        uint16_t uid = (argc >= 1) ? (uint16_t)args[0] : 0;
+        bool vis = (argc >= 2) ? args[1] != 0 : false;
+        if (uid == 0) {
+            for (size_t i = 0; i < rt->object_count; i++)
+                rt->objects[i].visible = vis;
+        } else {
+            jg_object *o = object_by_handle(rt, uid);
+            if (o) o->visible = vis;
+        }
+        return 0;
+    }
+    case 109: {                       /* paired with 108; v1: all objects */
+        bool vis = (argc >= 1) ? args[0] != 0 : false;
+        for (size_t i = 0; i < rt->object_count; i++)
+            rt->objects[i].visible = vis;
+        return 0;
+    }
+    case 112:                         /* A_025: audio play; not wired yet */
         return 0;
     default:
         return 0;                     /* return-only stubs and not-yet-wired */
