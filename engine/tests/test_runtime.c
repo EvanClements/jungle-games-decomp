@@ -328,6 +328,40 @@ static int test_objects(void) {
     return 0;
 }
 
+/* Sprite move (0x24 relative, 0x3F absolute). */
+static int test_sprite_move(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x3B); put16(&b, 0x10); put16(&b, 0x802E); put16(&b, 0x8008);
+    put8(&b, 0); put8(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    jg_runtime_var_set(rt, 0x20, 100);   /* dx */
+    jg_runtime_var_set(rt, 0x21, 50);    /* dy */
+    memset(&b, 0, sizeof b);
+    tag(&b, 0x24); put16(&b, 0x10); put16(&b, 0x20); put16(&b, 0x21);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_objects(rt)[0].x == 100);
+    CHECK(jg_runtime_objects(rt)[0].y == 50);
+
+    jg_runtime_var_set(rt, 0x22, 200);   /* new x */
+    jg_runtime_var_set(rt, 0x23, 300);   /* new y */
+    memset(&b, 0, sizeof b);
+    tag(&b, 0x3F); put16(&b, 0x10); put16(&b, 0x22); put16(&b, 0x23);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_objects(rt)[0].x == 200);
+    CHECK(jg_runtime_objects(rt)[0].y == 300);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Timer (0x13) and event (0x0C) tables. */
 static int test_timers_events(void) {
     buf_t b; memset(&b, 0, sizeof b);
@@ -500,6 +534,7 @@ int main(void) {
     if (test_objects()) return 1;
     if (test_showhide()) return 1;
     if (test_timers_events()) return 1;
+    if (test_sprite_move()) return 1;
     if (test_poll_timers()) return 1;
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;

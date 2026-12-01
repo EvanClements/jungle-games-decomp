@@ -58,3 +58,20 @@ offsets); it does not set the top-level rect directly.
 - v1 rendering should track `x,y` (LEFT/TOP) and `w,h` (RIGHT/BOTTOM) per
   object and update them from the S_* records the scripts actually emit
   (S_035/S_040/S_050/S_051 are imported by JUNGLE.EXE; S_033 is not).
+
+## Script-tag -> S_* mapping for movement (confirmed via JUNGLE.EXE xrefs)
+
+The move helper `FUN_1000_37ca` reads/writes the object's LEFT/TOP at word
+offsets 0/1 (+0x00/+0x02) and RIGHT/BOTTOM at 2/3 (+0x04/+0x06), then shifts
+the two prev-rect pairs by the same delta.
+
+- **tag 0x24 (36)** -> S_051 -> `FUN_1000_37ca(relative=1)`: relative move.
+  Record `{u16 tag, u16 uid, u16 dx, u16 dy}` (8 bytes).
+- **tag 0x3F (63)** -> S_038 -> `FUN_1000_37ca(relative=0)`: absolute move.
+  Record `{u16 tag, u16 uid, u16 x, u16 y}` (8 bytes).
+
+In both, `uid` is resolved to the object handle via the usual uid->value
+convention (var lookup or uid+0x7531), and `dx/dy` (or `x/y`) are resolved
+likewise, with the handle case wrapping to int16. The engine implements this
+in `jg_script_exec` (tags 0x24/0x3F) and `jg_runtime_var_get` now wraps
+handles to int16.

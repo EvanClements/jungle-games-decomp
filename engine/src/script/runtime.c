@@ -43,7 +43,7 @@ static int16_t rds16(const uint8_t *b, size_t p) {
 
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid) {
     jg_runtime *rt = ctx;
-    if (uid >= 0x159F) return (int32_t)uid + 0x7531;   /* object handle */
+    if (uid >= 0x159F) return (int16_t)(uid + 0x7531); /* handle, 16-bit wrap */
     if (uid >= 0x13FE) return rt->locals[rt->fp + (0x159E - uid)];
     return rt->vars[uid];
 }
@@ -465,6 +465,23 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             if (rt->ops.effect)
                 rt->ops.effect(rt->ops.ctx, tag, buf + pos, 4);
             pos += 4;
+            continue;
+        }
+        if (tag == 0x24 || tag == 0x3F) {                 /* sprite move: 8 bytes */
+            if (pos + 8 > len)
+                return fail(e, "script: sprite move truncated at %zu", pos);
+            int32_t handle = jg_runtime_var_get(rt, rd16(buf, pos + 2));
+            int32_t x = jg_runtime_var_get(rt, rd16(buf, pos + 4));
+            int32_t y = jg_runtime_var_get(rt, rd16(buf, pos + 6));
+            jg_object *obj = NULL;
+            for (size_t i = 0; i < rt->object_count; i++) {
+                if (rt->objects[i].res1 == (uint16_t)handle) { obj = &rt->objects[i]; break; }
+            }
+            if (obj) {
+                if (tag == 0x24) { obj->x += (int16_t)x; obj->y += (int16_t)y; } /* relative */
+                else             { obj->x  = (int16_t)x; obj->y  = (int16_t)y; } /* absolute */
+            }
+            pos += 8;
             continue;
         }
         if (tag == 0x13) {                                /* timer: 12 bytes */
