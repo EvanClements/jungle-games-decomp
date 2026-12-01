@@ -43,4 +43,8 @@ jg_status    jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e);
 size_t       jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h,
                              int pitch);
 
+/* Advance the scene clock to now_ms, fire expired timers, and run their bound
+   script functions. Returns the number of timer handlers that fired. */
+size_t       jg_scene_tick(jg_scene *s, uint32_t now_ms);
+
 #endif

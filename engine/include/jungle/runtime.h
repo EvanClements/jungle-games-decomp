@@ -89,6 +89,12 @@ const jg_timer   *jg_runtime_timers(const jg_runtime *rt);
 const jg_event_slot *jg_runtime_events(const jg_runtime *rt);
 void              jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms);
 
+/* Advance the clock to `now` and collect every expired timer's script-fn
+   handle into fns[0..max). One-shot timers (flags == 0) are removed;
+   periodic timers are re-armed for their delay. Returns the count collected. */
+size_t            jg_runtime_poll_timers(jg_runtime *rt, uint32_t now,
+                                          uint16_t *fns, size_t max);
+
 /* jg_expr_env callbacks (ctx is the jg_runtime*). */
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);
 void    jg_runtime_var_write_cb(void *ctx, uint16_t uid, int32_t val);

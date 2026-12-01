@@ -147,6 +147,28 @@ const jg_timer *jg_runtime_timers(const jg_runtime *rt) { return rt->timers; }
 const jg_event_slot *jg_runtime_events(const jg_runtime *rt) { return rt->events; }
 void jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms) { rt->now = now_ms; }
 
+size_t jg_runtime_poll_timers(jg_runtime *rt, uint32_t now, uint16_t *fns,
+                              size_t max) {
+    rt->now = now;
+    size_t out = 0;
+    size_t n = rt->timer_count;
+    for (size_t i = 0; i < n; i++) {
+        jg_timer *t = &rt->timers[i];
+        if ((int32_t)(now - t->deadline) < 0) continue;   /* not yet */
+        if (out < max && fns) fns[out] = t->val;
+        out++;
+        if (t->flags == 0) {
+            /* one-shot: remove by shifting the table */
+            for (size_t j = i; j + 1 < n; j++) rt->timers[j] = rt->timers[j + 1];
+            rt->timer_count--;
+            n--; i--;
+        } else {
+            t->deadline = now + t->delay;   /* periodic re-arm */
+        }
+    }
+    return out;
+}
+
 /* ---- script function calls ------------------------------------------ */
 
 static int32_t call_script_cb(void *ctx, uint16_t fn, const int32_t *args,

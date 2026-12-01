@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define MAX_TIMERS_HINT 20   /* matches the engine's timer table size */
+
 struct jg_scene {
     jg_container container;
     jg_runtime   *runtime;
@@ -126,6 +128,14 @@ jg_status jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e) {
     if (jg_container_resource(&s->container, index, &b, e) != JG_OK)
         return JG_ERR;
     return jg_script_exec(s->runtime, b.data, b.size, retval, e);
+}
+
+size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
+    uint16_t fns[MAX_TIMERS_HINT];
+    size_t n = jg_runtime_poll_timers(s->runtime, now_ms, fns, MAX_TIMERS_HINT);
+    for (size_t i = 0; i < n; i++)
+        scene_call_script(s, fns[i], NULL, 0);
+    return n;
 }
 
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {

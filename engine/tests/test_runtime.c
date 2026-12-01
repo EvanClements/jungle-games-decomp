@@ -360,6 +360,46 @@ static int test_timers_events(void) {
     return 0;
 }
 
+/* Timer polling (one-shot vs periodic). */
+static int test_poll_timers(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x13);               /* timer */
+    put16(&b, 5); put16(&b, 62); /* idx, fn */
+    put16(&b, 100); put16(&b, 0);/* delay = 100 literal */
+    put8(&b, 0); put8(&b, 0);    /* mode literal, flags 0 (one-shot) */
+    end(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_set_time(rt, 1000);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    uint16_t fns[4];
+    CHECK(jg_runtime_poll_timers(rt, 1050, fns, 4) == 0);   /* not yet */
+    CHECK(jg_runtime_poll_timers(rt, 1100, fns, 4) == 1);   /* fires */
+    CHECK(fns[0] == 62);
+    CHECK(jg_runtime_timer_count(rt) == 0);                  /* removed */
+
+    /* periodic: flags != 0 re-arms */
+    memset(&b, 0, sizeof b);
+    tag(&b, 0x13);
+    put16(&b, 5); put16(&b, 63);
+    put16(&b, 100); put16(&b, 0);
+    put8(&b, 0); put8(&b, 1);    /* periodic */
+    end(&b);
+    jg_runtime_set_time(rt, 1000);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_poll_timers(rt, 1100, fns, 4) == 1);
+    CHECK(fns[0] == 63);
+    CHECK(jg_runtime_timer_count(rt) == 1);                  /* still armed */
+    CHECK(jg_runtime_timers(rt)[0].deadline == 1200);
+    CHECK(jg_runtime_poll_timers(rt, 1200, fns, 4) == 1);    /* fires again */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Builtins through the runtime's expression environment. */
 static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out) {
     jg_error e;
@@ -439,6 +479,7 @@ int main(void) {
     if (test_objects()) return 1;
     if (test_showhide()) return 1;
     if (test_timers_events()) return 1;
+    if (test_poll_timers()) return 1;
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;
     if (test_effect_forwarding()) return 1;

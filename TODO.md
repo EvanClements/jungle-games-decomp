@@ -279,9 +279,12 @@ the quick status board. Dates are completion dates.
       sprite object (4,891 px) and the player (SDL3, dummy video) runs the
       present loop headlessly. Timer (0x13) and event-binding (0x0C) records
       now maintain the engine's timer/event tables (deadlines, 4-slot
-      entries); JUNGBUGD/HIPP populate the event table. Still open: the main
-      loop that checks timers/events/input and dispatches, real sprite
-      positions, descriptor banks, and the audio mixer.
+      entries); JUNGBUGD/HIPP populate the event table. Timer polling landed:
+      jg_runtime_poll_timers fires one-shot/periodic timers and
+      jg_scene_tick runs the bound script fns (timer.val = type-14 index,
+      matching the engine's 0xDF36 dispatch). Still open: input dispatch
+      through the event table, real sprite positions, descriptor banks, and
+      the audio mixer.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets
