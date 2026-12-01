@@ -75,3 +75,15 @@ convention (var lookup or uid+0x7531), and `dx/dy` (or `x/y`) are resolved
 likewise, with the handle case wrapping to int16. The engine implements this
 in `jg_script_exec` (tags 0x24/0x3F) and `jg_runtime_var_get` now wraps
 handles to int16.
+
+## Event table (tag 0x0C) = key -> handler dispatch
+
+Confirmed by histogramming tag 0x0C across the corpus: `idx` is a Windows
+**VK code** (ESC 27, space 32, enter 13, 1/2, B/M/D/H/P/S, numpad +-*,
+F1-F3, F11, ...). `val` is handle-encoded (`script_idx = (val + 0x7531) &
+0xFFFF`), i.e. `jg_runtime_var_get(val)`. The 5 selector bytes pick one of
+4 slots (A=0 all-zero, C=2 sel[0], B=1 sel[1], D=3 sel[4]) plus a flag
+(sel[2]/sel[3]). v1 maps slot 0 -> key-down and slot 1 -> key-up (best
+effort; the exact C/D semantics are still open). `jg_scene_dispatch_key`
+resolves the bound handler and runs it; verified on JUNGBUGD (F2 fires its
+handler, script-call count 57 -> 61).

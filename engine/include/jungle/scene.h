@@ -47,4 +47,10 @@ size_t       jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h,
    script functions. Returns the number of timer handlers that fired. */
 size_t       jg_scene_tick(jg_scene *s, uint32_t now_ms);
 
+/* Dispatch a key event through the 0x0C event table. vk is a Windows VK code;
+   slot 0 is the key-down handler and slot 1 the key-up handler (best-effort
+   mapping -- see findings). Runs the bound script function, if any. Returns
+   the number of handlers fired (0 or 1). */
+size_t       jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed);
+
 #endif

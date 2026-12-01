@@ -57,6 +57,23 @@ static int test_render(const char *dir) {
     return 0;
 }
 
+static int test_dispatch(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+
+    size_t before = jg_scene_script_calls(s);
+    CHECK(jg_scene_dispatch_key(s, 113, true) == 1);   /* F2 is bound */
+    CHECK(jg_scene_script_calls(s) > before);          /* handler ran */
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_slot3_inits(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -83,6 +100,7 @@ int main(void) {
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_render(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render ok\n");
+    if (test_dispatch(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch ok\n");
     return 0;
 }

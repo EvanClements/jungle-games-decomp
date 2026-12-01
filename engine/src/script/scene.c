@@ -138,6 +138,17 @@ size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
     return n;
 }
 
+size_t jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed) {
+    if (vk >= 256) return 0;
+    const jg_event_slot *ev = &jg_runtime_events(s->runtime)[vk];
+    uint16_t val = ev->slot[pressed ? 0 : 1];
+    if (val == 0) return 0;
+    int32_t fn = jg_runtime_var_get(s->runtime, val);   /* handle -> script idx */
+    if (fn < 0 || (uint32_t)fn >= s->container.index_count) return 0;
+    scene_call_script(s, (uint16_t)fn, NULL, 0);
+    return 1;
+}
+
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
     size_t drawn = 0;
     jg_runtime *rt = s->runtime;
