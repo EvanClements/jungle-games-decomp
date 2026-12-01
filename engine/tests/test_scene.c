@@ -99,6 +99,39 @@ static int test_audio_play(const char *dir) {
     return 0;
 }
 
+static int test_animate(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+
+    jg_object *objs = jg_runtime_objects_mut(jg_scene_runtime(s));
+    /* bind one object directly */
+    jg_runtime_var_set(jg_scene_runtime(s), 0x10, 46);
+    uint8_t b[64]; size_t n = 0;
+    put16(b, &n, 0x3B); put16(b, &n, 0x10); put16(b, &n, 0x802E);
+    put16(b, &n, 0x8008); put16(b, &n, 0);
+    put16(b, &n, 0x2C);
+    CHECK(jg_script_exec(jg_scene_runtime(s), b, n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_object_count(jg_scene_runtime(s)) >= 1);
+    objs = jg_runtime_objects_mut(jg_scene_runtime(s));
+    objs[0].due_a = 500;
+    objs[0].interval_a = 100;
+
+    CHECK(jg_scene_animate(s, 400) == 0);          /* not due yet */
+    CHECK(objs[0].frame == 0);
+    CHECK(jg_scene_animate(s, 500) == 1);          /* fires, re-arms */
+    CHECK(objs[0].frame == 1);
+    CHECK(objs[0].due_a == 600);
+    CHECK(jg_scene_animate(s, 600) == 1);          /* fires again */
+    CHECK(objs[0].frame == 2);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -144,6 +177,7 @@ int main(void) {
     if (test_render(dir)) return 1;
     if (test_dispatch(dir)) return 1;
     if (test_audio_play(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio ok\n");
+    if (test_animate(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate ok\n");
     return 0;
 }

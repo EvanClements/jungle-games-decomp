@@ -184,6 +184,28 @@ size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
     return n;
 }
 
+size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
+    size_t fired = 0;
+    jg_object *objs = jg_runtime_objects_mut(s->runtime);
+    size_t n = jg_runtime_object_count(s->runtime);
+    for (size_t i = 0; i < n; i++) {
+        jg_object *o = &objs[i];
+        if (!o->visible) continue;
+        if (o->due_a && (int32_t)(now_ms - o->due_a) >= 0) {
+            if (o->interval_a) o->due_a += o->interval_a;
+            else               o->due_a = 0;
+            o->frame++;
+            fired++;
+        }
+        if (o->due_b && (int32_t)(now_ms - o->due_b) >= 0) {
+            if (o->interval_b) o->due_b += o->interval_b;
+            else               o->due_b = 0;
+            fired++;
+        }
+    }
+    return fired;
+}
+
 size_t jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed) {
     if (vk >= 256) return 0;
     const jg_event_slot *ev = &jg_runtime_events(s->runtime)[vk];

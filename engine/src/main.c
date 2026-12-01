@@ -92,6 +92,7 @@ int main(int argc, char **argv) {
         }
         if (quit) break;
         jg_scene_tick(s, plat_ticks_ms());
+        jg_scene_animate(s, plat_ticks_ms());
         jg_scene_render(s, frame, w, h, bg.stride);
         plat_present(frame, bg.stride, &lut);
     }

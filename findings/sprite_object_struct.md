@@ -76,6 +76,40 @@ likewise, with the handle case wrapping to int16. The engine implements this
 in `jg_script_exec` (tags 0x24/0x3F) and `jg_runtime_var_get` now wraps
 handles to int16.
 
+## S_001 per-frame sprite animation (decompiled, not yet faithful)
+
+`S_001(ctx)` is the sprite system's per-frame update. It:
+1. increments a frame counter (ctx+0x882),
+2. walks the object list (ctx+0 / ctx+1),
+3. for each object, gates on `+0x34` (sub-part/type ptr), `+0x5B`, `+0x5C`,
+4. calls `FUN_1000_4b16(obj)` — a **17-case behavior dispatcher** keyed by
+   the object's type word at `*(+0x34)`:
+
+| type | behavior fn | notes |
+|---|---|---|
+| 1 | FUN_1000_35cc | |
+| 2 | FUN_1000_0d3c | |
+| 4 | FUN_1000_042a | |
+| 5 | FUN_1000_1868 | (S_051 checks `==5`; common) |
+| 7 | FUN_1000_41d6 | |
+| 8 | S_025 | stop/hide |
+| 9 | FUN_1000_3f34 | (S_051 checks `==9`) |
+| 10 | FUN_1000_4022 | |
+| 11 | FUN_1000_62c6 | |
+| 12 | FUN_1000_4324 | |
+| 17 | S_043 | |
+
+5. then `FUN_1000_6130` (callback at ctx+8/ctx+10) and `FUN_1000_45b2`
+   (redraw: resolves the current frame via `FUN_1000_4164`, blits it).
+
+The timers feeding this are S_036/S_041 (set intervals + due-times) and
+S_040/S_059 (set due-times), all internal to JUNGS01 (not script tags).
+
+**v1 engine status:** `jg_scene_animate` is a skeleton that re-arms due
+object timers and advances a frame counter; the per-type behavior bodies and
+the redraw/frame resolution are still to be ported. This is the remaining
+work for visible sprite animation.
+
 ## Event table (tag 0x0C) = key -> handler dispatch
 
 Confirmed by histogramming tag 0x0C across the corpus: `idx` is a Windows

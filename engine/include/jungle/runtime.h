@@ -33,6 +33,10 @@ typedef struct {
     uint8_t  flags;
     bool     alive;
     bool     visible;
+    /* sprite-animation timers (S_036/S_040/S_041/S_059 semantics) */
+    uint32_t due_a, due_b;   /* ms deadlines (0 = not armed) */
+    uint16_t interval_a, interval_b;
+    uint16_t frame;          /* current animation frame */
 } jg_object;
 
 typedef struct {
