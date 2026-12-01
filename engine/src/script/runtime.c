@@ -12,6 +12,8 @@
 #define GLOBAL_COUNT 0x10000u   /* one int32 per DS word address */
 #define MAX_STEPS    1000000u
 #define MAX_OBJECTS  256u
+#define MAX_TIMERS   20u
+#define EVENT_COUNT  256u
 
 struct jg_runtime {
     int32_t       *vars;      /* GLOBAL_VARS entries, uid-indexed */
@@ -19,10 +21,14 @@ struct jg_runtime {
     int32_t        fp;        /* index of local uid 0x159E's word */
     int32_t       *globals;   /* GLOBAL_COUNT entries, address-indexed */
     uint32_t       rng;
+    uint32_t       now;
     jg_runtime_ops ops;
     jg_expr_env    env;
     jg_object      objects[MAX_OBJECTS];
     size_t         object_count;
+    jg_timer       timers[MAX_TIMERS];
+    size_t         timer_count;
+    jg_event_slot  events[EVENT_COUNT];
 };
 
 static uint16_t rd16(const uint8_t *b, size_t p) {
@@ -100,6 +106,46 @@ static void jg_runtime_set_alive(jg_runtime *rt, uint16_t uid, bool alive) {
 size_t jg_runtime_object_count(const jg_runtime *rt) { return rt->object_count; }
 const jg_object *jg_runtime_objects(const jg_runtime *rt) { return rt->objects; }
 jg_object *jg_runtime_objects_mut(jg_runtime *rt) { return rt->objects; }
+
+/* ---- timers and events --------------------------------------------- */
+
+static void jg_runtime_set_timer(jg_runtime *rt, uint16_t idx, uint16_t val,
+                                 uint32_t delay, uint8_t flags) {
+    jg_timer *t = NULL;
+    for (size_t i = 0; i < rt->timer_count; i++) {
+        if (rt->timers[i].idx == idx) { t = &rt->timers[i]; break; }
+    }
+    if (!t) {
+        if (rt->timer_count >= MAX_TIMERS) return;
+        t = &rt->timers[rt->timer_count++];
+    }
+    t->idx = idx;
+    t->val = val;
+    t->delay = delay;
+    t->deadline = rt->now + delay;
+    t->flags = flags;
+}
+
+static void jg_runtime_set_event(jg_runtime *rt, uint16_t idx, uint16_t val,
+                                 const uint8_t *sel) {
+    if (idx >= EVENT_COUNT) return;
+    jg_event_slot *e = &rt->events[idx];
+    if (sel[2] != 0 || sel[3] != 0) {          /* record[8]/[9] -> flag byte */
+        e->flag = sel[3] ? 1 : 0;
+        return;
+    }
+    int slot = 0;                              /* record[6]/[7]/[10] -> slot */
+    if (sel[0] != 0)      slot = 2;
+    else if (sel[1] != 0) slot = 1;
+    else if (sel[4] != 0) slot = 3;
+    e->slot[slot] = val;
+    e->flag = 0;
+}
+
+size_t jg_runtime_timer_count(const jg_runtime *rt) { return rt->timer_count; }
+const jg_timer *jg_runtime_timers(const jg_runtime *rt) { return rt->timers; }
+const jg_event_slot *jg_runtime_events(const jg_runtime *rt) { return rt->events; }
+void jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms) { rt->now = now_ms; }
 
 /* ---- script function calls ------------------------------------------ */
 
@@ -386,6 +432,29 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             if (rt->ops.effect)
                 rt->ops.effect(rt->ops.ctx, tag, buf + pos, 4);
             pos += 4;
+            continue;
+        }
+        if (tag == 0x13) {                                /* timer: 12 bytes */
+            if (pos + 12 > len)
+                return fail(e, "script: timer truncated at %zu", pos);
+            uint16_t idx = rd16(buf, pos + 2);
+            uint16_t val = rd16(buf, pos + 4);
+            uint32_t delay;
+            if (buf[pos + 10] != 0) {                     /* resolve var uid */
+                delay = (uint32_t)(uint16_t)jg_runtime_var_get(rt, rd16(buf, pos + 6));
+            } else {                                      /* literal 32-bit */
+                delay = (uint32_t)rd16(buf, pos + 6) | ((uint32_t)rd16(buf, pos + 8) << 16);
+            }
+            jg_runtime_set_timer(rt, idx, val, delay, buf[pos + 11]);
+            pos += 12;
+            continue;
+        }
+        if (tag == 0x0C) {                                /* event bind: 12 bytes */
+            if (pos + 12 > len)
+                return fail(e, "script: event truncated at %zu", pos);
+            jg_runtime_set_event(rt, rd16(buf, pos + 2), rd16(buf, pos + 4),
+                                 buf + pos + 6);
+            pos += 12;
             continue;
         }
 

@@ -73,6 +73,22 @@ size_t         jg_runtime_object_count(const jg_runtime *rt);
 const jg_object *jg_runtime_objects(const jg_runtime *rt);
 jg_object      *jg_runtime_objects_mut(jg_runtime *rt);
 
+/* Timer table (tag 0x13) and event table (tag 0x0C). */
+typedef struct {
+    uint16_t idx;
+    uint16_t val;
+    uint32_t delay;
+    uint32_t deadline;
+    uint8_t  flags;
+} jg_timer;
+
+typedef struct { uint16_t slot[4]; uint8_t flag; } jg_event_slot;
+
+size_t            jg_runtime_timer_count(const jg_runtime *rt);
+const jg_timer   *jg_runtime_timers(const jg_runtime *rt);
+const jg_event_slot *jg_runtime_events(const jg_runtime *rt);
+void              jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms);
+
 /* jg_expr_env callbacks (ctx is the jg_runtime*). */
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);
 void    jg_runtime_var_write_cb(void *ctx, uint16_t uid, int32_t val);

@@ -328,6 +328,38 @@ static int test_objects(void) {
     return 0;
 }
 
+/* Timer (0x13) and event (0x0C) tables. */
+static int test_timers_events(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x13);               /* timer */
+    put16(&b, 5);                /* idx */
+    put16(&b, 99);               /* val */
+    put16(&b, 1000); put16(&b, 0); /* delay = 1000 (literal) */
+    put8(&b, 0); put8(&b, 0);    /* mode=literal, flags */
+    tag(&b, 0x0C);               /* event bind */
+    put16(&b, 3);                /* idx */
+    put16(&b, 42);               /* val */
+    put8(&b, 0); put8(&b, 0); put8(&b, 0); put8(&b, 0); put8(&b, 0); /* slot A */
+    end(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_set_time(rt, 5000);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    CHECK(jg_runtime_timer_count(rt) == 1);
+    const jg_timer *t = jg_runtime_timers(rt);
+    CHECK(t[0].idx == 5 && t[0].val == 99 && t[0].delay == 1000);
+    CHECK(t[0].deadline == 6000);
+
+    const jg_event_slot *ev = jg_runtime_events(rt);
+    CHECK(ev[3].slot[0] == 42 && ev[3].flag == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Builtins through the runtime's expression environment. */
 static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out) {
     jg_error e;
@@ -406,6 +438,7 @@ int main(void) {
     if (test_script_call()) return 1;
     if (test_objects()) return 1;
     if (test_showhide()) return 1;
+    if (test_timers_events()) return 1;
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;
     if (test_effect_forwarding()) return 1;

@@ -277,8 +277,11 @@ the quick status board. Dates are completion dates.
       jg_scene_render composites visible type-1 objects (hot-spot at 0,0 for
       now) over the scatter backdrop; JUNGMAIN renders its backdrop + 1
       sprite object (4,891 px) and the player (SDL3, dummy video) runs the
-      present loop headlessly. Still open: real sprite positions, descriptor
-      banks, audio mixer, and the event/timer records.
+      present loop headlessly. Timer (0x13) and event-binding (0x0C) records
+      now maintain the engine's timer/event tables (deadlines, 4-slot
+      entries); JUNGBUGD/HIPP populate the event table. Still open: the main
+      loop that checks timers/events/input and dispatches, real sprite
+      positions, descriptor banks, and the audio mixer.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets
