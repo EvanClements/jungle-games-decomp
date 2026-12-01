@@ -20,6 +20,18 @@
 
 typedef struct jg_runtime jg_runtime;
 
+/* v1 object model: what tag 0x3B/0x3C (bind) and 0x02/0x03 (create/destroy)
+   maintain. A real sprite/audio object system will grow out of this; for now
+   it records the uid -> resource binding and liveness so scripts can be
+   stepped and observed. */
+typedef struct {
+    uint16_t uid;
+    uint16_t res1;   /* resource index (0x8000 flag cleared) */
+    uint16_t res2;
+    uint8_t  flags;
+    bool     alive;
+} jg_object;
+
 typedef struct {
     /* Called for every non-control record that is executed. `rec` points at
        the full record (tag word + payload). May be NULL. */
@@ -52,6 +64,10 @@ void        jg_runtime_destroy(jg_runtime *rt);
    as uid + 0x7531 (read-only; writes are ignored). */
 void    jg_runtime_var_set(jg_runtime *rt, uint16_t uid, int32_t val);
 int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid);
+
+/* Object table accessors (bind/create/destroy records). */
+size_t         jg_runtime_object_count(const jg_runtime *rt);
+const jg_object *jg_runtime_objects(const jg_runtime *rt);
 
 /* jg_expr_env callbacks (ctx is the jg_runtime*). */
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);

@@ -11,6 +11,7 @@
 #define LOCALS_CAP   (LOCAL_RANGE * (MAX_FRAMES + 1))
 #define GLOBAL_COUNT 0x10000u   /* one int32 per DS word address */
 #define MAX_STEPS    1000000u
+#define MAX_OBJECTS  256u
 
 struct jg_runtime {
     int32_t       *vars;      /* GLOBAL_VARS entries, uid-indexed */
@@ -20,6 +21,8 @@ struct jg_runtime {
     uint32_t       rng;
     jg_runtime_ops ops;
     jg_expr_env    env;
+    jg_object      objects[MAX_OBJECTS];
+    size_t         object_count;
 };
 
 static uint16_t rd16(const uint8_t *b, size_t p) {
@@ -55,6 +58,37 @@ void jg_runtime_var_set(jg_runtime *rt, uint16_t uid, int32_t val) {
 int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid) {
     return jg_runtime_var_read_cb((void *)rt, uid);
 }
+
+/* ---- object table ---------------------------------------------------- */
+
+static void jg_runtime_bind(jg_runtime *rt, uint16_t uid, uint16_t res1,
+                            uint16_t res2, uint8_t flags) {
+    jg_object *o = NULL;
+    for (size_t i = 0; i < rt->object_count; i++) {
+        if (rt->objects[i].uid == uid) { o = &rt->objects[i]; break; }
+    }
+    if (!o) {
+        if (rt->object_count >= MAX_OBJECTS) return;
+        o = &rt->objects[rt->object_count++];
+    }
+    o->uid = uid;
+    o->res1 = res1;
+    o->res2 = res2;
+    o->flags = flags;
+    o->alive = false;
+    /* v1: the object handle is the resource index; a real sprite/audio object
+       system will replace this with a proper handle allocation. */
+    jg_runtime_var_set(rt, uid, (int16_t)res1);
+}
+
+static void jg_runtime_set_alive(jg_runtime *rt, uint16_t uid, bool alive) {
+    for (size_t i = 0; i < rt->object_count; i++) {
+        if (rt->objects[i].uid == uid) { rt->objects[i].alive = alive; return; }
+    }
+}
+
+size_t jg_runtime_object_count(const jg_runtime *rt) { return rt->object_count; }
+const jg_object *jg_runtime_objects(const jg_runtime *rt) { return rt->objects; }
 
 /* ---- script function calls ------------------------------------------ */
 
@@ -294,6 +328,30 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
 
         if (tag == 0x2C) break;                          /* END */
         if (tag == 0x00) break;                          /* end-of-block (v1) */
+
+        if (tag == 0x3B || tag == 0x3C) {                 /* bind-res: 10 bytes */
+            if (pos + 10 > len)
+                return fail(e, "script: bind truncated at %zu", pos);
+            uint16_t uid  = rd16(buf, pos + 2);
+            uint16_t res1 = rd16(buf, pos + 4) & 0x7FFF;
+            uint16_t res2 = rd16(buf, pos + 6) & 0x7FFF;
+            uint8_t  flags = buf[pos + 8];
+            jg_runtime_bind(rt, uid, res1, res2, flags);
+            if (rt->ops.effect)
+                rt->ops.effect(rt->ops.ctx, tag, buf + pos, 10);
+            pos += 10;
+            continue;
+        }
+        if (tag == 0x02 || tag == 0x03) {                 /* create/destroy: 4 bytes */
+            if (pos + 4 > len)
+                return fail(e, "script: create/destroy truncated at %zu", pos);
+            uint16_t uid = rd16(buf, pos + 2);
+            jg_runtime_set_alive(rt, uid, tag == 0x02);
+            if (rt->ops.effect)
+                rt->ops.effect(rt->ops.ctx, tag, buf + pos, 4);
+            pos += 4;
+            continue;
+        }
 
         /* Side-effect record: frame it, forward it, advance. */
         uint16_t size = jg_record_size_raw(buf, len, pos);

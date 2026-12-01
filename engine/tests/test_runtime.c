@@ -263,6 +263,33 @@ static int test_script_call(void) {
     return 0;
 }
 
+/* Object binding (0x3B/0x3C) and create/destroy (0x02/0x03). */
+static int test_objects(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x3B);               /* bind-res */
+    put16(&b, 0x10);             /* uid */
+    put16(&b, 0x802E);           /* res1 -> 46 */
+    put16(&b, 0x8008);           /* res2 -> 8 */
+    put8(&b, 0); put8(&b, 0);    /* flags */
+    tag(&b, 0x02);               /* create */
+    put16(&b, 0x10);             /* uid */
+    end(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    CHECK(jg_runtime_var_get(rt, 0x10) == 46);   /* v1: handle = res1 */
+    CHECK(jg_runtime_object_count(rt) == 1);
+    const jg_object *o = jg_runtime_objects(rt);
+    CHECK(o[0].uid == 0x10 && o[0].res1 == 46 && o[0].res2 == 8);
+    CHECK(o[0].alive == true);                   /* 0x02 created it */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Builtins through the runtime's expression environment. */
 static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out) {
     jg_error e;
@@ -339,6 +366,7 @@ int main(void) {
     if (test_switch_default()) return 1;
     if (test_if_compare()) return 1;
     if (test_script_call()) return 1;
+    if (test_objects()) return 1;
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;
     if (test_effect_forwarding()) return 1;

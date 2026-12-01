@@ -268,8 +268,11 @@ the quick status board. Dates are completion dates.
       engine: JUNGMAIN's main script now executes its call tree (26 calls;
       resource 62 sets v0001=63). 12/13 scenes boot their main script
       end-to-end; JUNGBURP enters its game loop and spins (expected — the
-      event/timer handlers are still no-ops). Still open: descriptor banks,
-      and the effect builtins (sprite/audio/window/event).
+      event/timer handlers are still no-ops. Object binding (0x3B/0x3C) and
+      create/destroy (0x02/0x03) now maintain a v1 object table (uid ->
+      res1/res2/liveness; handle = res1 for now); JUNGMAIN builds 6 objects
+      across its call tree. Still open: descriptor banks, and the effect
+      builtins (sprite/audio/window/event/timer).
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets
