@@ -36,4 +36,11 @@ bool         jg_scene_find_script(const jg_scene *s, uint32_t slot5_off,
    retval may be NULL. */
 jg_status    jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e);
 
+/* Render every visible sprite object into an indexed frame buffer of w x h
+   (row pitch = `pitch`). Transparent pixels (index 0) are left untouched.
+   Returns the number of sprites drawn. Positions are the v1 defaults
+   (hot-spot at 0,0) until the sprite-position records are wired. */
+size_t       jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h,
+                             int pitch);
+
 #endif

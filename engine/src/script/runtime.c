@@ -74,6 +74,9 @@ static void jg_runtime_bind(jg_runtime *rt, uint16_t uid, uint16_t res1,
     o->uid = uid;
     o->res1 = res1;
     o->res2 = res2;
+    o->res1_type = -1;
+    o->x = 0;
+    o->y = 0;
     o->flags = flags;
     o->alive = false;
     o->visible = true;
@@ -96,6 +99,7 @@ static void jg_runtime_set_alive(jg_runtime *rt, uint16_t uid, bool alive) {
 
 size_t jg_runtime_object_count(const jg_runtime *rt) { return rt->object_count; }
 const jg_object *jg_runtime_objects(const jg_runtime *rt) { return rt->objects; }
+jg_object *jg_runtime_objects_mut(jg_runtime *rt) { return rt->objects; }
 
 /* ---- script function calls ------------------------------------------ */
 

@@ -1,4 +1,5 @@
 #include "jungle/scene.h"
+#include "jungle/sprite.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,6 +29,21 @@ static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
     jg_script_exec(s->runtime, b.data, b.size, NULL, &e);   /* sets DS:0x40AE */
 }
 
+/* Enrich bound objects with the container type of their res1 resource. */
+static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
+                         uint16_t len) {
+    jg_scene *s = ctx;
+    if ((tag != 0x3B && tag != 0x3C) || len < 10) return;
+    uint16_t uid  = rd16(rec + 2);
+    uint16_t res1 = rd16(rec + 4) & 0x7FFF;
+    int16_t type = (res1 < s->container.index_count)
+                 ? (int16_t)s->container.index[res1].type : -1;
+    jg_object *objs = jg_runtime_objects_mut(s->runtime);
+    for (size_t i = 0; i < jg_runtime_object_count(s->runtime); i++) {
+        if (objs[i].uid == uid) { objs[i].res1_type = type; return; }
+    }
+}
+
 jg_scene *jg_scene_open(const char *path, jg_error *e) {
     jg_scene *s = calloc(1, sizeof *s);
     if (!s) { jg_error_set(e, "scene: out of memory"); return NULL; }
@@ -39,9 +55,10 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
 
     jg_runtime_ops ops;
     memset(&ops, 0, sizeof ops);
-    /* Script calls resolve against the container; sprite/audio/window effect
-       records are still no-ops until the player wires them up. */
+    /* Script calls resolve against the container; bind records enrich the
+       object table with resource types. */
     ops.call_script = scene_call_script;
+    ops.effect = scene_effect;
     ops.ctx = s;
 
     s->runtime = jg_runtime_create(&ops);
@@ -109,4 +126,51 @@ jg_status jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e) {
     if (jg_container_resource(&s->container, index, &b, e) != JG_OK)
         return JG_ERR;
     return jg_script_exec(s->runtime, b.data, b.size, retval, e);
+}
+
+size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
+    size_t drawn = 0;
+    jg_runtime *rt = s->runtime;
+    const jg_object *objs = jg_runtime_objects(rt);
+    size_t n = jg_runtime_object_count(rt);
+
+    for (size_t i = 0; i < n; i++) {
+        if (!objs[i].visible) continue;
+        if (objs[i].res1_type != 1) continue;    /* only sprites for now */
+        if (objs[i].res1 >= s->container.index_count) continue;
+
+        jg_blob res;
+        jg_error e;
+        if (jg_container_resource(&s->container, objs[i].res1, &res, &e) != JG_OK)
+            continue;
+
+        jg_sprite_hdr hdr;
+        if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) continue;
+        size_t want = (size_t)hdr.stride * hdr.count;
+        uint8_t *px = malloc(want);
+        if (!px) continue;
+        if (jg_sprite_decode(&res, px, want, &hdr, &e) != JG_OK) {
+            free(px);
+            continue;
+        }
+
+        int dx = (int)objs[i].x - hdr.hot_x;
+        int dy = (int)objs[i].y - hdr.hot_y;
+        for (int row = 0; row < hdr.count; row++) {
+            int fy = dy + row;
+            if (fy < 0 || fy >= h) continue;
+            const uint8_t *src = px + (size_t)row * hdr.stride;
+            uint8_t *dst = frame + (size_t)fy * pitch;
+            for (int col = 0; col < hdr.width; col++) {
+                uint8_t p = src[col];
+                if (p == 0) continue;            /* transparent */
+                int fx = dx + col;
+                if (fx < 0 || fx >= w) continue;
+                dst[fx] = p;
+            }
+        }
+        free(px);
+        drawn++;
+    }
+    return drawn;
 }

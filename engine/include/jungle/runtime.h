@@ -26,8 +26,10 @@ typedef struct jg_runtime jg_runtime;
    stepped and observed. */
 typedef struct {
     uint16_t uid;
-    uint16_t res1;   /* resource index (0x8000 flag cleared) = v1 handle */
+    uint16_t res1;      /* resource index (0x8000 flag cleared) = v1 handle */
     uint16_t res2;
+    int16_t  res1_type; /* container resource type of res1 (-1 = unknown) */
+    int16_t  x, y;      /* screen position (hot-spot aligned) */
     uint8_t  flags;
     bool     alive;
     bool     visible;
@@ -69,6 +71,7 @@ int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid);
 /* Object table accessors (bind/create/destroy records). */
 size_t         jg_runtime_object_count(const jg_runtime *rt);
 const jg_object *jg_runtime_objects(const jg_runtime *rt);
+jg_object      *jg_runtime_objects_mut(jg_runtime *rt);
 
 /* jg_expr_env callbacks (ctx is the jg_runtime*). */
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);

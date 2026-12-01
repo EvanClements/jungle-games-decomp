@@ -33,6 +33,30 @@ static int test_jungmain(const char *dir) {
     return 0;
 }
 
+static int test_render(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+
+    int w = 640, h = 480;
+    uint8_t *frame = calloc((size_t)w * h, 1);
+    CHECK(frame != NULL);
+    size_t drawn = jg_scene_render(s, frame, w, h, w);
+    CHECK(drawn >= 1);              /* JUNGMAIN binds one sprite object */
+
+    size_t nonz = 0;
+    for (int i = 0; i < w * h; i++) if (frame[i]) nonz++;
+    CHECK(nonz > 0);                /* and it actually blits pixels */
+
+    free(frame);
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_slot3_inits(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -58,6 +82,7 @@ int main(void) {
 
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
-    printf("scene: main script + slot-3 inits ok\n");
+    if (test_render(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render ok\n");
     return 0;
 }

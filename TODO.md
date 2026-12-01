@@ -273,8 +273,12 @@ the quick status board. Dates are completion dates.
       res1/res2/liveness; handle = res1 for now); JUNGMAIN builds 6 objects
       across its call tree. Hot effect builtins 108/109 (show/hide, S_072)
       and 68 (status, S_063) now operate on the object table; 112 (A_025
-      play) is a no-op until the audio mixer lands. Still open: descriptor
-      banks, sprite blit pipeline, audio mixer, and the event/timer records.
+      play) is a no-op until the audio mixer lands. Sprite blit v1 landed:
+      jg_scene_render composites visible type-1 objects (hot-spot at 0,0 for
+      now) over the scatter backdrop; JUNGMAIN renders its backdrop + 1
+      sprite object (4,891 px) and the player (SDL3, dummy video) runs the
+      present loop headlessly. Still open: real sprite positions, descriptor
+      banks, audio mixer, and the event/timer records.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets
