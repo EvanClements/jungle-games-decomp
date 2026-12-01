@@ -23,6 +23,12 @@ static int test_jungmain(const char *dir) {
     CHECK(jg_runtime_var_get(rt, 0x13A7) == 1);
     CHECK(jg_runtime_var_get(rt, 0x138A) == 1);
 
+    /* Script-function calls now resolve: the main script calls resource 62
+       and 55 (fn handle = resource index). Resource 62 sets v0001 = 63, so
+       its presence proves the call chain executed the callee bodies. */
+    CHECK(jg_scene_script_calls(s) >= 2);
+    CHECK(jg_runtime_var_get(rt, 0x0001) == 63);
+
     jg_scene_close(s);
     return 0;
 }

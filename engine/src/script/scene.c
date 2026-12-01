@@ -5,10 +5,27 @@
 struct jg_scene {
     jg_container container;
     jg_runtime   *runtime;
+    size_t        script_calls;
 };
 
 static uint16_t rd16(const uint8_t *p) {
     return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+/* Script-function call: the fn handle is the 0-based resource index in the
+   container's index table. Type-14 resources are script sub-streams. */
+static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
+                              uint16_t argc) {
+    jg_scene *s = ctx;
+    (void)args; (void)argc;
+    if (fn >= s->container.index_count) return;
+    if (s->container.index[fn].type != 14) return;
+
+    jg_blob b;
+    jg_error e;
+    if (jg_container_resource(&s->container, fn, &b, &e) != JG_OK) return;
+    s->script_calls++;
+    jg_script_exec(s->runtime, b.data, b.size, NULL, &e);   /* sets DS:0x40AE */
 }
 
 jg_scene *jg_scene_open(const char *path, jg_error *e) {
@@ -22,9 +39,10 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
 
     jg_runtime_ops ops;
     memset(&ops, 0, sizeof ops);
-    /* No ops for now: the interpreter runs control flow, variable writes and
-       builtins; effect records (sprite/audio/window) and script calls are
-       no-ops until the player wires them up. */
+    /* Script calls resolve against the container; sprite/audio/window effect
+       records are still no-ops until the player wires them up. */
+    ops.call_script = scene_call_script;
+    ops.ctx = s;
 
     s->runtime = jg_runtime_create(&ops);
     if (!s->runtime) {
@@ -50,6 +68,7 @@ void jg_scene_close(jg_scene *s) {
 
 jg_container *jg_scene_container(jg_scene *s) { return &s->container; }
 jg_runtime  *jg_scene_runtime(jg_scene *s)  { return s->runtime; }
+size_t       jg_scene_script_calls(const jg_scene *s) { return s->script_calls; }
 
 jg_status jg_scene_load_inits(jg_scene *s, jg_error *e) {
     uint32_t off = s->container.slot_off[3];

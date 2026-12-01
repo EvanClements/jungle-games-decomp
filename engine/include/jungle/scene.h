@@ -21,6 +21,9 @@ void         jg_scene_close(jg_scene *s);
 jg_container *jg_scene_container(jg_scene *s);
 jg_runtime  *jg_scene_runtime(jg_scene *s);
 
+/* Number of script-function calls (expr token 0x0D) executed so far. */
+size_t       jg_scene_script_calls(const jg_scene *s);
+
 /* Load slot 3 {u16 uid, u16 init} pairs into the runtime variable store.
    Idempotent; a scene with an empty slot 3 simply loads nothing. */
 jg_status    jg_scene_load_inits(jg_scene *s, jg_error *e);

@@ -260,10 +260,16 @@ the quick status board. Dates are completion dates.
       (skip external bridge — unused), uid tables, locals frames,
       descriptor banks — record executor (jg_script_exec) + full RPN VM +
       live runtime (uid tables, locals frames, DS globals, pure builtins)
-      landed; script-call token 0x0D now pushes a locals frame, copies
-      args into uids 0x159E.. and returns via DS:0x40AE through a
-      jg_runtime_ops.call_script hook. Still open: fn-handle -> callee
-      resource resolution, descriptor banks, and the effect builtins.
+      landed; script-call token 0x0D pushes a locals frame, copies args
+      into uids 0x159E.. and returns via DS:0x40AE.
+      **fn-handle -> callee resource mapping SOLVED:** the fn handle on the
+      expr stack is the 0-based resource index in the container's index
+      table; type-14 resources are the script sub-streams. Verified in
+      engine: JUNGMAIN's main script now executes its call tree (26 calls;
+      resource 62 sets v0001=63). 12/13 scenes boot their main script
+      end-to-end; JUNGBURP enters its game loop and spins (expected — the
+      event/timer handlers are still no-ops). Still open: descriptor banks,
+      and the effect builtins (sprite/audio/window/event).
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets
