@@ -57,6 +57,48 @@ static int test_render(const char *dir) {
     return 0;
 }
 
+static int audio_plays = 0;
+static void audio_cb(void *ctx, const int16_t *pcm, size_t bytes) {
+    (void)ctx; (void)pcm; (void)bytes;
+    audio_plays++;
+}
+
+static void put16(uint8_t *p, size_t *n, uint16_t v) {
+    p[(*n)++] = v & 0xFF; p[(*n)++] = v >> 8;
+}
+
+static int test_audio_play(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    audio_plays = 0;
+    jg_scene_set_audio_play(s, audio_cb, NULL);
+
+    /* tag 0x08 -> active audio = resource 208 (handle 0x8b9f), then
+       builtin 112(1) -> play it. */
+    uint8_t b[256]; size_t n = 0;
+    put16(b, &n, 0x08); put16(b, &n, 0x8b9f);
+    for (int i = 0; i < 12; i++) put16(b, &n, 0);
+    size_t stmt = n;
+    put16(b, &n, 0x4C); put16(b, &n, 0);
+    b[n++] = 0x01; put16(b, &n, 112);
+    b[n++] = 0x01; put16(b, &n, 1);
+    b[n++] = 0x0C; put16(b, &n, 0); put16(b, &n, 1);
+    b[n++] = 0x00;
+    b[stmt + 2] = (uint8_t)((n - stmt) & 0xFF);
+    b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
+    put16(b, &n, 0x2C);
+
+    CHECK(jg_script_exec(jg_scene_runtime(s), b, n, NULL, &e) == JG_OK);
+    CHECK(audio_plays == 1);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -101,6 +143,7 @@ int main(void) {
     if (test_slot3_inits(dir)) return 1;
     if (test_render(dir)) return 1;
     if (test_dispatch(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch ok\n");
+    if (test_audio_play(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio ok\n");
     return 0;
 }

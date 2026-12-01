@@ -15,6 +15,12 @@
 
 typedef struct jg_scene jg_scene;
 
+typedef void (*jg_audio_play_cb)(void *ctx, const int16_t *pcm, size_t bytes);
+
+/* Set the sink for builtin 112 (A_025 play). The scene decodes the active
+   type-7 resource and hands 16-bit PCM to this callback. May be NULL. */
+void jg_scene_set_audio_play(jg_scene *s, jg_audio_play_cb cb, void *ctx);
+
 jg_scene    *jg_scene_open(const char *path, jg_error *e);
 void         jg_scene_close(jg_scene *s);
 

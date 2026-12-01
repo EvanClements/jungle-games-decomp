@@ -294,8 +294,10 @@ the quick status board. Dates are completion dates.
       decoder landed in engine/src/res/audio.c (byte-exact vs audio7l.py;
       verified on JUNGBUGD res 203, 136,960 B PCM). SDL audio playback device
       landed (plat_audio_init/play/quit via SDL_OpenAudioDeviceStream; smoke
-      test decodes + plays + drains cleanly). Still open: the channel model so
-      builtin 112 (A_025) queues a decoded sound to the mixer.
+      test decodes + plays + drains cleanly). Builtin 112 (A_025) is wired:
+      tag 0x08 sets the active type-7 resource (handle-encoded uid), and 112
+      decodes it and hands PCM to jg_scene_set_audio_play (the player forwards
+      to the SDL stream). Verified end-to-end on JUNGBUGD res 208.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets

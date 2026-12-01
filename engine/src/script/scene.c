@@ -1,4 +1,5 @@
 #include "jungle/scene.h"
+#include "jungle/audio.h"
 #include "jungle/sprite.h"
 #include <stdlib.h>
 #include <string.h>
@@ -6,9 +7,12 @@
 #define MAX_TIMERS_HINT 20   /* matches the engine's timer table size */
 
 struct jg_scene {
-    jg_container container;
-    jg_runtime   *runtime;
-    size_t        script_calls;
+    jg_container   container;
+    jg_runtime     *runtime;
+    size_t          script_calls;
+    int32_t         active_audio;   /* type-7 resource index, or -1 */
+    jg_audio_play_cb play_cb;
+    void           *play_ctx;
 };
 
 static uint16_t rd16(const uint8_t *p) {
@@ -31,10 +35,22 @@ static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
     jg_script_exec(s->runtime, b.data, b.size, NULL, &e);   /* sets DS:0x40AE */
 }
 
-/* Enrich bound objects with the container type of their res1 resource. */
+/* Enrich bound objects with the container type of their res1 resource, and
+   track the active audio channel (tag 0x08 -> A_029). */
 static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
                          uint16_t len) {
     jg_scene *s = ctx;
+    if (tag == 0x08 && len >= 4) {
+        /* word[1] is a uid that resolves (via the handle convention) to a
+           type-7 resource index; other values clear the channel. */
+        int32_t val = jg_runtime_var_get(s->runtime, rd16(rec + 2));
+        if (val >= 0 && (size_t)val < s->container.index_count &&
+            s->container.index[val].type == 7)
+            s->active_audio = val;
+        else
+            s->active_audio = -1;
+        return;
+    }
     if ((tag != 0x3B && tag != 0x3C) || len < 10) return;
     uint16_t uid  = rd16(rec + 2);
     uint16_t res1 = rd16(rec + 4) & 0x7FFF;
@@ -46,6 +62,28 @@ static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
     }
 }
 
+/* Builtin 112 (A_025 play): decode the active type-7 resource and hand PCM
+   to the audio sink. */
+static bool scene_builtin(void *ctx, uint16_t fn, const int32_t *args,
+                          uint16_t argc, int32_t *out) {
+    jg_scene *s = ctx;
+    *out = 0;
+    if (fn != 112) return false;
+    if (argc < 1 || args[0] == 0 || s->active_audio < 0) return true;
+
+    jg_blob res;
+    jg_audio_hdr h;
+    int16_t *pcm = NULL;
+    size_t pcm_len = 0;
+    jg_error e;
+    if (jg_container_resource(&s->container, (size_t)s->active_audio, &res, &e) == JG_OK &&
+        jg_audio_decode(&res, &pcm, &pcm_len, &h, &e) == JG_OK) {
+        if (s->play_cb) s->play_cb(s->play_ctx, pcm, pcm_len);
+        free(pcm);
+    }
+    return true;
+}
+
 jg_scene *jg_scene_open(const char *path, jg_error *e) {
     jg_scene *s = calloc(1, sizeof *s);
     if (!s) { jg_error_set(e, "scene: out of memory"); return NULL; }
@@ -55,12 +93,15 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
         return NULL;
     }
 
+    s->active_audio = -1;
+
     jg_runtime_ops ops;
     memset(&ops, 0, sizeof ops);
     /* Script calls resolve against the container; bind records enrich the
-       object table with resource types. */
+       object table with resource types; builtin 112 plays audio. */
     ops.call_script = scene_call_script;
     ops.effect = scene_effect;
+    ops.builtin = scene_builtin;
     ops.ctx = s;
 
     s->runtime = jg_runtime_create(&ops);
@@ -88,6 +129,11 @@ void jg_scene_close(jg_scene *s) {
 jg_container *jg_scene_container(jg_scene *s) { return &s->container; }
 jg_runtime  *jg_scene_runtime(jg_scene *s)  { return s->runtime; }
 size_t       jg_scene_script_calls(const jg_scene *s) { return s->script_calls; }
+void         jg_scene_set_audio_play(jg_scene *s, jg_audio_play_cb cb,
+                                     void *ctx) {
+    s->play_cb = cb;
+    s->play_ctx = ctx;
+}
 
 jg_status jg_scene_load_inits(jg_scene *s, jg_error *e) {
     uint32_t off = s->container.slot_off[3];

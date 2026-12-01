@@ -6,6 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void audio_cb(void *ctx, const int16_t *pcm, size_t bytes) {
+    (void)ctx;
+    plat_audio_play(pcm, bytes);
+}
+
 /* Find the first flags==0x0000 (scatter) sprite: that is the scene backdrop. */
 static int find_background(jg_scene *s, size_t *index_out, jg_sprite_hdr *h) {
     jg_container *c = jg_scene_container(s);
@@ -72,7 +77,8 @@ int main(int argc, char **argv) {
         jg_scene_close(s);
         return 1;
     }
-    plat_audio_init();   /* best-effort; sound playback is wired later */
+    if (plat_audio_init())
+        jg_scene_set_audio_play(s, audio_cb, NULL);
 
     for (;;) {
         jg_event ev;
