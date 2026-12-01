@@ -17,6 +17,7 @@ add_library(jungle STATIC
   src/res/lzw.c
   src/res/rle.c
   src/res/palette.c
+  src/res/audio.c
   src/res/container.c
   src/res/sprite.c
   src/res/res.c
@@ -54,6 +55,8 @@ jg_add_test(test_expr)
 jg_add_test(test_runtime)
 jg_add_test(test_scene)
 set_tests_properties(test_scene PROPERTIES SKIP_RETURN_CODE 77)
+jg_add_test(test_audio)
+set_tests_properties(test_audio PROPERTIES SKIP_RETURN_CODE 77)
 jg_add_test(test_walk_corpus)
 set_tests_properties(test_walk_corpus PROPERTIES SKIP_RETURN_CODE 77)
 

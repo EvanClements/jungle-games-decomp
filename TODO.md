@@ -290,7 +290,11 @@ the quick status board. Dates are completion dates.
       joystick codes). SDL key events are now mapped to VK and fed into the
       runtime, and the player main loop polls input + ticks timers + renders
       each frame. Still open: the event-table (0x4ADB) reader, real sprite
-      positions, descriptor banks, and the audio mixer.
+      positions, descriptor banks, and the audio mixer. Type-7 IMA/DVI ADPCM
+      decoder landed in engine/src/res/audio.c (byte-exact vs audio7l.py;
+      verified on JUNGBUGD res 203, 136,960 B PCM). Still open: the SDL audio
+      playback device + channel model so builtin 112 (A_025) actually queues
+      a decoded sound.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets
