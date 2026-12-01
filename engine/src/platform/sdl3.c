@@ -32,12 +32,43 @@ void plat_present(const uint8_t *indices, int pitch, const jg_lut *lut) {
     SDL_RenderPresent(g_renderer);
 }
 
+/* Map the SDL keycode to the Windows VK codes the game scripts use. */
+static uint16_t sdl_to_vk(SDL_Keycode k) {
+    switch (k) {
+    case SDLK_LEFT:   return 0x25;
+    case SDLK_RIGHT:  return 0x27;
+    case SDLK_UP:     return 0x26;
+    case SDLK_DOWN:   return 0x28;
+    case SDLK_X:      return 0x58;
+    case SDLK_Z:      return 0x5A;
+    case SDLK_C:      return 0x43;
+    case SDLK_1:      return 0x31;
+    case SDLK_2:      return 0x32;
+    case SDLK_COMMA:  return 0xBC;
+    case SDLK_PERIOD: return 0xBE;
+    case SDLK_SLASH:  return 0xBF;
+    case SDLK_SPACE:  return 0x20;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER: return 0x0D;
+    default:          return 0;
+    }
+}
+
 bool plat_poll(jg_event *out) {
     SDL_Event ev;
     if (!SDL_PollEvent(&ev)) { out->kind = JG_EVENT_NONE; return false; }
     if (ev.type == SDL_EVENT_QUIT) { out->kind = JG_EVENT_QUIT; return true; }
-    if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE) {
-        out->kind = JG_EVENT_QUIT; return true;
+    if (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP) {
+        uint16_t vk = sdl_to_vk(ev.key.key);
+        if (ev.key.key == SDLK_ESCAPE && ev.type == SDL_EVENT_KEY_DOWN) {
+            out->kind = JG_EVENT_QUIT; return true;
+        }
+        if (vk != 0) {
+            out->kind = JG_EVENT_KEY;
+            out->key = vk;
+            out->pressed = (ev.type == SDL_EVENT_KEY_DOWN);
+            return true;
+        }
     }
     out->kind = JG_EVENT_NONE;
     return true;

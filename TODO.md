@@ -284,8 +284,12 @@ the quick status board. Dates are completion dates.
       jg_scene_tick runs the bound script fns (timer.val = type-14 index,
       matching the engine's 0xDF36 dispatch). Keyboard state + builtin 47
       (iskeydown) landed: jg_runtime_set_key feeds a 256-entry key table the
-      scripts read via iskeydown. Still open: wiring the SDL/Win32 input
-      events to the key table, the event-table (0x4ADB) reader, real sprite
+      scripts read via iskeydown. **Key-code scheme pinned: standard Windows
+      VK** (slot-3 defaults are 0x25/0x26/0x27/0x28 arrows, 0x58 X, 0x5A Z,
+      0x43 C, 0x31/0x32 1/2, 0xBC/0xBE ,/., 0xBF /, plus mouse 1/2/4 and
+      joystick codes). SDL key events are now mapped to VK and fed into the
+      runtime, and the player main loop polls input + ticks timers + renders
+      each frame. Still open: the event-table (0x4ADB) reader, real sprite
       positions, descriptor banks, and the audio mixer.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)

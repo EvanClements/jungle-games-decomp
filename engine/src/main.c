@@ -76,9 +76,14 @@ int main(int argc, char **argv) {
     for (;;) {
         jg_event ev;
         bool quit = false;
-        while (plat_poll(&ev))
+        while (plat_poll(&ev)) {
             if (ev.kind == JG_EVENT_QUIT) { quit = true; break; }
+            if (ev.kind == JG_EVENT_KEY)
+                jg_runtime_set_key(jg_scene_runtime(s), ev.key, ev.pressed);
+        }
         if (quit) break;
+        jg_scene_tick(s, plat_ticks_ms());
+        jg_scene_render(s, frame, w, h, bg.stride);
         plat_present(frame, bg.stride, &lut);
     }
 
