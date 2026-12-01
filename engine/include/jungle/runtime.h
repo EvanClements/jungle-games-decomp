@@ -95,6 +95,11 @@ void              jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms);
 size_t            jg_runtime_poll_timers(jg_runtime *rt, uint32_t now,
                                           uint16_t *fns, size_t max);
 
+/* Keyboard state (builtin 47 = iskeydown reads this). vk is the game's key
+   code (whatever the scripts pass); stored masked to 8 bits. */
+void              jg_runtime_set_key(jg_runtime *rt, uint16_t vk, bool pressed);
+bool              jg_runtime_key_down(const jg_runtime *rt, uint16_t vk);
+
 /* jg_expr_env callbacks (ctx is the jg_runtime*). */
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);
 void    jg_runtime_var_write_cb(void *ctx, uint16_t uid, int32_t val);

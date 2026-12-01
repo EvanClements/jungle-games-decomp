@@ -29,6 +29,7 @@ struct jg_runtime {
     jg_timer       timers[MAX_TIMERS];
     size_t         timer_count;
     jg_event_slot  events[EVENT_COUNT];
+    uint8_t        keys[256];
 };
 
 static uint16_t rd16(const uint8_t *b, size_t p) {
@@ -142,6 +143,14 @@ static void jg_runtime_set_event(jg_runtime *rt, uint16_t idx, uint16_t val,
     e->flag = 0;
 }
 
+void jg_runtime_set_key(jg_runtime *rt, uint16_t vk, bool pressed) {
+    rt->keys[vk & 0xFF] = pressed ? 1 : 0;
+}
+
+bool jg_runtime_key_down(const jg_runtime *rt, uint16_t vk) {
+    return rt->keys[vk & 0xFF] != 0;
+}
+
 size_t jg_runtime_timer_count(const jg_runtime *rt) { return rt->timer_count; }
 const jg_timer *jg_runtime_timers(const jg_runtime *rt) { return rt->timers; }
 const jg_event_slot *jg_runtime_events(const jg_runtime *rt) { return rt->events; }
@@ -218,6 +227,8 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         rt->rng = rt->rng * 1103515245u + 12345u;
         return lo + (int32_t)(((rt->rng >> 16) & 0x7FFFu) % span);
     }
+    case 47:                          /* iskeydown(vk) */
+        return (argc >= 1 && jg_runtime_key_down(rt, (uint16_t)args[0])) ? 1 : 0;
     case 98:                          /* abs(x) */
         return argc ? (args[0] < 0 ? -args[0] : args[0]) : 0;
     case 135:                         /* min(a,b) */

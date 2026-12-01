@@ -400,6 +400,27 @@ static int test_poll_timers(void) {
     return 0;
 }
 
+/* iskeydown (builtin 47) reads the runtime key state. */
+static int test_iskeydown(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, 47); e_imm(&b, 0x25); e_call(&b, 1); e_end(&b);
+
+    int32_t out = 0;
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 0);  /* not down */
+
+    jg_runtime_set_key(rt, 0x25, true);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 1);  /* down */
+
+    jg_runtime_set_key(rt, 0x25, false);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 0);  /* released */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Builtins through the runtime's expression environment. */
 static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out) {
     jg_error e;
@@ -482,6 +503,7 @@ int main(void) {
     if (test_poll_timers()) return 1;
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;
+    if (test_iskeydown()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");
     return 0;

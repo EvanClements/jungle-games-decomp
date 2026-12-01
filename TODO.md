@@ -282,9 +282,11 @@ the quick status board. Dates are completion dates.
       entries); JUNGBUGD/HIPP populate the event table. Timer polling landed:
       jg_runtime_poll_timers fires one-shot/periodic timers and
       jg_scene_tick runs the bound script fns (timer.val = type-14 index,
-      matching the engine's 0xDF36 dispatch). Still open: input dispatch
-      through the event table, real sprite positions, descriptor banks, and
-      the audio mixer.
+      matching the engine's 0xDF36 dispatch). Keyboard state + builtin 47
+      (iskeydown) landed: jg_runtime_set_key feeds a 256-entry key table the
+      scripts read via iskeydown. Still open: wiring the SDL/Win32 input
+      events to the key table, the event-table (0x4ADB) reader, real sprite
+      positions, descriptor banks, and the audio mixer.
 - [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
       blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
 - [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets
