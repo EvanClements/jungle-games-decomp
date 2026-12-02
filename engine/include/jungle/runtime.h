@@ -89,6 +89,11 @@ typedef struct {
     void (*call_script)(void *ctx, uint16_t fn, const int32_t *args,
                         uint16_t argc);
 
+    /* Resolve a uid to its container resource type (builtins 95/101/102 need
+       RESGETTYPE). Returns the resource type, or -1 if uid is unmapped. May
+       be NULL (then those builtins conservatively fail). */
+    int16_t (*res_type)(void *ctx, uint16_t uid);
+
     void *ctx;
 } jg_runtime_ops;
 

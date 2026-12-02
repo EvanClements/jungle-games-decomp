@@ -63,6 +63,15 @@ static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
     }
 }
 
+/* RESGETTYPE for builtins 95/101/102: map a uid through the variable store
+   (set by tag 0x3B bind) to its container resource type. */
+static int16_t scene_res_type(void *ctx, uint16_t uid) {
+    jg_scene *s = ctx;
+    int32_t res = jg_runtime_var_get(s->runtime, uid);
+    if (res < 0 || (size_t)res >= s->container.index_count) return -1;
+    return (int16_t)s->container.index[res].type;
+}
+
 /* Builtin 112 (A_025 play): decode the active type-7 resource and hand PCM
    to the audio sink. */
 static bool scene_builtin(void *ctx, uint16_t fn, const int32_t *args,
@@ -103,6 +112,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.call_script = scene_call_script;
     ops.effect = scene_effect;
     ops.builtin = scene_builtin;
+    ops.res_type = scene_res_type;
     ops.ctx = s;
 
     s->runtime = jg_runtime_create(&ops);

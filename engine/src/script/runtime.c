@@ -404,6 +404,36 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         }
         return 0;
     }
+    case 95: {                        /* set current type-15 object (0x14DC) */
+        if (argc < 1) return 0;
+        uint16_t handle = (uint16_t)args[0];
+        uint16_t uid = (uint16_t)(handle - 0x7531);
+        /* dispatch-check(uid, 15): the uid's resource must be type 15. */
+        if (rt->ops.res_type && rt->ops.res_type(rt->ops.ctx, uid) != 15)
+            return 0;
+        jg_runtime_global_set(rt, 0x14DC, (int16_t)uid);
+        return 1;
+    }
+    case 101: {                       /* create type-15 script object by uid */
+        if (argc < 1) return 0;
+        uint16_t handle = (uint16_t)args[0];
+        uint16_t uid = (uint16_t)(handle - 0x7531);
+        if (rt->ops.res_type && rt->ops.res_type(rt->ops.ctx, uid) != 15)
+            return 0;
+        jg_object *o = object_find_or_create_behavior(rt, handle);
+        return o ? (int16_t)handle : 0;
+    }
+    case 102: {                       /* destroy type-15 script object */
+        if (argc < 1) return 0;
+        uint16_t handle = (uint16_t)args[0];
+        jg_object *o = object_by_handle(rt, handle);
+        if (o) {
+            o->alive = false;
+            o->visible = false;
+            o->visual_dirty = true;
+        }
+        return o ? 1 : 0;
+    }
     case 112:                         /* A_025: audio play; not wired yet */
         return 0;
     default:

@@ -677,6 +677,55 @@ static int test_builtin_behavior_types(void) {
     return 0;
 }
 
+/* Builtins 95/101/102: type-15 object lifecycle (set-current/create/destroy),
+   gated by the RESGETTYPE res_type hook. */
+static int16_t res_type_cb(void *ctx, uint16_t uid) {
+    (void)ctx;
+    return uid == 0x166E ? 15 : -1;
+}
+
+static int test_builtin_type15_lifecycle(void) {
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = res_type_cb;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    buf_t b;
+
+    /* 101(handle 0x8B9F) -> create type-15 object, returns the handle. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 101); e_imm(&b, (int16_t)0x8B9F); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out == (int16_t)0x8B9F);
+    CHECK(jg_runtime_object_count(rt) == 1);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].uid == 0x166E && o[0].handle == 0x8B9F);
+    CHECK(o[0].res1_type == 15);
+
+    /* 95(handle) -> set current-object global 0x14DC = uid, return 1. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 95); e_imm(&b, (int16_t)0x8B9F); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out == 1);
+    CHECK(jg_runtime_global_get(rt, 0x14DC) == 0x166E);
+
+    /* 95 on a uid whose resource is not type 15 returns 0. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 95); e_imm(&b, (int16_t)(0x200 + 0x7531)); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out == 0);
+
+    /* 102(handle) -> destroy: hidden + dead. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 102); e_imm(&b, (int16_t)0x8B9F); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out == 1);
+    CHECK(o[0].visible == false && o[0].alive == false);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Effect records are forwarded to the hook; NOP (0x2D) is not. */
 typedef struct { uint16_t tags[8]; uint16_t lens[8]; int n; } effect_log;
 static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len) {
@@ -728,6 +777,7 @@ int main(void) {
     if (test_builtin_90_91()) return 1;
     if (test_object_timers()) return 1;
     if (test_builtin_behavior_types()) return 1;
+    if (test_builtin_type15_lifecycle()) return 1;
     if (test_iskeydown()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");
