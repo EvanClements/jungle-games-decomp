@@ -40,7 +40,12 @@ int main(void) {
     CHECK(jg_sprite_decode(&b, out, sizeof out, &h, &e) == JG_OK);
     CHECK(h.width == w && h.count == count && h.flags == 0x0000);
     CHECK(h.uid == 0x4321);
-    CHECK(memcmp(out, raw, 12) == 0);
+    /* scatter backgrounds are stored bottom-up; jg_sprite_decode flips them
+       to top-down, so the 3 rows (4 px each) arrive reversed. */
+    {
+        uint8_t expect[12] = { 18,19,20,21, 14,15,16,17, 10,11,12,13 };
+        CHECK(memcmp(out, expect, 12) == 0);
+    }
 
     /* strict size: corrupt count so expected != produced -> error */
     res[6] = 0x04;                                 /* now expects 16 bytes */

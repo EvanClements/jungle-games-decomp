@@ -2,6 +2,8 @@
 #include "jungle/lzw.h"
 #include "jungle/rle.h"
 #include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
@@ -86,12 +88,31 @@ static jg_status decode_rle(const jg_blob *res, const jg_sprite_hdr *h,
     return JG_OK;
 }
 
+/* Scatter-list backgrounds are stored bottom-up (Windows DIB order); RLE
+   sprites are authored top-down. jg_sprite_decode normalises both to top-down
+   display order. */
+static void flip_vertical(uint8_t *dst, size_t stride, size_t rows) {
+    if (rows < 2) return;
+    uint8_t *tmp = malloc(stride);
+    if (!tmp) return;
+    for (size_t i = 0, j = rows - 1; i < j; i++, j--) {
+        uint8_t *a = dst + i * stride;
+        uint8_t *b = dst + j * stride;
+        memcpy(tmp, a, stride);
+        memcpy(a, b, stride);
+        memcpy(b, tmp, stride);
+    }
+    free(tmp);
+}
+
 jg_status jg_sprite_decode(const jg_blob *res, uint8_t *dst, size_t dst_cap,
                           jg_sprite_hdr *h_out, jg_error *e) {
     if (jg_sprite_parse_header(res, h_out, e) != JG_OK) return JG_ERR;
     if (h_out->flags == 0x0000) {
         size_t want = (size_t)h_out->stride * h_out->count;
-        return decode_scatter(res, h_out, dst, dst_cap, want, e);
+        jg_status s = decode_scatter(res, h_out, dst, dst_cap, want, e);
+        if (s == JG_OK) flip_vertical(dst, h_out->stride, h_out->count);
+        return s;
     }
     if (h_out->flags == 0x8000) {
         size_t rle_want = (size_t)h_out->stride * (h_out->count ? h_out->count - 1 : 0);
