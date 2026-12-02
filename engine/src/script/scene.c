@@ -298,7 +298,7 @@ size_t jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed) {
 
 static bool render_sprite(jg_scene *s, size_t sprite_index,
                           uint8_t *frame, int w, int h, int pitch,
-                          int x, int y) {
+                          int x, int y, int16_t rect[4]) {
     if (sprite_index >= s->container.index_count) return false;
     jg_blob res;
     jg_error e;
@@ -318,8 +318,16 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
         return false;
     }
 
-    jg_blit_indexed(frame, w, h, pitch, x - hdr.hot_x, y - hdr.hot_y,
+    int dx = x - hdr.hot_x;
+    int dy = y - hdr.hot_y;
+    jg_blit_indexed(frame, w, h, pitch, dx, dy,
                     px, hdr.stride, hdr.width, rows, false);
+    if (rect) {
+        rect[0] = (int16_t)dx;
+        rect[1] = (int16_t)dy;
+        rect[2] = (int16_t)(dx + hdr.width);
+        rect[3] = (int16_t)(dy + rows);
+    }
     free(px);
     return true;
 }
@@ -327,38 +335,48 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
     size_t drawn = 0;
     jg_runtime *rt = s->runtime;
-    const jg_object *objs = jg_runtime_objects(rt);
+    jg_object *objs = jg_runtime_objects_mut(rt);
     size_t n = jg_runtime_object_count(rt);
 
     for (size_t i = 0; i < n; i++) {
-        if (!objs[i].visible) continue;
-        if (objs[i].res1_type == 1) {
-            if (render_sprite(s, objs[i].res1, frame, w, h, pitch,
-                              objs[i].x, objs[i].y))
+        jg_object *o = &objs[i];
+        if (!o->visible) continue;
+        int16_t rect[4] = { 0, 0, 0, 0 };
+        if (o->res1_type == 1) {
+            if (render_sprite(s, o->res1, frame, w, h, pitch,
+                              o->x, o->y, rect))
                 drawn++;
-            continue;
-        }
-        if (objs[i].res1_type == 15) {
+            else
+                continue;
+        } else if (o->res1_type == 15) {
             /* Type-15 script object: a frame list {count, uid[count]}. The
                current animation frame selects the sprite uid, resolved to a
                type-1 resource. */
             jg_blob t15;
             jg_error e;
-            if (jg_container_resource(&s->container, objs[i].res1, &t15, &e) != JG_OK)
+            if (jg_container_resource(&s->container, o->res1, &t15, &e) != JG_OK)
                 continue;
             if (t15.size < 0x14) continue;
             uint16_t count = rd16(t15.data + 2);
             if (count == 0) continue;
-            uint16_t f = (uint16_t)objs[i].frame % count;
+            uint16_t f = (uint16_t)o->frame % count;
             uint16_t sprite_uid = rd16(t15.data + 0x14 + (size_t)f * 2);
             size_t sprite_index;
             if (!jg_container_find_uid(&s->container, 1, sprite_uid,
                                        &sprite_index))
                 continue;
-            if (render_sprite(s, sprite_index, frame, w, h, pitch,
-                              objs[i].x, objs[i].y))
-                drawn++;
+            if (!render_sprite(s, sprite_index, frame, w, h, pitch,
+                               o->x, o->y, rect))
+                continue;
+            drawn++;
+        } else {
+            continue;
         }
+        /* advance the dirty-rect cache: previous <- current <- just drawn */
+        o->pr_left = o->r_left;   o->pr_top = o->r_top;
+        o->pr_right = o->r_right; o->pr_bottom = o->r_bottom;
+        o->r_left = rect[0];      o->r_top = rect[1];
+        o->r_right = rect[2];     o->r_bottom = rect[3];
     }
     return drawn;
 }

@@ -59,6 +59,10 @@ typedef struct {
     int16_t  bparam[6];
     uint8_t  bparam_count;
     uint16_t behavior_frames; /* type 1: total animation frames |b-a|+1 */
+    /* Bounding rect (left/top/right/bottom) for the dirty-rect pipeline:
+       current after the last render, previous from the frame before. */
+    int16_t r_left, r_top, r_right, r_bottom;
+    int16_t pr_left, pr_top, pr_right, pr_bottom;
 } jg_object;
 
 typedef struct {

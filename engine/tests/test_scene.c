@@ -436,6 +436,48 @@ static int test_type15_frames(const char *dir) {
     return 0;
 }
 
+/* Render tracks each object's current/previous bounding rect. */
+static int test_rect_tracking(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_container *c = jg_scene_container(s);
+
+    /* bind uid 0x40 -> the first type-1 sprite */
+    size_t sprite = SIZE_MAX;
+    for (size_t i = 0; i < c->index_count; i++)
+        if (c->index[i].type == 1) { sprite = i; break; }
+    CHECK(sprite != SIZE_MAX);
+
+    uint8_t b[64]; size_t n = 0;
+    put16(b, &n, 0x3B); put16(b, &n, 0x40);
+    put16(b, &n, (uint16_t)sprite); put16(b, &n, 0);
+    put16(b, &n, 0);
+    put16(b, &n, 0x2C);
+    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    o[0].x = 100; o[0].y = 60; o[0].visible = true;
+
+    uint8_t frame[200 * 150];
+    memset(frame, 0, sizeof frame);
+    size_t drawn = jg_scene_render(s, frame, 200, 150, 200);
+    CHECK(drawn == 1);
+    CHECK(o[0].r_right > o[0].r_left && o[0].r_bottom > o[0].r_top);
+
+    /* second render at the same place: prev == current */
+    CHECK(jg_scene_render(s, frame, 200, 150, 200) == 1);
+    CHECK(o[0].pr_left == o[0].r_left && o[0].pr_top == o[0].r_top);
+    CHECK(o[0].pr_right == o[0].r_right && o[0].pr_bottom == o[0].r_bottom);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -487,6 +529,7 @@ int main(void) {
     if (test_type1_animate(dir)) return 1;
     if (test_type9_animate(dir)) return 1;
     if (test_type15_frames(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 ok\n");
+    if (test_rect_tracking(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect ok\n");
     return 0;
 }

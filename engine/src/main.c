@@ -40,7 +40,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    int w = 640, h = 480;
+    int w = 640, h = 480, pitch = w;
+    uint8_t *backdrop = NULL;
     uint8_t *frame = NULL;
     jg_sprite_hdr bg;
 
@@ -50,22 +51,20 @@ int main(int argc, char **argv) {
         jg_blob res;
         jg_container_resource(jg_scene_container(s), bg_index, &res, &e);
         size_t want = (size_t)bg.stride * bg.count;
-        frame = malloc(want);
-        if (!frame || jg_sprite_decode(&res, frame, want, &bg, &e) != JG_OK) {
-            fprintf(stderr, "error: %s\n", frame ? e.msg : "out of memory");
-            free(frame);
+        backdrop = malloc(want);
+        if (!backdrop || jg_sprite_decode(&res, backdrop, want, &bg, &e) != JG_OK) {
+            fprintf(stderr, "error: %s\n", backdrop ? e.msg : "out of memory");
+            free(backdrop);
             jg_scene_close(s);
             return 1;
         }
         w = bg.width;
         h = bg.count;
-    } else {
-        frame = calloc((size_t)w * h, 1);
-        if (!frame) { jg_scene_close(s); return 1; }
+        pitch = bg.stride;
     }
 
-    /* Composite the visible sprite objects on top of the backdrop. */
-    jg_scene_render(s, frame, w, h, bg.stride);
+    frame = calloc((size_t)pitch * h, 1);
+    if (!frame) { free(backdrop); jg_scene_close(s); return 1; }
 
     jg_lut lut;
     jg_palette_build(&lut, jg_scene_container(s)->palette.data,
@@ -74,6 +73,7 @@ int main(int argc, char **argv) {
     if (!plat_init(w, h, "Timon & Pumbaa's Jungle Games")) {
         fprintf(stderr, "error: platform init failed\n");
         free(frame);
+        free(backdrop);
         jg_scene_close(s);
         return 1;
     }
@@ -93,12 +93,16 @@ int main(int argc, char **argv) {
         if (quit) break;
         jg_scene_tick(s, plat_ticks_ms());
         jg_scene_animate(s, plat_ticks_ms());
-        jg_scene_render(s, frame, w, h, bg.stride);
-        plat_present(frame, bg.stride, &lut);
+        /* Full-frame redraw: restore the backdrop, then composite objects. */
+        if (backdrop) memcpy(frame, backdrop, (size_t)pitch * h);
+        else          memset(frame, 0, (size_t)pitch * h);
+        jg_scene_render(s, frame, w, h, pitch);
+        plat_present(frame, pitch, &lut);
     }
 
     plat_quit();
     free(frame);
+    free(backdrop);
     jg_scene_close(s);
     return 0;
 }

@@ -114,8 +114,12 @@ correct RLE row count (`count-1`). **Frame resolution ported (2026-12-02):**
 `jg_scene_render` now renders type-15 objects by loading their `{count,
 uid[count]}` frame list and blitting the type-1 sprite selected by
 `frame % count` (verified with `test_type15_frames` and a 5-frame GIF).
-Still TODO: the dirty-rect erase/redraw compositor, mirror propagation from
-object flags, and composite sub-parts.
+**Rect tracking + correct full-frame redraw landed (2026-12-02):**
+`jg_object` now keeps current/previous bounding rects and `jg_scene_render`
+updates them; the player restores the backdrop each frame before compositing
+(no ghosting). The actual dirty-rect optimisation (erase only vacated rects,
+redraw only overlapping objects) is the next step. Still TODO after that:
+mirror propagation from object flags and composite sub-parts.
 
 ## Type-5 path-follow behavior (ported 2026-12-01)
 
