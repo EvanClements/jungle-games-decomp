@@ -129,9 +129,19 @@ kept for tests. **Mirror wired (2026-12-02):** tag 0x19 (S_004) sets
 sub-part array is `obj+0x2E` (12-byte entries) with count at `obj+0x4C` —
 PROJECT.md was right; this file's old `+0x34` row was the behavior array,
 not sub-parts. `obj+0x30` is a separate 4-byte animation-frame array (the
-`0x1421` append helper). The per-part renderer is `0x852`, which walks the
-12-byte entries and IntersectRects them; the exact 12-byte entry layout is
-the next decode before a faithful port.
+`0x1421` append helper). `0x852`/`0x854` is the composite **collision**
+walker (compares two objects' sub-parts via IntersectRect, blitting the
+overlap via `0x22fe`), and pins the 12-byte sub-part entry layout:
+
+```
+struct sub_part { u16 w0; u16 w1; i16 left, top, right, bottom; }  // 12 bytes
+```
+
+`left/top/right/bottom` is the sub-part bounding rect (relative to the
+parent); `w0`/`w1` are passed to the blit (`0x2305`, entered via `0x22fe`) as
+a sprite/flag pair. Decoding `0x2305`'s far-ptr/flags arguments pins their
+exact meaning; a faithful composite render (draw each sub-part sprite at the
+parent offset) needs that last decode.
 
 ## Type-5 path-follow behavior (ported 2026-12-01)
 
