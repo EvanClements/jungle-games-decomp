@@ -120,8 +120,12 @@ uid[count]}` frame list and blitting the type-1 sprite selected by
 `jg_scene_render_dirty(s, frame, w, h, pitch, backdrop)` erases only the
 changed rects (restores backdrop) and redraws only the objects overlapping a
 dirty rect; the player uses it each frame. Full-frame `jg_scene_render` is
-kept for tests. Still TODO: mirror propagation from object flags and
-composite sub-parts.
+kept for tests. **Mirror wired (2026-12-02):** tag 0x19 (S_004) sets
+`obj+0x5A`; the engine maps it to `jg_object.mirror` and passes it through
+`jg_blit_indexed`. **Composite sub-parts remain TODO**: the sub-part array
+offset is recorded inconsistently (`obj+0x2e` in PROJECT.md vs `obj+0x34` in
+this file's struct table) and the per-part render helper `func_0x00001498`
+needs decoding before a faithful port.
 
 ## Type-5 path-follow behavior (ported 2026-12-01)
 
