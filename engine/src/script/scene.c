@@ -191,6 +191,25 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
         if (!o->visible) continue;
+
+        /* Type-5 path follow (JUNGS01 FUN_1000_1868 + FUN_1000_1810).
+           Timer B (due_b / interval_b) advances one frame per fire. */
+        if (o->behavior == 5 && o->interval_b != 0 && o->path_max != 0) {
+            if (o->due_b && (int32_t)(now_ms - o->due_b) >= 0) {
+                o->due_b += o->interval_b;
+                o->frame++;
+                if (o->frame <= o->path_max) {
+                    o->x = jg_sprite_path_step(o->px0, o->px1, o->px2,
+                                               o->frame, o->path_max);
+                    o->y = jg_sprite_path_step(o->py0, o->py1, o->py2,
+                                               o->frame, o->path_max);
+                }
+                fired++;
+            }
+            continue;
+        }
+
+        /* Generic re-arm skeleton (other behavior types). */
         if (o->due_a && (int32_t)(now_ms - o->due_a) >= 0) {
             if (o->interval_a) o->due_a += o->interval_a;
             else               o->due_a = 0;

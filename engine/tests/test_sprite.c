@@ -50,5 +50,17 @@ int main(void) {
     /* no terminator: truncate before 0xE000 -> error */
     jg_blob b2 = { res, p - 2 };
     CHECK(jg_sprite_decode(&b2, out, sizeof out, &h, &e) == JG_ERR);
+
+    /* type-5 path interpolation (FUN_1000_1754): endpoints + midpoint */
+    CHECK(jg_sprite_path_step(0, 0, 100, 0, 10) == 0);    /* frame 0 -> start */
+    CHECK(jg_sprite_path_step(0, 0, 100, 10, 10) == 100);  /* frame max -> end */
+    CHECK(jg_sprite_path_step(0, 50, 100, 5, 10) == 50);   /* symmetric midpoint */
+    /* monotone from start toward end with control at the midpoint */
+    int16_t prev = jg_sprite_path_step(0, 50, 100, 1, 10);
+    for (uint16_t f = 2; f <= 10; f++) {
+        int16_t cur = jg_sprite_path_step(0, 50, 100, f, 10);
+        CHECK(cur >= prev);
+        prev = cur;
+    }
     return 0;
 }

@@ -100,3 +100,13 @@ jg_status jg_sprite_decode(const jg_blob *res, uint8_t *dst, size_t dst_cap,
     jg_error_set(e, "sprite: unknown flags %#06x", h_out->flags);
     return JG_ERR;
 }
+
+int16_t jg_sprite_path_step(int16_t c0, int16_t c1, int16_t c2,
+                            uint16_t frame, uint16_t max) {
+    if (max == 0) return c0;
+    uint32_t t = ((uint32_t)frame * 1024u + (uint32_t)max / 2u) / max;
+    uint32_t s = 1024u - t;
+    int64_t sum = (int64_t)(t * t) * (int64_t)(c2 - c0) +
+                  (int64_t)(t * s) * ((int64_t)(c1 - c0) * 4 - (int64_t)(c2 - c0));
+    return (int16_t)((int32_t)(sum >> 20) + c0);
+}

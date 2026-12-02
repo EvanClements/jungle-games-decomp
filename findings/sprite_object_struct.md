@@ -110,6 +110,50 @@ object timers and advances a frame counter; the per-type behavior bodies and
 the redraw/frame resolution are still to be ported. This is the remaining
 work for visible sprite animation.
 
+## Type-5 path-follow behavior (ported 2026-12-01)
+
+Type 5 is a **smooth-path follower**. Full chain, all verified against
+JUNGS01 disassembly:
+
+**Constructor** `FUN_1000_54b8` (builtin 90/91 -> `S_067`/`S_069` ->
+`FUN_1000_57d6` case 5). The param block is `{type, 6 words}`; the 6 words
+are `ctrl_x, ctrl_y, end_x, end_y, max_frame, rel_flag`. It allocates a
+behavior array via `FUN_1000_52c6(5, obj)` and stores it at obj+0x34.
+Relative mode (builtin 90):
+- `+0x0E` = obj.x, `+0x10` = obj.y (P0 = start)
+- `+0x12` = ctrl_x, `+0x14` = ctrl_y (P1)
+- `+0x16` = end_x, `+0x18` = end_y (P2)
+- `+0x1C` = max_frame, `+0x1A` = 0 (frame counter)
+- if rel_flag, P1 and P2 are offset by (obj.x, obj.y)
+Absolute mode (builtin 91) writes +0x02..+0x0C instead (different variant).
+
+**Timers** (armed separately, NOT by the constructor):
+- `S_041(lo,hi,obj)`: interval_b (+0x1C/+0x1E) = (lo,hi);
+  due_b (+0x14/+0x16) = now + interval_b; due_a = now + interval_a.
+- `S_036(lo,hi,obj)`: interval_a (+0x20/+0x22) = (lo,hi);
+  due_b = now + interval_b; due_a = now + interval_a.
+
+**Per-frame** `FUN_1000_1868` (type 5 case) -> `FUN_1000_1810`:
+1. if Timer B due: re-arm `due_b += interval_b`, then frame++.
+2. if frame <= max: `x = interp(px0,px1,px2)`, `y = interp(py0,py1,py2)`,
+   set object position (absolute).
+3. return true when frame >= max (animation complete).
+
+**Interpolation** `FUN_1000_1754(c0,c1,c2,frame,max)` (per coordinate):
+```
+t = (frame*1024 + max/2) / max        ; 0..1024 fixed point
+s = 1024 - t
+c = (t*t*(c2-c0) + t*s*((c1-c0)*4 - (c2-c0))) >> 20 + c0
+```
+The curve passes through c1 at the midpoint (frame == max/2) and c2 at the
+end (frame == max). Ported as `jg_sprite_path_step` in src/res/sprite.c.
+
+**Remaining wiring for live animation:** builtin 90/91 (`CreateDispatch`,
+handlers 0x2148/0x219c in JUNGLE.EXE) must build the 7-word param block from
+its variadic script args and populate the object's path fields, and
+`S_041`/`S_036` (the timer interval) must be called to arm the animation.
+The path math + behavior step themselves are ported and unit-tested.
+
 ## Event table (tag 0x0C) = key -> handler dispatch
 
 Confirmed by histogramming tag 0x0C across the corpus: `idx` is a Windows

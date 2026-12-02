@@ -128,6 +128,34 @@ static int test_animate(const char *dir) {
     CHECK(jg_scene_animate(s, 600) == 1);          /* fires again */
     CHECK(objs[0].frame == 2);
 
+    /* type-5 path follow: arm a path object and tick it across the curve */
+    objs[0].behavior = 5;
+    objs[0].px0 = 0; objs[0].py0 = 0;
+    objs[0].px1 = 50; objs[0].py1 = 50;
+    objs[0].px2 = 100; objs[0].py2 = 100;
+    objs[0].path_max = 10;
+    objs[0].frame = 0;
+    objs[0].due_a = 0;
+    objs[0].due_b = 1000;
+    objs[0].interval_b = 100;
+    objs[0].x = 0; objs[0].y = 0;
+
+    CHECK(jg_scene_animate(s, 900) == 0);          /* before due_b */
+    CHECK(jg_scene_animate(s, 1000) == 1);         /* frame 1 */
+    CHECK(objs[0].frame == 1);
+    CHECK(objs[0].due_b == 1100);
+    CHECK(objs[0].x == 9 && objs[0].y == 9);       /* curve near start */
+    for (uint32_t t = 1100; t < 1500; t += 100) {
+        jg_scene_animate(s, t);
+    }
+    CHECK(objs[0].frame == 5);
+    CHECK(objs[0].x == 50 && objs[0].y == 50);     /* midpoint == control */
+    for (uint32_t t = 1500; t < 2000; t += 100) {
+        jg_scene_animate(s, t);
+    }
+    CHECK(objs[0].frame == 10);
+    CHECK(objs[0].x == 100 && objs[0].y == 100);   /* reached end */
+
     jg_scene_close(s);
     return 0;
 }

@@ -37,6 +37,12 @@ typedef struct {
     uint32_t due_a, due_b;   /* ms deadlines (0 = not armed) */
     uint16_t interval_a, interval_b;
     uint16_t frame;          /* current animation frame */
+    /* type-5 path-follow behavior (S_067/S_069 -> FUN_1000_54b8) */
+    uint16_t behavior;       /* behavior type (0 = none, 5 = path) */
+    int16_t  px0, py0;       /* path start (P0) */
+    int16_t  px1, py1;       /* path control (P1) */
+    int16_t  px2, py2;       /* path end (P2) */
+    uint16_t path_max;       /* max frame (0 = invalid) */
 } jg_object;
 
 typedef struct {
