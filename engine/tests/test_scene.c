@@ -156,6 +156,28 @@ static int test_animate(const char *dir) {
     CHECK(objs[0].frame == 10);
     CHECK(objs[0].x == 100 && objs[0].y == 100);   /* reached end */
 
+    /* dynamic (builtin 91) path: P1/P2/max resolved from uid refs */
+    jg_runtime_var_set(jg_scene_runtime(s), 0x100, 50);
+    jg_runtime_var_set(jg_scene_runtime(s), 0x101, 50);
+    jg_runtime_var_set(jg_scene_runtime(s), 0x102, 100);
+    jg_runtime_var_set(jg_scene_runtime(s), 0x103, 100);
+    jg_runtime_var_set(jg_scene_runtime(s), 0x104, 10);
+    objs[0].path_dynamic = true;
+    objs[0].ux1 = 0x100; objs[0].uy1 = 0x101;
+    objs[0].ux2 = 0x102; objs[0].uy2 = 0x103;
+    objs[0].max_uid = 0x104;
+    objs[0].path_rel = 0;
+    objs[0].px0 = 0; objs[0].py0 = 0;
+    objs[0].frame = 0;
+    objs[0].due_b = 3000;
+    objs[0].interval_b = 100;
+    objs[0].x = 0; objs[0].y = 0;
+
+    CHECK(jg_scene_animate(s, 2900) == 0);         /* not due yet */
+    CHECK(jg_scene_animate(s, 3000) == 1);         /* frame 1 */
+    CHECK(objs[0].frame == 1);
+    CHECK(objs[0].x == 9 && objs[0].y == 9);       /* same curve, via uids */
+
     jg_scene_close(s);
     return 0;
 }

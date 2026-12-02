@@ -186,23 +186,39 @@ size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
 
 size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
     size_t fired = 0;
-    jg_object *objs = jg_runtime_objects_mut(s->runtime);
-    size_t n = jg_runtime_object_count(s->runtime);
+    jg_runtime *rt = s->runtime;
+    jg_object *objs = jg_runtime_objects_mut(rt);
+    size_t n = jg_runtime_object_count(rt);
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
         if (!o->visible) continue;
 
         /* Type-5 path follow (JUNGS01 FUN_1000_1868 + FUN_1000_1810).
            Timer B (due_b / interval_b) advances one frame per fire. */
-        if (o->behavior == 5 && o->interval_b != 0 && o->path_max != 0) {
-            if (o->due_b && (int32_t)(now_ms - o->due_b) >= 0) {
+        if (o->behavior == 5 && o->interval_b != 0) {
+            uint16_t max = o->path_max;
+            int16_t px1 = o->px1, py1 = o->py1;
+            int16_t px2 = o->px2, py2 = o->py2;
+            if (o->path_dynamic) {
+                /* builtin 91 (S_069): P1/P2/max are uid references. */
+                max = (uint16_t)jg_runtime_var_get(rt, o->max_uid);
+                px1 = (int16_t)jg_runtime_var_get(rt, o->ux1);
+                py1 = (int16_t)jg_runtime_var_get(rt, o->uy1);
+                px2 = (int16_t)jg_runtime_var_get(rt, o->ux2);
+                py2 = (int16_t)jg_runtime_var_get(rt, o->uy2);
+                if (o->path_rel) {
+                    px1 += o->px0; py1 += o->py0;
+                    px2 += o->px0; py2 += o->py0;
+                }
+            }
+            if (max != 0 && o->due_b && (int32_t)(now_ms - o->due_b) >= 0) {
                 o->due_b += o->interval_b;
                 o->frame++;
-                if (o->frame <= o->path_max) {
-                    o->x = jg_sprite_path_step(o->px0, o->px1, o->px2,
-                                               o->frame, o->path_max);
-                    o->y = jg_sprite_path_step(o->py0, o->py1, o->py2,
-                                               o->frame, o->path_max);
+                if (o->frame <= max) {
+                    o->x = jg_sprite_path_step(o->px0, px1, px2,
+                                               o->frame, max);
+                    o->y = jg_sprite_path_step(o->py0, py1, py2,
+                                               o->frame, max);
                 }
                 fired++;
             }

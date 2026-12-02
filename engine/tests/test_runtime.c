@@ -491,6 +491,77 @@ static int test_builtin_minmax(void) {
     return 0;
 }
 
+/* Builtin 90/91 param-block construction (S_067/S_069 create + type-5 path
+   behavior). 90 = relative raw values; 91 = absolute uid references. */
+static int test_builtin_90_91(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    buf_t b;
+
+    /* builtin 90(handle, type=5, ctrl, end, max, rel=0) */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 90);
+    e_imm(&b, (int16_t)0x8B9F);            /* handle -> uid 0x166E */
+    e_imm(&b, 5);
+    e_imm(&b, 10); e_imm(&b, 20);          /* ctrl */
+    e_imm(&b, 30); e_imm(&b, 40);          /* end */
+    e_imm(&b, 6);                          /* max */
+    e_imm(&b, 0);                          /* rel */
+    e_call(&b, 8);
+    e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+
+    CHECK(jg_runtime_object_count(rt) == 1);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].behavior == 5);
+    CHECK(o[0].px0 == 0 && o[0].py0 == 0);
+    CHECK(o[0].px1 == 10 && o[0].py1 == 20);
+    CHECK(o[0].px2 == 30 && o[0].py2 == 40);
+    CHECK(o[0].path_max == 6);
+    CHECK(!o[0].path_dynamic);
+
+    /* re-run with rel=1 after moving the object: P1/P2 offset by P0 */
+    o[0].x = 5; o[0].y = 7;
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 90); e_imm(&b, (int16_t)0x8B9F); e_imm(&b, 5);
+    e_imm(&b, 10); e_imm(&b, 20); e_imm(&b, 30); e_imm(&b, 40);
+    e_imm(&b, 6); e_imm(&b, 1); e_call(&b, 8); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(o[0].px0 == 5 && o[0].py0 == 7);
+    CHECK(o[0].px1 == 15 && o[0].py1 == 27);
+    CHECK(o[0].px2 == 35 && o[0].py2 == 47);
+
+    /* builtin 91: same block shape, but ctrl/end/max are uid handles. */
+    jg_runtime_var_set(rt, 0x100, 12); jg_runtime_var_set(rt, 0x101, 22);
+    jg_runtime_var_set(rt, 0x102, 32); jg_runtime_var_set(rt, 0x103, 42);
+    jg_runtime_var_set(rt, 0x104, 6);
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 91);
+    e_imm(&b, (int16_t)0x8C00);            /* handle -> uid 0x16CF */
+    e_imm(&b, 5);
+    e_imm(&b, (int16_t)(0x100 + 0x7531));
+    e_imm(&b, (int16_t)(0x101 + 0x7531));
+    e_imm(&b, (int16_t)(0x102 + 0x7531));
+    e_imm(&b, (int16_t)(0x103 + 0x7531));
+    e_imm(&b, (int16_t)(0x104 + 0x7531));
+    e_imm(&b, 0);
+    e_call(&b, 8);
+    e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+
+    CHECK(jg_runtime_object_count(rt) == 2);
+    jg_object *p = jg_runtime_objects_mut(rt);
+    CHECK(p[1].behavior == 5 && p[1].path_dynamic);
+    CHECK(p[1].ux1 == 0x100 && p[1].uy1 == 0x101);
+    CHECK(p[1].ux2 == 0x102 && p[1].uy2 == 0x103);
+    CHECK(p[1].max_uid == 0x104);
+    CHECK(p[1].path_rel == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Effect records are forwarded to the hook; NOP (0x2D) is not. */
 typedef struct { uint16_t tags[8]; uint16_t lens[8]; int n; } effect_log;
 static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len) {
@@ -538,6 +609,7 @@ int main(void) {
     if (test_poll_timers()) return 1;
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;
+    if (test_builtin_90_91()) return 1;
     if (test_iskeydown()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");

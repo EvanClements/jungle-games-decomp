@@ -284,9 +284,14 @@ native C.
 
 Three call namespaces behind the two call tokens:
 
-- **Token 0x0C, id 0x1B–0x8C → engine builtins** (`0x1E32`, table at file
-  `0x1E52`, ids offset by −0x1B; 52 distinct bodies for 114 ids, the rest
-  return-only). Fingerprinted table in DB **`stream_builtins`**: math ops
+- **Token 0x0C, id 0x1B–0x8C → engine builtins** (rizin `0x1E32`, table
+  at file `0x1E52`, ids offset by −0x1B; 52 distinct bodies for 114 ids,
+  the rest return-only). **Re-located 2026-12-02 via Ghidra:** the real
+  dispatch is the `cmp ax,0x8C` wrapper `1008:1ad4` → `FUN_1008_0c52` with
+  the 114-entry word table at `1008:0c72` (ids 27..140, stubs → `1008:1acb`);
+  the rizin addresses are mega-blob artifacts. Corrected 90/91 handlers:
+  `1008:0f68` / `1008:0fbc` (see findings/sprite_object_struct.md).
+  Fingerprinted table in DB **`stream_builtins`**: math ops
   map 1:1 onto JUNGU01 exports (49=GETANGLE, 65/66=COS/SIN, 124=COLLIDE,
   126=DISTANCE, 127=REFLECTANGLE, 128=SQUAREROOT, 133=GETQUADRANT), string
   ops on KERNEL.88/90 (lstrcpy/lstrlen family), sprite/audio ops on

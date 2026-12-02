@@ -98,6 +98,24 @@ static jg_object *object_by_handle(jg_runtime *rt, uint16_t handle) {
     return NULL;
 }
 
+/* CreateDispatch(15, uid) equivalent for the v1 object table: find the
+   type-15 behavior object for `handle`, or create it. `handle` is the
+   synthetic uid handle (uid + 0x7531); its uid is recovered by the same
+   subtraction the original builtin 90/91 handler performs. */
+static jg_object *object_find_or_create_behavior(jg_runtime *rt,
+                                                 uint16_t handle) {
+    jg_object *o = object_by_handle(rt, handle);
+    if (o) return o;
+    if (rt->object_count >= MAX_OBJECTS) return NULL;
+    o = &rt->objects[rt->object_count++];
+    memset(o, 0, sizeof *o);
+    o->uid = (uint16_t)(handle - 0x7531);
+    o->res1 = handle;
+    o->res1_type = 15;
+    o->visible = true;
+    return o;
+}
+
 static void jg_runtime_set_alive(jg_runtime *rt, uint16_t uid, bool alive) {
     for (size_t i = 0; i < rt->object_count; i++) {
         if (rt->objects[i].uid == uid) { rt->objects[i].alive = alive; return; }
@@ -273,6 +291,46 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         bool vis = (argc >= 1) ? args[0] != 0 : false;
         for (size_t i = 0; i < rt->object_count; i++)
             rt->objects[i].visible = vis;
+        return 0;
+    }
+    case 90:
+    case 91: {                       /* S_067/S_069: create a type-15 behavior
+                                         object from a variadic param block. */
+        if (argc < 2) return 0;
+        jg_object *o = object_find_or_create_behavior(rt, (uint16_t)args[0]);
+        if (!o) return 0;
+        uint16_t type = (uint16_t)args[1];
+        o->behavior = type;
+        if (type == 5) {
+            /* Param block: {type, ctrl_x, ctrl_y, end_x, end_y, max, rel}.
+               builtin 90 (S_067, relative) passes raw values; builtin 91
+               (S_069, absolute) passes ctrl/end/max as uid handles. */
+            o->frame = 0;
+            o->px0 = o->x;
+            o->py0 = o->y;
+            if (fn == 90) {
+                o->path_dynamic = false;
+                o->px1 = (int16_t)(argc > 2 ? args[2] : 0);
+                o->py1 = (int16_t)(argc > 3 ? args[3] : 0);
+                o->px2 = (int16_t)(argc > 4 ? args[4] : 0);
+                o->py2 = (int16_t)(argc > 5 ? args[5] : 0);
+                o->path_max = (uint16_t)(argc > 6 ? args[6] : 0);
+                if (argc > 7 && args[7] != 0) {
+                    o->px1 += o->px0;
+                    o->py1 += o->py0;
+                    o->px2 += o->px0;
+                    o->py2 += o->py0;
+                }
+            } else {
+                o->path_dynamic = true;
+                o->ux1 = (uint16_t)(argc > 2 ? (int32_t)args[2] - 0x7531 : 0);
+                o->uy1 = (uint16_t)(argc > 3 ? (int32_t)args[3] - 0x7531 : 0);
+                o->ux2 = (uint16_t)(argc > 4 ? (int32_t)args[4] - 0x7531 : 0);
+                o->uy2 = (uint16_t)(argc > 5 ? (int32_t)args[5] - 0x7531 : 0);
+                o->max_uid = (uint16_t)(argc > 6 ? (int32_t)args[6] - 0x7531 : 0);
+                o->path_rel = (argc > 7 && args[7] >= 1) ? 1 : 0;
+            }
+        }
         return 0;
     }
     case 112:                         /* A_025: audio play; not wired yet */

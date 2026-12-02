@@ -1,115 +1,115 @@
 fn_id,handler,apis,semantics
-27,0x1f36,"USER.421,_DEBUGSTR",debug output
-46,0x1f92,"","random(min,max): orders args, min + rng()%(max-min+1); RNG helper 0xBBD4"
-47,0x1fdc,USER.106=GETKEYSTATE,iskeydown(vk): push (GetKeyState(vk) < 0)
-49,0x2002,GETANGLE,angle(args)
-57,0x2028,USER.430=LSTRCMP,"strcmp(a,b): compare two string objects (handles resolved to far ptrs)"
-58,0x207c,USER.471=LSTRCMPI,"stricmp(a,b): case-insensitive compare"
-65,0x20d0,COSINE,cos
-66,0x20e8,SINE,sin
-68,0x2100,S_063 + HandleToDescr,"test/query type-15 object: dispatch(uid,15) via 0x7962, descriptor, far S_063 call, push bool (hot, 31x)"
-90,0x2148,"CreateDispatch,S_067","create type-15 object via 0x787C(uid,15) + far S_067 call, variadic args (hot, 27x)"
-91,0x219c,"CreateDispatch,S_069",like 90 but S_069 path
-95,0x21ec,"","set current type-15 object: dispatch-check 0x7962(uid,15) then global [0x14DC]=uid-0x7531, push success"
-98,0x2202,"",abs(x) (sign-mask trick)
-99,0x2244,KERNEL.90=LSTRLEN + seg4:0x718 strstr,"indexOf(haystack,needle,start): resolve both string handles, search from start, push absolute offset or -1"
-100,0x2244,KERNEL.90=LSTRLEN + seg4:0x718 strstr,"indexOf(haystack,needle,start): resolve both string handles, search from start, push absolute offset or -1"
-101,0x22f0,"","create type-15 script object by uid: RESGETTYPE==15 then create dispatcher 0x787C(15,uid-0x7531), push handle (44x in scripts)"
-102,0x2306,"","destroy type-15 script object: destroy dispatcher 0x7698(15,uid-0x7531) + zero its descriptor via 0x784A (26x in scripts)"
-104,0x231c,"GDI.377-382 STARTDOC/ENDDOC/STARTPAGE/ENDPAGE/ABORTDOC, GDI.439=STRETCHDIBITS, GDI.68=DELETEDC, RESEXPANDBITMAP, S_061","print(uid): expand type-1 sprite resource and StretchDIBits it to a printer DC page (worker 0x9576, printer DC via 0x941E); unused in shipped scripts"
-105,0x2338,"","swap global [0x14E4]: set to mapped uid arg (0 allowed), push previous value - ""set current X, return old"" (family with globals 0x14E2/6/8 set by tags 0x40/0x1D/0x23)"
-107,0x2396,"","3 args -> helper 0x6246(a2,a3,byte a1)"
-108,0x23ce,S_072 + HandleToDescr,"two args (uid optional), 0x7962(uid,15) + far S_072 call (hot, 33x)"
-109,0x2430,"","pop arg, call helper (wrapped near call); paired with 108 in scripts (33x)"
-110,0x2444,"",set boolean global byte 0x5A57 = (arg >= 1)
-111,0x245e,"","reads DS:0x1518 (current object), pops arg, call 0x47E4; getter/setter on current object (11x)"
-112,0x24a4,A_025,"pop arg, far A_025 call - audio op (hot, 33x)"
-114,0x24be,S_074,"blit-family: wraps S_074 (-> JUNGS01 0x46D2, 6 args)"
-115,0x256c,S_075,"blit-family: wraps S_075 (-> JUNGS01 0x1FA4, 8 args)"
-116,0x2642,KERNEL.90=LSTRLEN,"getchar(s,i): push byte s[i] if i<=lstrlen(s) else 0"
-117,0x2696,"","setchar(s,i,ch): write byte into string object at index, bound-checked i<0x7F"
-118,0x26f4,KERNEL.88=LSTRCPY,"string copy: KERNEL.88 lstrcpy family, 0x84-byte local buffer"
-120,0x273a,S_076,window/dialog op: wraps S_076 (USER.127/221/33/74/78 heavy)
-121,0x2764,__aFlmul/__aFldiv/__aFlrem seg4:0x5E6/0x54C/0x618,"fixed-point(x10000) ADD: {int,frac} var pair += a + b/10000; pair passed as trailing &int,&frac args; unused in shipped scripts"
-122,0x27fe,__aFlmul/__aFldiv/__aFlrem seg4:0x5E6/0x54C/0x618,"fixed-point(x10000) MUL: pair = pair * (a + b/10000), /10000 rescale via shared split tail 0x2864 (PINB 1x)"
-123,0x2876,__aFlmul/__aFldiv/__aFlrem seg4:0x5E6/0x54C/0x618,"fixed-point(x10000) DIV: pair = pair / (a + b/10000), shared split tail (SHOT/PINB 15x)"
-124,0x28de,COLLIDE,collision test
-125,0x2982,"",binary wrapper around 0x750A
-126,0x29a8,DISTANCE,distance
-127,0x29f8,REFLECTANGLE,angle reflect
-128,0x2a20,SQUAREROOT,sqrt
-129,0x2a38,"","get handle of current object in global [0x14E2] (the tag-0x40 ""current"" global)"
-130,0x2a78,"",set boolean global byte 0x5A58 = (arg != 0)
-131,0x2a92,S_078 + HandleToDescr,wraps S_078 (+HandleToDescr)
-132,0x2ac8,S_079 + HandleToDescr,set sprite word +0x3E: wraps S_079
-133,0x2b0e,GETQUADRANT,quadrant
-134,0x2b26,S_048 + HandleToDescr,wraps S_048 (+HandleToDescr)
-135,0x2bc8,"","min(a,b)"
-136,0x2bf2,"","max(a,b)"
-137,0x2c1a,"MMSYSTEM.103/105/106=JOYGETPOS/JOYRELEASECAPTURE/JOYSETCAPTURE, USER.106=GETKEYSTATE, USER.78=INFLATERECT","input-device select/attach via 0x5A6E: 2 player slots of 0x200-byte device state @DS:0x44BA (+0x1FB type 1/2/3, +0x1FF status); type dispatch 0x4EE6/0x61BE/0x85DE (joystick capture, key state, rect); SHOT/HIPP 5x"
-138,0x2c3e,S_080 + HandleToDescr,wraps S_080 (+HandleToDescr)
-139,0x2c98,"",getter: push global [0x14D8] = drive index parsed from scene resource path drive letter at scene load (0xCBDC) - CD-ROM drive query
-140,0x2c9e,"",getter: push global [0x10C4] (function/object handle - scripts store it then call via token 0x0D)
-28,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-29,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-30,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-31,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-32,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-33,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-34,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-35,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-36,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-37,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-38,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-39,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-40,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-41,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-42,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-43,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-44,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-45,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-48,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-50,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-51,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-52,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-53,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-54,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-55,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-56,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-59,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-60,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-61,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-62,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-63,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-64,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-67,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-69,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-70,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-71,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-72,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-73,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-74,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-75,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-76,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-77,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-78,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-79,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-80,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-81,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-82,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-83,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-84,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-85,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-86,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-87,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-88,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-89,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-92,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-93,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-94,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-96,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-97,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-103,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-106,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-113,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
-119,0x2cab,"",return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+27,0x0d56,"USER.421,_DEBUGSTR",debug output
+46,0x0db2,,"random(min,max): orders args, min + rng()%(max-min+1); RNG helper 0xBBD4"
+47,0x0dfc,USER.106=GETKEYSTATE,iskeydown(vk): push (GetKeyState(vk) < 0)
+49,0x0e22,GETANGLE,angle(args)
+57,0x0e48,USER.430=LSTRCMP,"strcmp(a,b): compare two string objects (handles resolved to far ptrs)"
+58,0x0e9c,USER.471=LSTRCMPI,"stricmp(a,b): case-insensitive compare"
+65,0x0ef0,COSINE,cos
+66,0x0f08,SINE,sin
+68,0x0f20,S_063 + HandleToDescr,"test/query type-15 object: dispatch(uid,15) via 0x7962, descriptor, far S_063 call, push bool (hot, 31x)"
+90,0x0f68,"CreateDispatch,S_067","create type-15 object: CreateDispatch(15, uid=handle-0x7531) then S_067(flag=1, argc, &args[1], desc+4, [0xe1e]); param block {type,6 words}; hot 27x"
+91,0x0fbc,"CreateDispatch,S_069",like 90 but S_069(flag=0) absolute variant; type-5 ctrl/end/max are uid handles
+95,0x100c,,"set current type-15 object: dispatch-check 0x7962(uid,15) then global [0x14DC]=uid-0x7531, push success"
+98,0x1022,,abs(x) (sign-mask trick)
+99,0x1038,KERNEL.90=LSTRLEN + seg4:0x718 strstr,"indexOf(haystack,needle,start): resolve both string handles, search from start, push absolute offset or -1"
+100,0x1064,KERNEL.90=LSTRLEN + seg4:0x718 strstr,"indexOf(haystack,needle,start): resolve both string handles, search from start, push absolute offset or -1"
+101,0x1110,,"create type-15 script object by uid: RESGETTYPE==15 then create dispatcher 0x787C(15,uid-0x7531), push handle (44x in scripts)"
+102,0x1126,,"destroy type-15 script object: destroy dispatcher 0x7698(15,uid-0x7531) + zero its descriptor via 0x784A (26x in scripts)"
+104,0x113c,"GDI.377-382 STARTDOC/ENDDOC/STARTPAGE/ENDPAGE/ABORTDOC, GDI.439=STRETCHDIBITS, GDI.68=DELETEDC, RESEXPANDBITMAP, S_061","print(uid): expand type-1 sprite resource and StretchDIBits it to a printer DC page (worker 0x9576, printer DC via 0x941E); unused in shipped scripts"
+105,0x1158,,"swap global [0x14E4]: set to mapped uid arg (0 allowed), push previous value - ""set current X, return old"" (family with globals 0x14E2/6/8 set by tags 0x40/0x1D/0x23)"
+107,0x11b6,,"3 args -> helper 0x6246(a2,a3,byte a1)"
+108,0x11ee,S_072 + HandleToDescr,"two args (uid optional), 0x7962(uid,15) + far S_072 call (hot, 33x)"
+109,0x1250,,"pop arg, call helper (wrapped near call); paired with 108 in scripts (33x)"
+110,0x1264,,set boolean global byte 0x5A57 = (arg >= 1)
+111,0x127e,,"reads DS:0x1518 (current object), pops arg, call 0x47E4; getter/setter on current object (11x)"
+112,0x12c4,A_025,"pop arg, far A_025 call - audio op (hot, 33x)"
+114,0x12de,S_074,"blit-family: wraps S_074 (-> JUNGS01 0x46D2, 6 args)"
+115,0x138c,S_075,"blit-family: wraps S_075 (-> JUNGS01 0x1FA4, 8 args)"
+116,0x1462,KERNEL.90=LSTRLEN,"getchar(s,i): push byte s[i] if i<=lstrlen(s) else 0"
+117,0x14b6,,"setchar(s,i,ch): write byte into string object at index, bound-checked i<0x7F"
+118,0x1514,KERNEL.88=LSTRCPY,"string copy: KERNEL.88 lstrcpy family, 0x84-byte local buffer"
+120,0x155a,S_076,window/dialog op: wraps S_076 (USER.127/221/33/74/78 heavy)
+121,0x1584,__aFlmul/__aFldiv/__aFlrem seg4:0x5E6/0x54C/0x618,"fixed-point(x10000) ADD: {int,frac} var pair += a + b/10000; pair passed as trailing &int,&frac args; unused in shipped scripts"
+122,0x161e,__aFlmul/__aFldiv/__aFlrem seg4:0x5E6/0x54C/0x618,"fixed-point(x10000) MUL: pair = pair * (a + b/10000), /10000 rescale via shared split tail 0x2864 (PINB 1x)"
+123,0x1696,__aFlmul/__aFldiv/__aFlrem seg4:0x5E6/0x54C/0x618,"fixed-point(x10000) DIV: pair = pair / (a + b/10000), shared split tail (SHOT/PINB 15x)"
+124,0x16fe,COLLIDE,collision test
+125,0x17a2,,binary wrapper around 0x750A
+126,0x17c8,DISTANCE,distance
+127,0x1818,REFLECTANGLE,angle reflect
+128,0x1840,SQUAREROOT,sqrt
+129,0x1858,,"get handle of current object in global [0x14E2] (the tag-0x40 ""current"" global)"
+130,0x1898,,set boolean global byte 0x5A58 = (arg != 0)
+131,0x18b2,S_078 + HandleToDescr,wraps S_078 (+HandleToDescr)
+132,0x18e8,S_079 + HandleToDescr,set sprite word +0x3E: wraps S_079
+133,0x192e,GETQUADRANT,quadrant
+134,0x1946,S_048 + HandleToDescr,wraps S_048 (+HandleToDescr)
+135,0x19e8,,"min(a,b)"
+136,0x1a12,,"max(a,b)"
+137,0x1a3a,"MMSYSTEM.103/105/106=JOYGETPOS/JOYRELEASECAPTURE/JOYSETCAPTURE, USER.106=GETKEYSTATE, USER.78=INFLATERECT","input-device select/attach via 0x5A6E: 2 player slots of 0x200-byte device state @DS:0x44BA (+0x1FB type 1/2/3, +0x1FF status); type dispatch 0x4EE6/0x61BE/0x85DE (joystick capture, key state, rect); SHOT/HIPP 5x"
+138,0x1a5e,S_080 + HandleToDescr,wraps S_080 (+HandleToDescr)
+139,0x1ab8,,getter: push global [0x14D8] = drive index parsed from scene resource path drive letter at scene load (0xCBDC) - CD-ROM drive query
+140,0x1abe,,getter: push global [0x10C4] (function/object handle - scripts store it then call via token 0x0D)
+28,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+29,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+30,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+31,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+32,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+33,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+34,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+35,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+36,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+37,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+38,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+39,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+40,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+41,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+42,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+43,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+44,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+45,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+48,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+50,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+51,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+52,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+53,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+54,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+55,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+56,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+59,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+60,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+61,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+62,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+63,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+64,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+67,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+69,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+70,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+71,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+72,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+73,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+74,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+75,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+76,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+77,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+78,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+79,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+80,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+81,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+82,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+83,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+84,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+85,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+86,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+87,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+88,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+89,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+92,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+93,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+94,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+96,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+97,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+103,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+106,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+113,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)
+119,0x1acb,,return-only stub (no body; jump-table entry = shared dispatcher exit seg2:0x1ACB)

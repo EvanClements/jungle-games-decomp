@@ -154,6 +154,47 @@ its variadic script args and populate the object's path fields, and
 `S_041`/`S_036` (the timer interval) must be called to arm the animation.
 The path math + behavior step themselves are ported and unit-tested.
 
+### BuiltinFunctionDispatch re-located (2026-12-02)
+
+The PROJECT.md/`stream_builtins` address for the builtin library
+(`0x1E32`, table `0x1E52`) is a rizin mega-blob artifact. The real
+`BuiltinFunctionDispatch` is:
+
+- **wrapper** `FUN_1008_1ad4` — reads `argc` from the expr stream word and
+  the builtin id from `stack[SP-argc]`, then `cmp ax,0x8C`; `JA` routes to
+  the (unused) external-function bridge, `JBE` calls `0x0c52`.
+- **dispatch** `FUN_1008_0c52` — `SUB AX,0x1B; CMP AX,0x71` then
+  `JMP CS:[BX+0x0c72]`, a **114-entry** word table for ids 27..140. Stub
+  ids point at the shared exit `0x1acb`.
+
+Corrected handler addresses for the ids that matter here (the full 114-word
+map is recoverable by reading `1008:0c72`):
+
+| id | handler |
+|---|---|
+| 90 | `1008:0f68` |
+| 91 | `1008:0fbc` |
+
+**Builtin 90/91 param-block construction** (JUNGLE.EXE side, ported):
+
+1. `argc = expr stream word[1]`; `args` are the RPN stack words
+   `[SP-argc+1 .. SP]` (arg0 = the object handle, pushed first).
+2. `uid = arg0 - 0x7531`; `CreateDispatch(15, uid)` (ensure a type-15
+   behavior object exists; 0 = fail).
+3. `desc = HandleToDescr(arg0)`; `desc_field = desc[+4]`.
+4. Call `S_067`/`S_069` with `(far &args[1], argc, desc_field, [0xe1e])`;
+   `S_067` passes `flag=1` to `FUN_1000_57d6`, `S_069` passes `flag=0`.
+5. `FUN_1000_57d6` reads `type = params[0]` and dispatches 21-case; type 5
+   -> `FUN_1000_54b8(flag, params+1, obj)`.
+
+The 6-word block after `type` is `{ctrl_x, ctrl_y, end_x, end_y, max,
+rel_flag}`. Relative (builtin 90): raw values; P0 = obj.x/y, P1/P2 offset by
+P0 when `rel_flag`. Absolute (builtin 91): ctrl/end/max are **uid handles**
+(value `uid+0x7531`), recovered with `-0x7531` and resolved from the
+variable store each frame. Ported as `builtin_cb` cases 90/91 +
+`object_find_or_create_behavior`, with `jg_scene_animate` resolving
+`path_dynamic` objects.
+
 ## Event table (tag 0x0C) = key -> handler dispatch
 
 Confirmed by histogramming tag 0x0C across the corpus: `idx` is a Windows

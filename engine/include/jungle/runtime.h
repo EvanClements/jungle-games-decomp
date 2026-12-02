@@ -43,6 +43,14 @@ typedef struct {
     int16_t  px1, py1;       /* path control (P1) */
     int16_t  px2, py2;       /* path end (P2) */
     uint16_t path_max;       /* max frame (0 = invalid) */
+    /* builtin 91 (S_069, absolute variant): P1/P2/max are uid references
+       resolved from the variable store each frame; path_rel re-applies the
+       P0 offset. P0 is still the object position captured at construction. */
+    bool     path_dynamic;
+    uint16_t ux1, uy1;       /* P1 uid refs (dynamic mode) */
+    uint16_t ux2, uy2;       /* P2 uid refs (dynamic mode) */
+    uint16_t max_uid;        /* max-frame uid ref (dynamic mode) */
+    uint16_t path_rel;       /* rel_flag (dynamic mode) */
 } jg_object;
 
 typedef struct {
