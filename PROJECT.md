@@ -684,6 +684,18 @@ convention.
 
 ### `func_0x00001498`: composite (multi-part) object redraw (2026-07-26)
 
+> **Correction (2026-12-02):** `0x1498` is *not* a function — it is the
+> copy loop inside `0x1421`, an append helper that reallocs the 4-byte
+> animation-frame array `obj+0x30` and appends sprite far-pointers (see
+> `findings/sprite_object_struct.md`). The `obj+0x2E` 12-byte entries are a
+> per-frame sprite cache `{far sprite ptr, obj rect}` (rect copied from
+> `obj+0x4..+0xB`, identical for every frame), not a placed-region tiling
+> list. The far pointer resolves from a type-1 sprite uid (table
+> `[0x0044]+0x044C` for `uid<=0x159E`, else `uid+0x7531`), i.e. the same
+> uid→type-1 resource resolution the engine already uses — so the type-15
+> frame animation is already ported and there is no separate composite
+> renderer to add. The text below is retained for history.
+
 Traced `0x3ba6`'s third dispatch target — the `else` arm taken when
 `obj+0x4c != 0`. **New sprite-object struct fields:** `obj+0x4c`, until
 now assumed a boolean, is actually a **sub-part count**; `obj+0x2e` is a

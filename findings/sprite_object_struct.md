@@ -137,15 +137,31 @@ overlap via `0x22fe`), and pins the 12-byte sub-part entry layout:
 struct sub_part { u16 w0; u16 w1; i16 left, top, right, bottom; }  // 12 bytes
 ```
 
-`left/top/right/bottom` is the sub-part bounding rect (relative to the
-parent); `w0`/`w1` are a **far pointer** to the sub-part's sprite data (the
+`left/top/right/bottom` is the object's own bounding rect (`obj+0x4..+0xB`,
+copied into every entry by the type-15 constructor `0x0d3b`), NOT a per-part
+offset; `w0`/`w1` are a **far pointer** to the frame's sprite data (the
 blit `0x2306` does `LDS SI,[BP+0x14]` / `LES DI,[BP+0x18]`, so w0=offset,
 w1=segment). Blit `0x2306(flags_a, flags_b, dy2, dx2, dy, dx, h, w, far
 sprite_b, far sprite_a)` draws the overlap of two sprites' regions;
-`flags_a/flags_b` come from each object's `obj+0x3A`. A faithful composite
-render must resolve the far sprite pointer to a type-1 resource (the
-original stores in-memory sprite pointers; the engine will need the uid that
-built that pointer, likely present in the scene/type-15 data).
+`flags_a/flags_b` come from each object's `obj+0x3A`.
+
+**Far-pointer → uid resolution settled (2026-12-02):** the `w0:w1` sprite
+far pointer is produced by resolving a **type-1 sprite UID** (constructor
+`0x0d3b`): `uid <= 0x159E` → handle = sprite table `[0x0044]+0x044C` +
+`uid*2`; `uid > 0x159E` → handle = `uid + 0x7531` (the engine's existing
+convention); handle → far ptr via `obj+0x30` (4-byte entries at `handle*4`);
+segment==0 falls back to `0x6070(uid, obj)`. This is the **same uid → type-1
+resource resolution the engine already implements**
+(`jg_container_find_uid(container, 1, uid, ...)`). The uids come from the
+type-15 resource frame list at `+0x14` (count at `+0x2`; the word at `+0xC`
+is the resource's own uid, `+0xE` a flag). **Conclusion: the `obj+0x2E`
+array is the animation-frame sprite cache (one entry per frame), not a
+"composite multi-part draw" — the engine's type-15 frame animation
+(`frame % count` → uid → type-1 sprite) is already a faithful port, so no
+separate composite renderer is required.** Correction: `0x1498` is the copy
+loop inside the append helper `0x1421` (reallocs `obj+0x30` and appends
+4-byte sprite pointers), NOT the redraw function the old PROJECT.md note
+labelled `func_0x00001498`.
 
 ## Type-5 path-follow behavior (ported 2026-12-01)
 
