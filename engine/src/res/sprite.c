@@ -88,9 +88,9 @@ static jg_status decode_rle(const jg_blob *res, const jg_sprite_hdr *h,
     return JG_OK;
 }
 
-/* Scatter-list backgrounds are stored bottom-up (Windows DIB order); RLE
-   sprites are authored top-down. jg_sprite_decode normalises both to top-down
-   display order. */
+/* Both scatter-list backgrounds and RLE sprites are stored bottom-up
+   (Windows DIB order). jg_sprite_decode normalises both to top-down display
+   order by reversing the row order. */
 static void flip_vertical(uint8_t *dst, size_t stride, size_t rows) {
     if (rows < 2) return;
     uint8_t *tmp = malloc(stride);
@@ -115,8 +115,11 @@ jg_status jg_sprite_decode(const jg_blob *res, uint8_t *dst, size_t dst_cap,
         return s;
     }
     if (h_out->flags == 0x8000) {
-        size_t rle_want = (size_t)h_out->stride * (h_out->count ? h_out->count - 1 : 0);
-        return decode_rle(res, h_out, dst, dst_cap, rle_want, e);
+        size_t rows = h_out->count ? h_out->count - 1 : 0;
+        size_t rle_want = (size_t)h_out->stride * rows;
+        jg_status s = decode_rle(res, h_out, dst, dst_cap, rle_want, e);
+        if (s == JG_OK) flip_vertical(dst, h_out->stride, rows);
+        return s;
     }
     jg_error_set(e, "sprite: unknown flags %#06x", h_out->flags);
     return JG_ERR;
