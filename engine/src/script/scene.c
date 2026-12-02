@@ -303,7 +303,7 @@ size_t jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed) {
 
 static bool render_sprite(jg_scene *s, size_t sprite_index,
                           uint8_t *frame, int w, int h, int pitch,
-                          int x, int y, int16_t rect[4]) {
+                          int x, int y, bool mirror, int16_t rect[4]) {
     if (sprite_index >= s->container.index_count) return false;
     jg_blob res;
     jg_error e;
@@ -326,7 +326,7 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
     int dx = x - hdr.hot_x;
     int dy = y - hdr.hot_y;
     jg_blit_indexed(frame, w, h, pitch, dx, dy,
-                    px, hdr.stride, hdr.width, rows, false);
+                    px, hdr.stride, hdr.width, rows, mirror);
     if (rect) {
         rect[0] = (int16_t)dx;
         rect[1] = (int16_t)dy;
@@ -394,7 +394,7 @@ size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
         if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) continue;
         int16_t rect[4];
         if (!render_sprite(s, sprite_index, frame, w, h, pitch,
-                           o->x, o->y, rect))
+                           o->x, o->y, o->mirror, rect))
             continue;
         drawn++;
         /* advance the dirty-rect cache: previous <- current <- just drawn */
@@ -487,7 +487,7 @@ size_t jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
         if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) continue;
         int16_t rect[4];
         if (render_sprite(s, sprite_index, frame, w, h, pitch,
-                          o->x, o->y, rect))
+                          o->x, o->y, o->mirror, rect))
             drawn++;
         o->pr_left = o->r_left; o->pr_top = o->r_top;
         o->pr_right = o->r_right; o->pr_bottom = o->r_bottom;

@@ -614,6 +614,18 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             pos += 8;
             continue;
         }
+        if (tag == 0x19) {                                /* S_004: mirror (6 bytes) */
+            if (pos + 6 > len)
+                return fail(e, "script: mirror truncated at %zu", pos);
+            int32_t handle = jg_runtime_var_get(rt, rd16(buf, pos + 2));
+            jg_object *obj = object_by_handle(rt, (uint16_t)handle);
+            if (obj) {
+                obj->mirror = (buf[pos + 4] != 0);
+                obj->visual_dirty = true;
+            }
+            pos += 6;
+            continue;
+        }
         if (tag == 0x13) {                                /* timer: 12 bytes */
             if (pos + 12 > len)
                 return fail(e, "script: timer truncated at %zu", pos);

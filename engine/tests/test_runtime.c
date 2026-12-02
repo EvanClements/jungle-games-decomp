@@ -301,6 +301,25 @@ static int test_showhide(void) {
     return 0;
 }
 
+/* Tag 0x19 (S_004) sets the object mirror/direction flag. */
+static int test_mirror(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x3B);               /* bind uid 0x10 -> res1 46 */
+    put16(&b, 0x10); put16(&b, 46); put16(&b, 0); put8(&b, 0); put8(&b, 0);
+    tag(&b, 0x19);               /* mirror: uid 0x10, value 1 */
+    put16(&b, 0x10); put8(&b, 1); put8(&b, 0);
+    end(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].uid == 0x10 && o[0].mirror == true);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Object binding (0x3B/0x3C) and create/destroy (0x02/0x03). */
 static int test_objects(void) {
     buf_t b; memset(&b, 0, sizeof b);
@@ -668,9 +687,9 @@ static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len)
 
 static int test_effect_forwarding(void) {
     buf_t b; memset(&b, 0, sizeof b);
-    tag(&b, 0x19); put16(&b, 0); put16(&b, 0);   /* sprite, 6 bytes */
+    tag(&b, 0x1A); put16(&b, 0); put16(&b, 0);   /* sprite, 6 bytes */
     tag(&b, 0x2D);                               /* NOP, no effect */
-    tag(&b, 0x19); put16(&b, 1); put16(&b, 2);
+    tag(&b, 0x1A); put16(&b, 1); put16(&b, 2);
     end(&b);
 
     effect_log log; memset(&log, 0, sizeof log);
@@ -683,8 +702,8 @@ static int test_effect_forwarding(void) {
     jg_error e;
     CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
     CHECK(log.n == 2);
-    CHECK(log.tags[0] == 0x19 && log.lens[0] == 6);
-    CHECK(log.tags[1] == 0x19 && log.lens[1] == 6);
+    CHECK(log.tags[0] == 0x1A && log.lens[0] == 6);
+    CHECK(log.tags[1] == 0x1A && log.lens[1] == 6);
     jg_runtime_destroy(rt);
     return 0;
 }
@@ -699,6 +718,7 @@ int main(void) {
     if (test_if_compare()) return 1;
     if (test_script_call()) return 1;
     if (test_objects()) return 1;
+    if (test_mirror()) return 1;
     if (test_showhide()) return 1;
     if (test_timers_events()) return 1;
     if (test_sprite_move()) return 1;

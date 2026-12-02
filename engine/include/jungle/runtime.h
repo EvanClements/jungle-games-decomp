@@ -64,6 +64,7 @@ typedef struct {
     int16_t r_left, r_top, r_right, r_bottom;
     int16_t pr_left, pr_top, pr_right, pr_bottom;
     bool     visual_dirty;  /* position/frame changed since last dirty render */
+    bool     mirror;        /* horizontal mirror (tag 0x19 / S_004, obj+0x5A) */
 } jg_object;
 
 typedef struct {
