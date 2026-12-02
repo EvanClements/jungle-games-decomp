@@ -26,7 +26,8 @@ typedef struct jg_runtime jg_runtime;
    stepped and observed. */
 typedef struct {
     uint16_t uid;
-    uint16_t res1;      /* resource index (0x8000 flag cleared) = v1 handle */
+    uint16_t res1;      /* resource index (0x8000 flag cleared) */
+    uint16_t handle;    /* builtin handle: uid+0x7531 for type-15, res1 for sprites */
     uint16_t res2;
     int16_t  res1_type; /* container resource type of res1 (-1 = unknown) */
     int16_t  x, y;      /* screen position (hot-spot aligned) */

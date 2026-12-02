@@ -110,9 +110,12 @@ frame counters; per-type behavior bodies for 1/5/9 are ported (timer
 structure). The blit primitives S_020/S_019 and the masked 0x21a6 variant are
 now ported in `engine/src/res/blit.c` (`jg_blit_fill`/`jg_blit_indexed`/
 `jg_blit_indexed_masked`) and `jg_scene_render` uses the indexed blit with the
-correct RLE row count (`count-1`). Still TODO: the dirty-rect erase/redraw
-compositor, sprite frame resolution (`FUN_1000_4164`), mirror propagation
-from object flags, and composite sub-parts.
+correct RLE row count (`count-1`). **Frame resolution ported (2026-12-02):**
+`jg_scene_render` now renders type-15 objects by loading their `{count,
+uid[count]}` frame list and blitting the type-1 sprite selected by
+`frame % count` (verified with `test_type15_frames` and a 5-frame GIF).
+Still TODO: the dirty-rect erase/redraw compositor, mirror propagation from
+object flags, and composite sub-parts.
 
 ## Type-5 path-follow behavior (ported 2026-12-01)
 

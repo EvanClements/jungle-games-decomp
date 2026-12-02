@@ -80,6 +80,7 @@ static void jg_runtime_bind(jg_runtime *rt, uint16_t uid, uint16_t res1,
     }
     o->uid = uid;
     o->res1 = res1;
+    o->handle = res1;
     o->res2 = res2;
     o->res1_type = -1;
     o->x = 0;
@@ -94,7 +95,7 @@ static void jg_runtime_bind(jg_runtime *rt, uint16_t uid, uint16_t res1,
 
 static jg_object *object_by_handle(jg_runtime *rt, uint16_t handle) {
     for (size_t i = 0; i < rt->object_count; i++)
-        if (rt->objects[i].res1 == handle) return &rt->objects[i];
+        if (rt->objects[i].handle == handle) return &rt->objects[i];
     return NULL;
 }
 
@@ -110,7 +111,8 @@ static jg_object *object_find_or_create_behavior(jg_runtime *rt,
     o = &rt->objects[rt->object_count++];
     memset(o, 0, sizeof *o);
     o->uid = (uint16_t)(handle - 0x7531);
-    o->res1 = handle;
+    o->handle = handle;
+    o->res1 = (uint16_t)jg_runtime_var_get(rt, o->uid); /* type-15 resource index */
     o->res1_type = 15;
     o->visible = true;
     return o;

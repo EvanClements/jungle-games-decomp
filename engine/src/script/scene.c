@@ -296,6 +296,34 @@ size_t jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed) {
     return 1;
 }
 
+static bool render_sprite(jg_scene *s, size_t sprite_index,
+                          uint8_t *frame, int w, int h, int pitch,
+                          int x, int y) {
+    if (sprite_index >= s->container.index_count) return false;
+    jg_blob res;
+    jg_error e;
+    if (jg_container_resource(&s->container, sprite_index, &res, &e) != JG_OK)
+        return false;
+
+    jg_sprite_hdr hdr;
+    if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) return false;
+    /* RLE sprites store rows+1 in `count` (the offset-table entry count);
+       scatter sprites store the row count directly. */
+    int rows = (hdr.flags == 0x8000) ? (int)hdr.count - 1 : (int)hdr.count;
+    size_t want = (size_t)hdr.stride * (size_t)rows;
+    uint8_t *px = malloc(want ? want : 1);
+    if (!px) return false;
+    if (jg_sprite_decode(&res, px, want, &hdr, &e) != JG_OK) {
+        free(px);
+        return false;
+    }
+
+    jg_blit_indexed(frame, w, h, pitch, x - hdr.hot_x, y - hdr.hot_y,
+                    px, hdr.stride, hdr.width, rows, false);
+    free(px);
+    return true;
+}
+
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
     size_t drawn = 0;
     jg_runtime *rt = s->runtime;
@@ -304,33 +332,33 @@ size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
 
     for (size_t i = 0; i < n; i++) {
         if (!objs[i].visible) continue;
-        if (objs[i].res1_type != 1) continue;    /* only sprites for now */
-        if (objs[i].res1 >= s->container.index_count) continue;
-
-        jg_blob res;
-        jg_error e;
-        if (jg_container_resource(&s->container, objs[i].res1, &res, &e) != JG_OK)
-            continue;
-
-        jg_sprite_hdr hdr;
-        if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) continue;
-        /* RLE sprites store rows+1 in `count` (the offset-table entry count);
-           scatter sprites store the row count directly. */
-        int rows = (hdr.flags == 0x8000) ? (int)hdr.count - 1 : (int)hdr.count;
-        size_t want = (size_t)hdr.stride * (size_t)rows;
-        uint8_t *px = malloc(want ? want : 1);
-        if (!px) continue;
-        if (jg_sprite_decode(&res, px, want, &hdr, &e) != JG_OK) {
-            free(px);
+        if (objs[i].res1_type == 1) {
+            if (render_sprite(s, objs[i].res1, frame, w, h, pitch,
+                              objs[i].x, objs[i].y))
+                drawn++;
             continue;
         }
-
-        int dx = (int)objs[i].x - hdr.hot_x;
-        int dy = (int)objs[i].y - hdr.hot_y;
-        jg_blit_indexed(frame, w, h, pitch, dx, dy,
-                        px, hdr.stride, hdr.width, rows, false);
-        free(px);
-        drawn++;
+        if (objs[i].res1_type == 15) {
+            /* Type-15 script object: a frame list {count, uid[count]}. The
+               current animation frame selects the sprite uid, resolved to a
+               type-1 resource. */
+            jg_blob t15;
+            jg_error e;
+            if (jg_container_resource(&s->container, objs[i].res1, &t15, &e) != JG_OK)
+                continue;
+            if (t15.size < 0x14) continue;
+            uint16_t count = rd16(t15.data + 2);
+            if (count == 0) continue;
+            uint16_t f = (uint16_t)objs[i].frame % count;
+            uint16_t sprite_uid = rd16(t15.data + 0x14 + (size_t)f * 2);
+            size_t sprite_index;
+            if (!jg_container_find_uid(&s->container, 1, sprite_uid,
+                                       &sprite_index))
+                continue;
+            if (render_sprite(s, sprite_index, frame, w, h, pitch,
+                              objs[i].x, objs[i].y))
+                drawn++;
+        }
     }
     return drawn;
 }

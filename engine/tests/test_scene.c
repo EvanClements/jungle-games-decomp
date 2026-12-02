@@ -67,6 +67,10 @@ static void put16(uint8_t *p, size_t *n, uint16_t v) {
     p[(*n)++] = v & 0xFF; p[(*n)++] = v >> 8;
 }
 
+static uint16_t rd16(const uint8_t *p) {
+    return (uint16_t)(p[0] | (p[1] << 8));
+}
+
 static int test_audio_play(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -368,6 +372,70 @@ static int test_type9_animate(const char *dir) {
     return 0;
 }
 
+/* Type-15 frame resolution: each frame selects a different sprite uid. */
+static int test_type15_frames(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_container *c = jg_scene_container(s);
+
+    /* pick a type-15 resource with >=2 frames whose uids all resolve */
+    size_t t15 = SIZE_MAX;
+    for (size_t i = 0; i < c->index_count; i++) {
+        if (c->index[i].type != 15) continue;
+        jg_blob tb;
+        if (jg_container_resource(c, i, &tb, &e) != JG_OK) continue;
+        if (tb.size < 0x14) continue;
+        uint16_t cnt = rd16(tb.data + 2);
+        if (cnt < 2) continue;
+        int ok = 1;
+        for (uint16_t k = 0; k < cnt; k++) {
+            uint16_t uid = rd16(tb.data + 0x14 + (size_t)k * 2);
+            size_t si;
+            if (!jg_container_find_uid(c, 1, uid, &si)) { ok = 0; break; }
+        }
+        if (ok) { t15 = i; break; }
+    }
+    CHECK(t15 != SIZE_MAX);
+
+    /* bind uid 0x40 -> the type-15 resource */
+    uint8_t b[64]; size_t n = 0;
+    put16(b, &n, 0x3B); put16(b, &n, 0x40);
+    put16(b, &n, (uint16_t)t15); put16(b, &n, 0);
+    put16(b, &n, 0);
+    put16(b, &n, 0x2C);
+    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].uid == 0x40 && o[0].res1_type == 15);
+    o[0].x = 100; o[0].y = 100; o[0].visible = true;
+
+    int w = 320, h = 240;
+    uint8_t *f0 = calloc((size_t)w * h, 1);
+    uint8_t *f1 = calloc((size_t)w * h, 1);
+    CHECK(f0 && f1);
+
+    o[0].frame = 0;
+    size_t d0 = jg_scene_render(s, f0, w, h, w);
+    CHECK(d0 == 1);
+    o[0].frame = 1;
+    size_t d1 = jg_scene_render(s, f1, w, h, w);
+    CHECK(d1 == 1);
+
+    int same = 1;
+    for (int i = 0; i < w * h; i++)
+        if (f0[i] != f1[i]) { same = 0; break; }
+    CHECK(!same);                        /* frame 0 and 1 differ */
+
+    free(f0); free(f1);
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -418,6 +486,7 @@ int main(void) {
     if (test_behavior_noop(dir)) return 1;
     if (test_type1_animate(dir)) return 1;
     if (test_type9_animate(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 ok\n");
+    if (test_type15_frames(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 ok\n");
     return 0;
 }
