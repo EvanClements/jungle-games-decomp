@@ -88,6 +88,7 @@ static void jg_runtime_bind(jg_runtime *rt, uint16_t uid, uint16_t res1,
     o->flags = flags;
     o->alive = false;
     o->visible = true;
+    o->visual_dirty = true;
     /* v1: the object handle is the resource index; a real sprite/audio object
        system will replace this with a proper handle allocation. */
     jg_runtime_var_set(rt, uid, (int16_t)res1);
@@ -115,6 +116,7 @@ static jg_object *object_find_or_create_behavior(jg_runtime *rt,
     o->res1 = (uint16_t)jg_runtime_var_get(rt, o->uid); /* type-15 resource index */
     o->res1_type = 15;
     o->visible = true;
+    o->visual_dirty = true;
     return o;
 }
 
@@ -607,6 +609,7 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             if (obj) {
                 if (tag == 0x24) { obj->x += (int16_t)x; obj->y += (int16_t)y; } /* relative */
                 else             { obj->x  = (int16_t)x; obj->y  = (int16_t)y; } /* absolute */
+                obj->visual_dirty = true;
             }
             pos += 8;
             continue;

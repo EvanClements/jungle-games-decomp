@@ -49,6 +49,13 @@ jg_status    jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e);
 size_t       jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h,
                              int pitch);
 
+/* Dirty-rect render: erase each object's previous + current bounding rect by
+   copying from `backdrop` (same w x h, row pitch `pitch`), then redraw only
+   the visible objects whose current rect overlaps a dirty rect. `frame` is
+   the composited output. Returns the number of sprites drawn. */
+size_t       jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
+                                   int pitch, const uint8_t *backdrop);
+
 /* Advance the scene clock to now_ms, fire expired timers, and run their bound
    script functions. Returns the number of timer handlers that fired. */
 size_t       jg_scene_tick(jg_scene *s, uint32_t now_ms);

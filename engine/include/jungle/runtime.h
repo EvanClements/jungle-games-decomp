@@ -63,6 +63,7 @@ typedef struct {
        current after the last render, previous from the frame before. */
     int16_t r_left, r_top, r_right, r_bottom;
     int16_t pr_left, pr_top, pr_right, pr_bottom;
+    bool     visual_dirty;  /* position/frame changed since last dirty render */
 } jg_object;
 
 typedef struct {

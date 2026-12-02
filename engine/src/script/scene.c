@@ -221,6 +221,7 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
                     o->y = jg_sprite_path_step(o->py0, py1, py2,
                                                o->frame, max);
                 }
+                o->visual_dirty = true;
                 fired++;
             }
             continue;
@@ -238,6 +239,7 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
                 o->due_a += o->interval_a;
                 o->frame++;
                 o->visible = true;
+                o->visual_dirty = true;
                 fired++;
             }
             continue;
@@ -253,11 +255,13 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
                 o->due_b += o->interval_b;
                 o->frame++;
                 o->visible = true;
+                o->visual_dirty = true;
                 fired++;
             }
             if (o->due_a && (int32_t)(now_ms - o->due_a) >= 0) {
                 o->due_a += o->interval_a;
                 o->visible = true;
+                o->visual_dirty = true;
                 fired++;
             }
             continue;
@@ -274,6 +278,7 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
             if (o->interval_a) o->due_a += o->interval_a;
             else               o->due_a = 0;
             o->frame++;
+            o->visual_dirty = true;
             fired++;
         }
         if (o->due_b && (int32_t)(now_ms - o->due_b) >= 0) {
@@ -332,6 +337,48 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
     return true;
 }
 
+/* Resolve which type-1 sprite an object should draw, plus its header and
+   pixel row count, without decoding pixels. */
+static bool resolve_sprite(const jg_scene *s, const jg_object *o,
+                           size_t *sprite_index, jg_sprite_hdr *hdr,
+                           int *rows) {
+    if (o->res1_type == 1) {
+        *sprite_index = o->res1;
+    } else if (o->res1_type == 15) {
+        jg_blob t15;
+        jg_error e;
+        if (jg_container_resource(&s->container, o->res1, &t15, &e) != JG_OK)
+            return false;
+        if (t15.size < 0x14) return false;
+        uint16_t count = rd16(t15.data + 2);
+        if (count == 0) return false;
+        uint16_t f = (uint16_t)o->frame % count;
+        uint16_t uid = rd16(t15.data + 0x14 + (size_t)f * 2);
+        if (!jg_container_find_uid(&s->container, 1, uid, sprite_index))
+            return false;
+    } else {
+        return false;
+    }
+    if (*sprite_index >= s->container.index_count) return false;
+    jg_blob res;
+    jg_error e;
+    if (jg_container_resource(&s->container, *sprite_index, &res, &e) != JG_OK)
+        return false;
+    if (jg_sprite_parse_header(&res, hdr, &e) != JG_OK) return false;
+    *rows = (hdr->flags == 0x8000) ? (int)hdr->count - 1 : (int)hdr->count;
+    return true;
+}
+
+static void sprite_rect(const jg_object *o, const jg_sprite_hdr *hdr,
+                        int rows, int16_t rect[4]) {
+    int16_t dx = (int16_t)(o->x - hdr->hot_x);
+    int16_t dy = (int16_t)(o->y - hdr->hot_y);
+    rect[0] = dx;
+    rect[1] = dy;
+    rect[2] = (int16_t)(dx + hdr->width);
+    rect[3] = (int16_t)(dy + rows);
+}
+
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
     size_t drawn = 0;
     jg_runtime *rt = s->runtime;
@@ -341,42 +388,110 @@ size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
         if (!o->visible) continue;
-        int16_t rect[4] = { 0, 0, 0, 0 };
-        if (o->res1_type == 1) {
-            if (render_sprite(s, o->res1, frame, w, h, pitch,
-                              o->x, o->y, rect))
-                drawn++;
-            else
-                continue;
-        } else if (o->res1_type == 15) {
-            /* Type-15 script object: a frame list {count, uid[count]}. The
-               current animation frame selects the sprite uid, resolved to a
-               type-1 resource. */
-            jg_blob t15;
-            jg_error e;
-            if (jg_container_resource(&s->container, o->res1, &t15, &e) != JG_OK)
-                continue;
-            if (t15.size < 0x14) continue;
-            uint16_t count = rd16(t15.data + 2);
-            if (count == 0) continue;
-            uint16_t f = (uint16_t)o->frame % count;
-            uint16_t sprite_uid = rd16(t15.data + 0x14 + (size_t)f * 2);
-            size_t sprite_index;
-            if (!jg_container_find_uid(&s->container, 1, sprite_uid,
-                                       &sprite_index))
-                continue;
-            if (!render_sprite(s, sprite_index, frame, w, h, pitch,
-                               o->x, o->y, rect))
-                continue;
-            drawn++;
-        } else {
+        size_t sprite_index;
+        jg_sprite_hdr hdr;
+        int rows;
+        if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) continue;
+        int16_t rect[4];
+        if (!render_sprite(s, sprite_index, frame, w, h, pitch,
+                           o->x, o->y, rect))
             continue;
-        }
+        drawn++;
         /* advance the dirty-rect cache: previous <- current <- just drawn */
         o->pr_left = o->r_left;   o->pr_top = o->r_top;
         o->pr_right = o->r_right; o->pr_bottom = o->r_bottom;
         o->r_left = rect[0];      o->r_top = rect[1];
         o->r_right = rect[2];     o->r_bottom = rect[3];
+    }
+    return drawn;
+}
+
+typedef struct { int16_t l, t, r, b; } dirty_rect;
+
+static bool dirty_intersects(const dirty_rect *a, const dirty_rect *b) {
+    return a->l < b->r && a->r > b->l && a->t < b->b && a->b > b->t;
+}
+
+#define DIRTY_MAX 512
+
+size_t jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
+                             int pitch, const uint8_t *backdrop) {
+    jg_runtime *rt = s->runtime;
+    jg_object *objs = jg_runtime_objects_mut(rt);
+    size_t n = jg_runtime_object_count(rt);
+
+    dirty_rect dirty[DIRTY_MAX];
+    size_t ndirty = 0;
+
+    /* Pass A: resolve current rects; a dirty rect is the previous + current
+       rect of every changed object, plus the previous rect of hidden ones. */
+    for (size_t i = 0; i < n; i++) {
+        jg_object *o = &objs[i];
+        dirty_rect prev = { o->pr_left, o->pr_top, o->pr_right, o->pr_bottom };
+        if (!o->visible) {
+            if (prev.r > prev.l && prev.b > prev.t && ndirty < DIRTY_MAX)
+                dirty[ndirty++] = prev;
+            o->pr_left = o->pr_top = o->pr_right = o->pr_bottom = 0;
+            o->r_left = o->r_top = o->r_right = o->r_bottom = 0;
+            continue;
+        }
+
+        size_t sprite_index;
+        jg_sprite_hdr hdr;
+        int rows;
+        if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) {
+            o->r_left = o->r_top = o->r_right = o->r_bottom = 0;
+            continue;
+        }
+        int16_t rect[4];
+        sprite_rect(o, &hdr, rows, rect);
+        dirty_rect cur = { rect[0], rect[1], rect[2], rect[3] };
+
+        if (o->visual_dirty) {
+            if (prev.r > prev.l && prev.b > prev.t && ndirty < DIRTY_MAX)
+                dirty[ndirty++] = prev;
+            if (cur.r > cur.l && cur.b > cur.t && ndirty < DIRTY_MAX)
+                dirty[ndirty++] = cur;
+        }
+        o->r_left = cur.l; o->r_top = cur.t;
+        o->r_right = cur.r; o->r_bottom = cur.b;
+    }
+
+    /* Erase: restore backdrop pixels inside every dirty rect. */
+    for (size_t d = 0; d < ndirty; d++) {
+        int x0 = dirty[d].l < 0 ? 0 : dirty[d].l;
+        int y0 = dirty[d].t < 0 ? 0 : dirty[d].t;
+        int x1 = dirty[d].r > w ? w : dirty[d].r;
+        int y1 = dirty[d].b > h ? h : dirty[d].b;
+        if (x0 >= x1 || y0 >= y1) continue;
+        for (int y = y0; y < y1; y++)
+            memcpy(frame + (size_t)y * pitch + x0,
+                   backdrop + (size_t)y * pitch + x0, (size_t)(x1 - x0));
+    }
+
+    /* Pass B: redraw changed objects and any object overlapping a dirty rect,
+       then advance the previous-rect cache and clear the dirty flag. */
+    size_t drawn = 0;
+    for (size_t i = 0; i < n; i++) {
+        jg_object *o = &objs[i];
+        if (!o->visible) continue;
+        dirty_rect cur = { o->r_left, o->r_top, o->r_right, o->r_bottom };
+        bool hit = false;
+        for (size_t d = 0; d < ndirty; d++)
+            if (dirty_intersects(&cur, &dirty[d])) { hit = true; break; }
+        if (!hit) continue;
+
+        size_t sprite_index;
+        jg_sprite_hdr hdr;
+        int rows;
+        if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) continue;
+        int16_t rect[4];
+        if (render_sprite(s, sprite_index, frame, w, h, pitch,
+                          o->x, o->y, rect))
+            drawn++;
+        o->pr_left = o->r_left; o->pr_top = o->r_top;
+        o->pr_right = o->r_right; o->pr_bottom = o->r_bottom;
+        o->visual_dirty = false;
     }
     return drawn;
 }

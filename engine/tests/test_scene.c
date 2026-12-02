@@ -1,4 +1,5 @@
 #include "jungle/scene.h"
+#include "jungle/sprite.h"
 #include "test_util.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -478,6 +479,61 @@ static int test_rect_tracking(const char *dir) {
     return 0;
 }
 
+/* Dirty-rect render: only changed/overlapping objects are redrawn. */
+static int test_dirty_render(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_container *c = jg_scene_container(s);
+
+    /* pick two small RLE sprites so their rects can be kept apart */
+    size_t s0 = SIZE_MAX, s1 = SIZE_MAX;
+    for (size_t i = 0; i < c->index_count; i++) {
+        if (c->index[i].type != 1) continue;
+        jg_blob r;
+        if (jg_container_resource(c, i, &r, &e) != JG_OK) continue;
+        jg_sprite_hdr h;
+        if (jg_sprite_parse_header(&r, &h, &e) != JG_OK) continue;
+        if (h.flags != 0x8000 || h.width > 80) continue;
+        if (s0 == SIZE_MAX) s0 = i;
+        else if (s1 == SIZE_MAX) { s1 = i; break; }
+    }
+    CHECK(s0 != SIZE_MAX && s1 != SIZE_MAX);
+
+    uint8_t b[128]; size_t n = 0;
+    put16(b, &n, 0x3B); put16(b, &n, 0x40); put16(b, &n, (uint16_t)s0);
+    put16(b, &n, 0); put16(b, &n, 0);
+    put16(b, &n, 0x3B); put16(b, &n, 0x41); put16(b, &n, (uint16_t)s1);
+    put16(b, &n, 0); put16(b, &n, 0);
+    put16(b, &n, 0x2C);
+    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    o[0].x = 10;  o[0].y = 10;  o[0].visible = true;
+    o[1].x = 180; o[1].y = 10;  o[1].visible = true;
+
+    int w = 200, h = 150;
+    uint8_t backdrop[200 * 150];
+    uint8_t frame[200 * 150];
+    memset(backdrop, 1, sizeof backdrop);
+    memcpy(frame, backdrop, sizeof frame);
+
+    /* first frame: both objects are new -> both drawn */
+    CHECK(jg_scene_render_dirty(s, frame, w, h, w, backdrop) == 2);
+
+    /* move object 0 far from object 1 */
+    o[0].x = 90; o[0].visual_dirty = true;
+    size_t d = jg_scene_render_dirty(s, frame, w, h, w, backdrop);
+    CHECK(d == 1);                       /* only object 0 redrawn */
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -530,6 +586,7 @@ int main(void) {
     if (test_type9_animate(dir)) return 1;
     if (test_type15_frames(dir)) return 1;
     if (test_rect_tracking(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect ok\n");
+    if (test_dirty_render(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect + dirty ok\n");
     return 0;
 }

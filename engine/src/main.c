@@ -63,8 +63,10 @@ int main(int argc, char **argv) {
         pitch = bg.stride;
     }
 
-    frame = calloc((size_t)pitch * h, 1);
+    frame = malloc((size_t)pitch * h);
     if (!frame) { free(backdrop); jg_scene_close(s); return 1; }
+    if (backdrop) memcpy(frame, backdrop, (size_t)pitch * h);
+    else          memset(frame, 0, (size_t)pitch * h);
 
     jg_lut lut;
     jg_palette_build(&lut, jg_scene_container(s)->palette.data,
@@ -93,10 +95,12 @@ int main(int argc, char **argv) {
         if (quit) break;
         jg_scene_tick(s, plat_ticks_ms());
         jg_scene_animate(s, plat_ticks_ms());
-        /* Full-frame redraw: restore the backdrop, then composite objects. */
-        if (backdrop) memcpy(frame, backdrop, (size_t)pitch * h);
-        else          memset(frame, 0, (size_t)pitch * h);
-        jg_scene_render(s, frame, w, h, pitch);
+        /* Dirty-rect redraw: erase changed rects from the backdrop, then
+           redraw only the affected objects. */
+        if (backdrop)
+            jg_scene_render_dirty(s, frame, w, h, pitch, backdrop);
+        else
+            jg_scene_render(s, frame, w, h, pitch);
         plat_present(frame, pitch, &lut);
     }
 
