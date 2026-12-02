@@ -267,9 +267,19 @@ engine v1 leaves it unanimated. **1** (`0x35cc`) is timer-A driven: when
 (`0xFFFF` guard) and updates the object via the remap table
 `ctx+0x44C/0x44E`. **9** (`0x3f34`) is timer-B driven: when `now >= due_b` it
 re-arms `due_b += interval_b` and conditionally sets `obj+0x51` when
-`obj+0x55` and timer A is also due. Types 1/9/21 remain TODO for a faithful
-per-frame port; the engine currently runs them through the generic re-arm
-skeleton.
+`obj+0x55` and timer A is also due.
+
+**Type 1 ported (2026-12-02, timer structure):** the constructor stores
+`behavior+2/+4/+8 = a/b/c` and, for relative mode, `behavior+6 =
+helper(obj,a,a,b) = |b-a|+1` (the frame count; absolute leaves it 0 = done).
+Per-frame `0x35cc` resolves `behavior+8` as a uid through the remap table
+(i.e. `var_get(c)`) into `interval_a`, re-arms `due_a += interval_a`, sets the
+status/active flags, decrements `behavior+6`, and returns done when it hits 0.
+The engine models this as `behavior_frames` + `frame`, interval =
+`var_get(bparam[2])`, and `visible=true` each fire; the actual sprite-frame
+redraw (helper `0x36a2`/`0x370e` dirty-rect pipeline) is still TODO. Types
+9/21 remain TODO for a faithful per-frame port; type 9 runs the generic
+re-arm skeleton, type 21 is left unanimated.
 
 ## Event table (tag 0x0C) = key -> handler dispatch
 

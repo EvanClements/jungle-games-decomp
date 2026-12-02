@@ -225,6 +225,23 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
             continue;
         }
 
+        /* Type 1 (FUN_1000_35cc): timer-A driven frame animation. The
+           interval is resolved each fire from the uid in bparam[2]; the
+           total frame count is |b-a|+1 (0 for absolute = already done). */
+        if (o->behavior == 1) {
+            if (o->behavior_frames == 0 || o->frame >= o->behavior_frames)
+                continue;
+            if (o->due_a && (int32_t)(now_ms - o->due_a) >= 0) {
+                o->interval_a = (uint16_t)jg_runtime_var_get(
+                    rt, (uint16_t)o->bparam[2]);
+                o->due_a += o->interval_a;
+                o->frame++;
+                o->visible = true;
+                fired++;
+            }
+            continue;
+        }
+
         /* 16 (and 13/14/15/18) have no per-frame body; 21 is a
            callback/emit operation, not an animation. */
         if (o->behavior == 13 || o->behavior == 14 || o->behavior == 15 ||

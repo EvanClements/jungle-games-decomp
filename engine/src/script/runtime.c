@@ -264,6 +264,19 @@ int32_t jg_runtime_global_get(const jg_runtime *rt, uint16_t addr) {
 
 /* ---- builtins -------------------------------------------------------- */
 
+/* Store the decoded post-type param block (21-case behaviors). builtin 90
+   (relative) keeps raw words; builtin 91 (absolute) converts uid handles by
+   subtracting 0x7531, matching the constructors. */
+static void store_bparams(jg_object *o, uint16_t fn, const int32_t *args,
+                          uint16_t argc) {
+    o->bparam_count = (uint8_t)((argc > 2) ? (argc - 2) : 0);
+    if (o->bparam_count > 6) o->bparam_count = 6;
+    for (uint8_t k = 0; k < o->bparam_count; k++) {
+        int32_t v = args[2 + k];
+        o->bparam[k] = (fn == 90) ? (int16_t)v : (int16_t)(v - 0x7531);
+    }
+}
+
 static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                           uint16_t argc) {
     jg_runtime *rt = ctx;
@@ -365,20 +378,25 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                 o->max_uid = (uint16_t)(argc > 6 ? (int32_t)args[6] - 0x7531 : 0);
                 o->path_rel = (argc > 7 && args[7] >= 1) ? 1 : 0;
             }
+        } else if (type == 1) {
+            /* Type 1: timed frame animation from a to b. Relative (90) runs
+               |b-a|+1 frames; absolute (91) leaves the frame count 0 (done),
+               matching FUN_1000_54b8/0x35cc. Interval is var[bparam[2]]. */
+            o->behavior_frames = 0;
+            o->frame = 0;
+            if (fn == 90 && argc > 3) {
+                int32_t a = args[2], b = args[3];
+                int32_t span = (a > b) ? (a - b) : (b - a);
+                o->behavior_frames = (uint16_t)(span + 1);
+            }
+            store_bparams(o, fn, args, argc);
         } else if (type == 8) {
             /* S_025 stop/hide: set the status byte (visible) off. */
             o->visible = false;
         } else {
             /* Other 21-case behaviors: preserve the decoded param block so a
-               future per-frame port can consume it. Relative = raw values;
-               absolute = uid handles (constructor subtracts 0x7531). */
-            o->bparam_count = (uint8_t)((argc > 2) ? (argc - 2) : 0);
-            if (o->bparam_count > 6) o->bparam_count = 6;
-            for (uint8_t k = 0; k < o->bparam_count; k++) {
-                int32_t v = args[2 + k];
-                o->bparam[k] = (fn == 90) ? (int16_t)v
-                                          : (int16_t)(v - 0x7531);
-            }
+               future per-frame port can consume it. */
+            store_bparams(o, fn, args, argc);
         }
         return 0;
     }

@@ -630,6 +630,30 @@ static int test_builtin_behavior_types(void) {
     CHECK(q[2].behavior == 21 && q[2].bparam_count == 2);
     CHECK(q[2].bparam[0] == 0x100 && q[2].bparam[1] == 0x101);
 
+    /* type 1 (timed frame animation): relative -> |b-a|+1 frames. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 90); e_imm(&b, (int16_t)0x8E00); e_imm(&b, 1);
+    e_imm(&b, 2); e_imm(&b, 5); e_imm(&b, 0x100);
+    e_call(&b, 5); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    jg_object *r = jg_runtime_objects_mut(rt);
+    CHECK(r[3].behavior == 1);
+    CHECK(r[3].behavior_frames == 4);            /* |5-2|+1 */
+    CHECK(r[3].bparam[0] == 2 && r[3].bparam[1] == 5 && r[3].bparam[2] == 0x100);
+
+    /* type 1 absolute -> frame count 0 (done). */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 91); e_imm(&b, (int16_t)0x8F00); e_imm(&b, 1);
+    e_imm(&b, (int16_t)(0x102 + 0x7531));
+    e_imm(&b, (int16_t)(0x106 + 0x7531));
+    e_imm(&b, (int16_t)(0x100 + 0x7531));
+    e_call(&b, 5); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    jg_object *s_ = jg_runtime_objects_mut(rt);
+    CHECK(s_[4].behavior == 1);
+    CHECK(s_[4].behavior_frames == 0);
+    CHECK(s_[4].bparam[0] == 0x102 && s_[4].bparam[2] == 0x100);
+
     jg_runtime_destroy(rt);
     return 0;
 }

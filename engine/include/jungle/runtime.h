@@ -57,6 +57,7 @@ typedef struct {
        stop/hide (visible=false) and needs no params. */
     int16_t  bparam[6];
     uint8_t  bparam_count;
+    uint16_t behavior_frames; /* type 1: total animation frames |b-a|+1 */
 } jg_object;
 
 typedef struct {

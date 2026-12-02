@@ -271,6 +271,55 @@ static int test_behavior_noop(const char *dir) {
     return 0;
 }
 
+/* Type 1 per-frame: timer-A driven frame animation with a variable interval. */
+static int test_type1_animate(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_runtime_var_set(rt, 0x100, 50);      /* interval source uid */
+
+    /* builtin 90(handle 0x8B9F, type 1, a=0, b=2, c=0x100). */
+    uint8_t b[128]; size_t n = 0;
+    put16(b, &n, 0x4C); put16(b, &n, 0);
+    size_t stmt = n - 4;
+    b[n++] = 0x01; put16(b, &n, 90);
+    b[n++] = 0x01; put16(b, &n, (int16_t)0x8B9F);
+    b[n++] = 0x01; put16(b, &n, 1);
+    b[n++] = 0x01; put16(b, &n, 0);
+    b[n++] = 0x01; put16(b, &n, 2);
+    b[n++] = 0x01; put16(b, &n, 0x100);
+    b[n++] = 0x0C; put16(b, &n, 0); put16(b, &n, 5);
+    b[n++] = 0x00;
+    b[stmt + 2] = (uint8_t)((n - stmt) & 0xFF);
+    b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
+    put16(b, &n, 0x2C);
+    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].behavior == 1 && o[0].behavior_frames == 3);  /* |2-0|+1 */
+    o[0].due_a = 1000;
+
+    CHECK(jg_scene_animate(s, 999) == 0);      /* not due */
+    CHECK(jg_scene_animate(s, 1000) == 1);     /* frame 1 */
+    CHECK(o[0].frame == 1);
+    CHECK(o[0].due_a == 1050);                 /* + var[0x100] */
+    CHECK(o[0].visible == true);
+
+    CHECK(jg_scene_animate(s, 1050) == 1);     /* frame 2 */
+    CHECK(o[0].frame == 2);
+    CHECK(jg_scene_animate(s, 1100) == 1);     /* frame 3 (last) */
+    CHECK(o[0].frame == 3);
+    CHECK(jg_scene_animate(s, 1150) == 0);     /* done: no more fires */
+    CHECK(o[0].frame == 3);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -319,6 +368,7 @@ int main(void) {
     if (test_animate(dir)) return 1;
     if (test_arm_and_animate(dir)) return 1;
     if (test_behavior_noop(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop ok\n");
+    if (test_type1_animate(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 ok\n");
     return 0;
 }
