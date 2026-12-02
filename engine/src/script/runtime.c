@@ -1,5 +1,6 @@
 #include "jungle/runtime.h"
 #include "jungle/stream.h"
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -281,6 +282,38 @@ static void store_bparams(jg_object *o, uint16_t fn, const int32_t *args,
     }
 }
 
+/* ---- math builtins (JUNGU01 x87 helpers) ----------------------------- */
+
+/* JUNGU01 represents angles as degrees * 10 (a full circle is 3600) and
+   cos/sin as fixed-point * 10000 (so 1.0 == 10000). Verified against the
+   COSINE/SINE wrappers: they subtract 900 (90 deg) and normalize against
+   3600 before a table/FPU lookup; the cosine table at seg1 0x7C10 stores
+   32-bit values around +-10000. */
+static int32_t jg_cos_deg10(int32_t angle) {
+    double rad = angle * (3.14159265358979323846 / 1800.0);
+    return (int32_t)llround(cos(rad) * 10000.0);
+}
+
+static int32_t jg_sin_deg10(int32_t angle) {
+    double rad = angle * (3.14159265358979323846 / 1800.0);
+    return (int32_t)llround(sin(rad) * 10000.0);
+}
+
+/* atan2(dy, dx) normalized to [0, 3600) degrees*10 (GETANGLE adds 3600 when
+   the FPATAN result is negative). */
+static int32_t jg_atan2_deg10(int32_t dy, int32_t dx) {
+    double ang = atan2((double)dy, (double)dx) * (1800.0 / 3.14159265358979323846);
+    int64_t r = llround(ang);
+    r %= 3600;
+    if (r < 0) r += 3600;
+    return (int32_t)r;
+}
+
+static int32_t jg_isqrt(int32_t x) {
+    if (x <= 0) return 0;
+    return (int32_t)llround(sqrt((double)x));
+}
+
 static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                           uint16_t argc) {
     jg_runtime *rt = ctx;
@@ -299,6 +332,31 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
     }
     case 47:                          /* iskeydown(vk) */
         return (argc >= 1 && jg_runtime_key_down(rt, (uint16_t)args[0])) ? 1 : 0;
+    case 49:                          /* angle(x1,y1,x2,y2) -> atan2 deg*10 */
+        if (argc < 4) return 0;
+        return jg_atan2_deg10(args[3] - args[1], args[2] - args[0]);
+    case 65:                          /* cos(angle deg*10) -> *10000 */
+        return argc ? jg_cos_deg10(args[0]) : 10000;
+    case 66:                          /* sin(angle deg*10) -> *10000 */
+        return argc ? jg_sin_deg10(args[0]) : 0;
+    case 126: {                       /* distance(x1,y1,x2,y2) */
+        if (argc < 4) return 0;
+        int64_t dx = args[0] - args[2];
+        int64_t dy = args[1] - args[3];
+        return jg_isqrt((int32_t)(dx * dx + dy * dy));
+    }
+    case 128:                         /* sqrt(x) integer */
+        return argc ? jg_isqrt(args[0]) : 0;
+    case 133: {                       /* quadrant(angle deg*10) -> 0..3 */
+        if (argc < 1) return 0;
+        /* No normalization: the original compares the raw 16-bit angle
+           against 900/1800/2700, so negatives -> 0 and >2700 -> 3. */
+        int32_t a = args[0];
+        if (a < 900)  return 0;
+        if (a < 1800) return 1;
+        if (a < 2700) return 2;
+        return 3;
+    }
     case 98:                          /* abs(x) */
         return argc ? (args[0] < 0 ? -args[0] : args[0]) : 0;
     case 135:                         /* min(a,b) */

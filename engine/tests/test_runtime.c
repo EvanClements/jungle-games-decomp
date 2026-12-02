@@ -726,6 +726,76 @@ static int test_builtin_type15_lifecycle(void) {
     return 0;
 }
 
+/* Math builtins (49/65/66/126/128/133) over the JUNGU01 fixed-point
+   conventions: angles in degrees*10, cos/sin result *10000. */
+static int test_builtin_math(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    buf_t b;
+
+    /* cos: 0 deg -> 10000, 90 deg -> 0, 180 deg -> -10000. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 65); e_imm(&b, 0); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out >= 9999 && out <= 10001);
+
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 65); e_imm(&b, 900); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out >= -1 && out <= 1);
+
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 65); e_imm(&b, 1800); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out >= -10001 && out <= -9999);
+
+    /* sin: 90 deg -> 10000, 0 deg -> 0. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 66); e_imm(&b, 900); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(out >= 9999 && out <= 10001);
+
+    /* sqrt: 100 -> 10, 0 -> 0. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 128); e_imm(&b, 100); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 10);
+
+    /* distance: (0,0)-(3,4) -> 5. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 126); e_imm(&b, 0); e_imm(&b, 0); e_imm(&b, 3); e_imm(&b, 4);
+    e_call(&b, 4); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 5);
+
+    /* angle: (0,0)-(1,0) -> 0 deg; (0,0)-(0,1) -> 90 deg (900). */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 49); e_imm(&b, 0); e_imm(&b, 0); e_imm(&b, 1); e_imm(&b, 0);
+    e_call(&b, 4); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 0);
+
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 49); e_imm(&b, 0); e_imm(&b, 0); e_imm(&b, 0); e_imm(&b, 1);
+    e_call(&b, 4); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 900);
+
+    /* quadrant: raw-angle buckets 0/1/2/3. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 133); e_imm(&b, 0); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 0);
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 133); e_imm(&b, 900); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 1);
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 133); e_imm(&b, 1800); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 2);
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 133); e_imm(&b, 2700); e_call(&b, 1); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 3);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Effect records are forwarded to the hook; NOP (0x2D) is not. */
 typedef struct { uint16_t tags[8]; uint16_t lens[8]; int n; } effect_log;
 static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len) {
@@ -778,6 +848,7 @@ int main(void) {
     if (test_object_timers()) return 1;
     if (test_builtin_behavior_types()) return 1;
     if (test_builtin_type15_lifecycle()) return 1;
+    if (test_builtin_math()) return 1;
     if (test_iskeydown()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");
