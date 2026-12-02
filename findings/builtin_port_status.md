@@ -49,6 +49,17 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 123 (fixed div), 124 (collision), 125 (binary op), 126 (distance),
 127 (reflect angle), 128 (sqrt), 133 (quadrant).
 
+**Helper decode progress (2026-12-02):** the trig/geometry builtins call
+`JUNGU01.DLL` exports (resident-name ordinals): COSINE=20, GETANGLE=21,
+GETQUADRANT=22, SINE=24, COLLIDE=36, DISTANCE=37, REFLECTANGLE=38,
+SQUAREROOT=39. They live in JUNGU01 segment 1 and use **x87 floating
+point** (FSQRT at seg1 `0x14CB`, FPATAN at `0x1518`) plus a **cosine
+lookup table** at seg1 `0x7C10` (16-bit fixed-point values, e.g. `0xd8aa,
+0xd8cd, ...`). The remaining unknown before porting is the exact 16-bit
+fixed-point scale/angle-unit used on input and output; the NE entry-table
+bundle layout for JUNGU01 also needs a clean parser (2- vs 3-byte entry
+ambiguity) to land the wrappers.
+
 ### TODO — sprite/object wrappers (S_xxx JUNGS01)
 
 107 (helper `0x6246`), 111 (current-object getter/setter), 114 (S_074),
