@@ -18,10 +18,13 @@ sprite-object struct (the `param_3`/`param_4` object pointer in the S_* bodies).
 | +0x1C / +0x1E | Timer interval | S_041 |
 | +0x20 / +0x22 | second interval | S_036 |
 | +0x28 / +0x2A | (S_043 reads) | |
-| +0x34 | sub-part array pointer | S_051 |
+| +0x2E | sub-part array (12-byte entries) | S_051 |
+| +0x30 | animation-frame array (4-byte entries) | |
+| +0x32/+0x34 | behavior array (allocator/register) | |
 | +0x38 | group id | S_044 |
 | +0x3C | word | S_034 |
 | +0x40 / +0x44 / +0x46 | frame fields | S_043 |
+| +0x4C | sub-part count | |
 | +0x4E | status byte (active/visible) | S_025, S_043, S_063 |
 | +0x50 | bool flag | S_046 |
 | +0x56 / +0x57 | flags | S_025 |
@@ -122,10 +125,13 @@ changed rects (restores backdrop) and redraws only the objects overlapping a
 dirty rect; the player uses it each frame. Full-frame `jg_scene_render` is
 kept for tests. **Mirror wired (2026-12-02):** tag 0x19 (S_004) sets
 `obj+0x5A`; the engine maps it to `jg_object.mirror` and passes it through
-`jg_blit_indexed`. **Composite sub-parts remain TODO**: the sub-part array
-offset is recorded inconsistently (`obj+0x2e` in PROJECT.md vs `obj+0x34` in
-this file's struct table) and the per-part render helper `func_0x00001498`
-needs decoding before a faithful port.
+`jg_blit_indexed`. **Composite sub-part offset settled (2026-12-02):** the
+sub-part array is `obj+0x2E` (12-byte entries) with count at `obj+0x4C` —
+PROJECT.md was right; this file's old `+0x34` row was the behavior array,
+not sub-parts. `obj+0x30` is a separate 4-byte animation-frame array (the
+`0x1421` append helper). The per-part renderer is `0x852`, which walks the
+12-byte entries and IntersectRects them; the exact 12-byte entry layout is
+the next decode before a faithful port.
 
 ## Type-5 path-follow behavior (ported 2026-12-01)
 
