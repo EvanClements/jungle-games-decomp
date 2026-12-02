@@ -105,10 +105,14 @@ handles to int16.
 The timers feeding this are S_036/S_041 (set intervals + due-times) and
 S_040/S_059 (set due-times), all internal to JUNGS01 (not script tags).
 
-**v1 engine status:** `jg_scene_animate` is a skeleton that re-arms due
-object timers and advances a frame counter; the per-type behavior bodies and
-the redraw/frame resolution are still to be ported. This is the remaining
-work for visible sprite animation.
+**v1 engine status:** `jg_scene_animate` re-arms object timers and advances
+frame counters; per-type behavior bodies for 1/5/9 are ported (timer
+structure). The blit primitives S_020/S_019 and the masked 0x21a6 variant are
+now ported in `engine/src/res/blit.c` (`jg_blit_fill`/`jg_blit_indexed`/
+`jg_blit_indexed_masked`) and `jg_scene_render` uses the indexed blit with the
+correct RLE row count (`count-1`). Still TODO: the dirty-rect erase/redraw
+compositor, sprite frame resolution (`FUN_1000_4164`), mirror propagation
+from object flags, and composite sub-parts.
 
 ## Type-5 path-follow behavior (ported 2026-12-01)
 

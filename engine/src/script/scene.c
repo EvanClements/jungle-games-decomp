@@ -1,5 +1,6 @@
 #include "jungle/scene.h"
 #include "jungle/audio.h"
+#include "jungle/blit.h"
 #include "jungle/sprite.h"
 #include <stdlib.h>
 #include <string.h>
@@ -313,8 +314,11 @@ size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
 
         jg_sprite_hdr hdr;
         if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) continue;
-        size_t want = (size_t)hdr.stride * hdr.count;
-        uint8_t *px = malloc(want);
+        /* RLE sprites store rows+1 in `count` (the offset-table entry count);
+           scatter sprites store the row count directly. */
+        int rows = (hdr.flags == 0x8000) ? (int)hdr.count - 1 : (int)hdr.count;
+        size_t want = (size_t)hdr.stride * (size_t)rows;
+        uint8_t *px = malloc(want ? want : 1);
         if (!px) continue;
         if (jg_sprite_decode(&res, px, want, &hdr, &e) != JG_OK) {
             free(px);
@@ -323,19 +327,8 @@ size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
 
         int dx = (int)objs[i].x - hdr.hot_x;
         int dy = (int)objs[i].y - hdr.hot_y;
-        for (int row = 0; row < hdr.count; row++) {
-            int fy = dy + row;
-            if (fy < 0 || fy >= h) continue;
-            const uint8_t *src = px + (size_t)row * hdr.stride;
-            uint8_t *dst = frame + (size_t)fy * pitch;
-            for (int col = 0; col < hdr.width; col++) {
-                uint8_t p = src[col];
-                if (p == 0) continue;            /* transparent */
-                int fx = dx + col;
-                if (fx < 0 || fx >= w) continue;
-                dst[fx] = p;
-            }
-        }
+        jg_blit_indexed(frame, w, h, pitch, dx, dy,
+                        px, hdr.stride, hdr.width, rows, false);
         free(px);
         drawn++;
     }

@@ -16,6 +16,7 @@ add_library(jungle STATIC
   src/error.c
   src/res/lzw.c
   src/res/rle.c
+  src/res/blit.c
   src/res/palette.c
   src/res/audio.c
   src/res/container.c
@@ -41,6 +42,7 @@ function(jg_add_test name)
 endfunction()
 
 jg_add_test(test_smoke)
+jg_add_test(test_blit)
 jg_add_test(test_lzw)
 jg_add_test(test_runs)
 jg_add_test(test_rle)
