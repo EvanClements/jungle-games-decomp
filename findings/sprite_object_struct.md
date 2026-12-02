@@ -138,10 +138,14 @@ struct sub_part { u16 w0; u16 w1; i16 left, top, right, bottom; }  // 12 bytes
 ```
 
 `left/top/right/bottom` is the sub-part bounding rect (relative to the
-parent); `w0`/`w1` are passed to the blit (`0x2305`, entered via `0x22fe`) as
-a sprite/flag pair. Decoding `0x2305`'s far-ptr/flags arguments pins their
-exact meaning; a faithful composite render (draw each sub-part sprite at the
-parent offset) needs that last decode.
+parent); `w0`/`w1` are a **far pointer** to the sub-part's sprite data (the
+blit `0x2306` does `LDS SI,[BP+0x14]` / `LES DI,[BP+0x18]`, so w0=offset,
+w1=segment). Blit `0x2306(flags_a, flags_b, dy2, dx2, dy, dx, h, w, far
+sprite_b, far sprite_a)` draws the overlap of two sprites' regions;
+`flags_a/flags_b` come from each object's `obj+0x3A`. A faithful composite
+render must resolve the far sprite pointer to a type-1 resource (the
+original stores in-memory sprite pointers; the engine will need the uid that
+built that pointer, likely present in the scene/type-15 data).
 
 ## Type-5 path-follow behavior (ported 2026-12-01)
 
