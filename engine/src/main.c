@@ -1,5 +1,4 @@
 #include "jungle/scene.h"
-#include "jungle/sprite.h"
 #include "jungle/palette.h"
 #include "jungle/platform.h"
 #include <stdio.h>
@@ -9,20 +8,6 @@
 static void audio_cb(void *ctx, const int16_t *pcm, size_t bytes) {
     (void)ctx;
     plat_audio_play(pcm, bytes);
-}
-
-/* Find the first flags==0x0000 (scatter) sprite: that is the scene backdrop. */
-static int find_background(jg_scene *s, size_t *index_out, jg_sprite_hdr *h) {
-    jg_container *c = jg_scene_container(s);
-    jg_error e;
-    for (size_t i = 0; i < c->index_count; i++) {
-        if (c->index[i].type != 1) continue;
-        jg_blob res;
-        if (jg_container_resource(c, i, &res, &e) != JG_OK) continue;
-        if (jg_sprite_parse_header(&res, h, &e) != JG_OK) continue;
-        if (h->flags == 0x0000) { *index_out = i; return 1; }
-    }
-    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -40,33 +25,13 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    /* The scene draws its own background object (a scatter sprite bound via
+       tag 0x3B), so the player composites onto a transparent frame rather
+       than a separately-decoded backdrop. VGA 640x480 is the game's native
+       mode. */
     int w = 640, h = 480, pitch = w;
-    uint8_t *backdrop = NULL;
-    uint8_t *frame = NULL;
-    jg_sprite_hdr bg;
-
-    /* Decode the scatter backdrop when the scene has one. */
-    size_t bg_index;
-    if (find_background(s, &bg_index, &bg)) {
-        jg_blob res;
-        jg_container_resource(jg_scene_container(s), bg_index, &res, &e);
-        size_t want = (size_t)bg.stride * bg.count;
-        backdrop = malloc(want);
-        if (!backdrop || jg_sprite_decode(&res, backdrop, want, &bg, &e) != JG_OK) {
-            fprintf(stderr, "error: %s\n", backdrop ? e.msg : "out of memory");
-            free(backdrop);
-            jg_scene_close(s);
-            return 1;
-        }
-        w = bg.width;
-        h = bg.count;
-        pitch = bg.stride;
-    }
-
-    frame = malloc((size_t)pitch * h);
-    if (!frame) { free(backdrop); jg_scene_close(s); return 1; }
-    if (backdrop) memcpy(frame, backdrop, (size_t)pitch * h);
-    else          memset(frame, 0, (size_t)pitch * h);
+    uint8_t *frame = calloc((size_t)w * h, 1);
+    if (!frame) { jg_scene_close(s); return 1; }
 
     jg_lut lut;
     jg_palette_build(&lut, jg_scene_container(s)->palette.data,
@@ -75,7 +40,6 @@ int main(int argc, char **argv) {
     if (!plat_init(w, h, "Timon & Pumbaa's Jungle Games")) {
         fprintf(stderr, "error: platform init failed\n");
         free(frame);
-        free(backdrop);
         jg_scene_close(s);
         return 1;
     }
@@ -95,18 +59,13 @@ int main(int argc, char **argv) {
         if (quit) break;
         jg_scene_tick(s, plat_ticks_ms());
         jg_scene_animate(s, plat_ticks_ms());
-        /* Dirty-rect redraw: erase changed rects from the backdrop, then
-           redraw only the affected objects. */
-        if (backdrop)
-            jg_scene_render_dirty(s, frame, w, h, pitch, backdrop);
-        else
-            jg_scene_render(s, frame, w, h, pitch);
+        memset(frame, 0, (size_t)w * h);
+        jg_scene_render(s, frame, w, h, pitch);
         plat_present(frame, pitch, &lut);
     }
 
     plat_quit();
     free(frame);
-    free(backdrop);
     jg_scene_close(s);
     return 0;
 }
