@@ -88,3 +88,36 @@ bundle's segment byte applying to all entries.
 
 27 (debug output), 104 (print, unused in shipped scripts), 120 (S_076
 window/dialog), 137 (input-device select).
+
+## Remaining-cluster decode notes (2026-12-02)
+
+**String builtins (57/58/99/100/116/117/118) — resolver decoded.** The
+string handle is resolved by JUNGLE.EXE seg2 `0xe9c0`:
+
+```
+handle == 0            -> null
+handle & 0x8000        -> resource string (clears bit 15, resource lookup)
+else                   -> index = (handle & 0x7fff) - 1
+```
+
+The string table is a DS-global descriptor block at `[0x10A0]:[0x10A2]` with
+count `[0x150C]` and 24-byte entries; the resolver reads a limit word at
+`base + 24*count + 0x12` and the string-data far pointer at
+`base + 24*count + 0x14/+0x16`, then returns `data + index*128` (128-byte
+string slots). Porting needs (a) a runtime string table and (b) finding what
+populates it (a startup tag or a container resource). The string ops
+themselves are plain C: strcmp, stricmp, strstr/indexOf, getchar, setchar,
+strcpy (KERNEL LSTRCMP/LSTRCMPI/LSTRLEN/LSTRCPY).
+
+**125 (binary) and 111/107 (object getter/setter) are sprite-descriptor ops.**
+125 resolves arg0 to a type-1 object (`uid = handle-0x7531`) and arg1 to a
+type-1/16 resource, then runs a sprite composition helper — it needs the
+sprite-descriptor model before porting. 111/107 operate on the current
+object's descriptor fields via HandleToDescr, same dependency.
+
+**121/122/123 (fixed-point x10000) are 32-bit scaled arithmetic.** Wrapper
+arg layout for 123 (DIV): `arg0 = pair.int, arg1 = pair.frac, arg2 = &a,
+arg3 = &b`; numerator `= arg1 + 10000*arg0`, denominator
+`= *arg3 + 10000 * *arg2`, then `__aFldiv` and a shared tail that splits the
+quotient back into {int, frac} (divide/mod by 10000). Self-contained but
+needs the shared tail `0x15ff` decoded to nail the result scaling.
