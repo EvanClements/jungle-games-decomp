@@ -357,6 +357,14 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         if (a < 2700) return 2;
         return 3;
     }
+    case 127: {                       /* reflect(angle, normal) -> 2*n - a */
+        if (argc < 2) return 0;
+        /* REFLECTANGLE: (arg1*2 - arg0) reduced to [0, 3600) degrees*10. */
+        int32_t r = 2 * args[1] - args[0];
+        r %= 3600;
+        if (r < 0) r += 3600;
+        return r;
+    }
     case 98:                          /* abs(x) */
         return argc ? (args[0] < 0 ? -args[0] : args[0]) : 0;
     case 135:                         /* min(a,b) */

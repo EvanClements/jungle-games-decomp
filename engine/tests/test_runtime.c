@@ -792,6 +792,20 @@ static int test_builtin_math(void) {
     e_imm(&b, 133); e_imm(&b, 2700); e_call(&b, 1); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 3);
 
+    /* reflect: 2*normal - angle, normalized to [0, 3600). */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 127); e_imm(&b, 100); e_imm(&b, 500); e_call(&b, 2); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 900);
+
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 127); e_imm(&b, 1000); e_imm(&b, 2000); e_call(&b, 2); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 3000);
+
+    /* negative wraps: 2*100 - 3500 = -3300 -> 300. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 127); e_imm(&b, 3500); e_imm(&b, 100); e_call(&b, 2); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0); CHECK(out == 300);
+
     jg_runtime_destroy(rt);
     return 0;
 }
