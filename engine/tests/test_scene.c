@@ -234,6 +234,43 @@ static int test_arm_and_animate(const char *dir) {
     return 0;
 }
 
+/* Type 16 (and 13/14/15/18/21) have no per-frame animation. */
+static int test_behavior_noop(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_runtime *rt = jg_scene_runtime(s);
+
+    /* builtin 90(handle 0x8B9F, type 16, a, b) -> no per-frame body. */
+    uint8_t b[128]; size_t n = 0;
+    put16(b, &n, 0x4C); put16(b, &n, 0);
+    size_t stmt = n - 4;
+    b[n++] = 0x01; put16(b, &n, 90);
+    b[n++] = 0x01; put16(b, &n, (int16_t)0x8B9F);
+    b[n++] = 0x01; put16(b, &n, 16);
+    b[n++] = 0x01; put16(b, &n, 30);
+    b[n++] = 0x01; put16(b, &n, 70);
+    b[n++] = 0x0C; put16(b, &n, 0); put16(b, &n, 4);
+    b[n++] = 0x00;
+    b[stmt + 2] = (uint8_t)((n - stmt) & 0xFF);
+    b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
+    put16(b, &n, 0x2C);
+    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].behavior == 16);
+    o[0].due_a = 100; o[0].due_b = 100;
+    o[0].interval_a = 50; o[0].interval_b = 50;
+    CHECK(jg_scene_animate(s, 200) == 0);   /* no re-arm, no frame */
+    CHECK(o[0].frame == 0);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -281,6 +318,7 @@ int main(void) {
     if (test_audio_play(dir)) return 1;
     if (test_animate(dir)) return 1;
     if (test_arm_and_animate(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm ok\n");
+    if (test_behavior_noop(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop ok\n");
     return 0;
 }

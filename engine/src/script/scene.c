@@ -225,7 +225,13 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
             continue;
         }
 
-        /* Generic re-arm skeleton (other behavior types). */
+        /* 16 (and 13/14/15/18) have no per-frame body; 21 is a
+           callback/emit operation, not an animation. */
+        if (o->behavior == 13 || o->behavior == 14 || o->behavior == 15 ||
+            o->behavior == 16 || o->behavior == 18 || o->behavior == 21)
+            continue;
+
+        /* Generic re-arm skeleton (types 1/2/4/7/9/10/11/12/17...). */
         if (o->due_a && (int32_t)(now_ms - o->due_a) >= 0) {
             if (o->interval_a) o->due_a += o->interval_a;
             else               o->due_a = 0;

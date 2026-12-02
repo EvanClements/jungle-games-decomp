@@ -234,8 +234,42 @@ constructor subtracts `0x7531`. Exception: type 8 takes no params and is
 **Engine port status:** type 5 (path) fully ported; type 8 (hide) wired as
 `visible=false`; every other type stores the decoded block in
 `jg_object.bparam[]` (`bparam_count`) via builtin 90/91 but has no per-frame
-behavior yet. Per-frame dispatch `FUN_1000_4b16` (17-case) is the next step
-(mapped in the S_001 section).
+behavior yet.
+
+## Per-frame behavior dispatch (FUN_1000_4b16, 2026-12-02)
+
+`FUN_1000_4b16(obj)` reads `type = *(obj+0x34)` and jumps via the table at
+`0x4b38`. The 21-entry map (type -> per-frame fn), with the shipped usage:
+
+| type | per-frame | notes |
+|---|---|---|
+| 1 | `0x35cc` | timer-A driven; hot |
+| 2 | `0x0d3c` | rare |
+| 4 | `0x042a` | |
+| 5 | `0x1868` | path follower (ported) |
+| 7 | `0x41d6` | rare |
+| 8 | `S_025` (`0x3970`) | stop/hide (ported) |
+| 9 | `0x3f34` | timer-B driven; hot |
+| 10 | `0x4022` | |
+| 11 | `0x62c6` | rare |
+| 12 | `0x4324` | rare |
+| 13/14/15/16/18 | default `0x4c08` | **no per-frame behavior** |
+| 17 | `S_043` (`0x3a9e`) | some |
+| 19/20/21 | `0x43be` | callback/emit (see below) |
+| 22 | `0x4d86` | |
+
+So of the hot types, **16 is a no-op per-frame** (its constructor stores a
+block that other systems read). **21** (`0x43be`) copies the behavior array
+into `ctx+0xA84` and invokes the module callback `ctx+0x0C` with
+`(ctx+0xA84, obj+0x3C)` — a message/emit operation, not an animation, so the
+engine v1 leaves it unanimated. **1** (`0x35cc`) is timer-A driven: when
+`now >= due_a` it reads `behavior+6` (0 => done, return 1) and `behavior+8`
+(`0xFFFF` guard) and updates the object via the remap table
+`ctx+0x44C/0x44E`. **9** (`0x3f34`) is timer-B driven: when `now >= due_b` it
+re-arms `due_b += interval_b` and conditionally sets `obj+0x51` when
+`obj+0x55` and timer A is also due. Types 1/9/21 remain TODO for a faithful
+per-frame port; the engine currently runs them through the generic re-arm
+skeleton.
 
 ## Event table (tag 0x0C) = key -> handler dispatch
 
