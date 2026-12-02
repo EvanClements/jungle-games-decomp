@@ -51,6 +51,12 @@ typedef struct {
     uint16_t ux2, uy2;       /* P2 uid refs (dynamic mode) */
     uint16_t max_uid;        /* max-frame uid ref (dynamic mode) */
     uint16_t path_rel;       /* rel_flag (dynamic mode) */
+    /* Other 21-case behaviors (FUN_1000_57d6): the decoded param block after
+       `type`. builtin 90 (relative) stores raw values; builtin 91 (absolute)
+       stores uid handles minus 0x7531, matching the constructors. Type 8 is
+       stop/hide (visible=false) and needs no params. */
+    int16_t  bparam[6];
+    uint8_t  bparam_count;
 } jg_object;
 
 typedef struct {

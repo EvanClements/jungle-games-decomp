@@ -365,6 +365,20 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                 o->max_uid = (uint16_t)(argc > 6 ? (int32_t)args[6] - 0x7531 : 0);
                 o->path_rel = (argc > 7 && args[7] >= 1) ? 1 : 0;
             }
+        } else if (type == 8) {
+            /* S_025 stop/hide: set the status byte (visible) off. */
+            o->visible = false;
+        } else {
+            /* Other 21-case behaviors: preserve the decoded param block so a
+               future per-frame port can consume it. Relative = raw values;
+               absolute = uid handles (constructor subtracts 0x7531). */
+            o->bparam_count = (uint8_t)((argc > 2) ? (argc - 2) : 0);
+            if (o->bparam_count > 6) o->bparam_count = 6;
+            for (uint8_t k = 0; k < o->bparam_count; k++) {
+                int32_t v = args[2 + k];
+                o->bparam[k] = (fn == 90) ? (int16_t)v
+                                          : (int16_t)(v - 0x7531);
+            }
         }
         return 0;
     }

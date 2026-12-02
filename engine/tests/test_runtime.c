@@ -592,6 +592,48 @@ static int test_object_timers(void) {
     return 0;
 }
 
+/* 21-case behavior constructors: type 8 (stop/hide) + generic param block. */
+static int test_builtin_behavior_types(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    buf_t b;
+
+    /* type 8 (S_025 stop/hide): builtin 90(handle, 8) hides the object. */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 90); e_imm(&b, (int16_t)0x8B9F); e_imm(&b, 8);
+    e_call(&b, 2); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_object_count(rt) == 1);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].behavior == 8);
+    CHECK(o[0].visible == false);
+
+    /* type 9 relative/raw: builtin 90(handle, 9, a, b, c). */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 90); e_imm(&b, (int16_t)0x8C00); e_imm(&b, 9);
+    e_imm(&b, 10); e_imm(&b, 20); e_imm(&b, 30);
+    e_call(&b, 5); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    jg_object *p = jg_runtime_objects_mut(rt);
+    CHECK(p[1].behavior == 9 && p[1].bparam_count == 3);
+    CHECK(p[1].bparam[0] == 10 && p[1].bparam[1] == 20 && p[1].bparam[2] == 30);
+
+    /* type 21 absolute/uid handles: builtin 91(handle, 21, uid1, uid2). */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 91); e_imm(&b, (int16_t)0x8D00); e_imm(&b, 21);
+    e_imm(&b, (int16_t)(0x100 + 0x7531));
+    e_imm(&b, (int16_t)(0x101 + 0x7531));
+    e_call(&b, 4); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    jg_object *q = jg_runtime_objects_mut(rt);
+    CHECK(q[2].behavior == 21 && q[2].bparam_count == 2);
+    CHECK(q[2].bparam[0] == 0x100 && q[2].bparam[1] == 0x101);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Effect records are forwarded to the hook; NOP (0x2D) is not. */
 typedef struct { uint16_t tags[8]; uint16_t lens[8]; int n; } effect_log;
 static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len) {
@@ -641,6 +683,7 @@ int main(void) {
     if (test_builtin_minmax()) return 1;
     if (test_builtin_90_91()) return 1;
     if (test_object_timers()) return 1;
+    if (test_builtin_behavior_types()) return 1;
     if (test_iskeydown()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");

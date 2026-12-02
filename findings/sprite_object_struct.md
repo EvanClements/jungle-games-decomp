@@ -200,6 +200,43 @@ variable store each frame. Ported as `builtin_cb` cases 90/91 +
 `object_find_or_create_behavior`, with `jg_scene_animate` resolving
 `path_dynamic` objects.
 
+## 21-case behavior dispatcher (FUN_1000_57d6) constructor map
+
+`FUN_1000_57d6(flag, argc, far params, obj)` reads `type = params[0]` and
+jumps via a 21-entry table at `0x57fa`. Each case pushes a constructor's
+args and calls it; the constructor's first act is `FUN_1000_52c6(type,obj)`
+to allocate the behavior array (`obj+0x32`, type word at `+0`).
+
+| type | case | constructor | signature | shipped use |
+|---|---|---|---|---|
+| 1 | 0x582a | 0x5344 | (flag, far params, obj) | hot |
+| 2 | 0x583a | 0x53dc | (flag, argc, far params, obj) | rare |
+| 3/6/10/18/19/20 | 0x5824 | — | default/no-op | — |
+| 4 | 0x584e | 0x548c | (flag, obj) | — |
+| 5 | 0x5860 | 0x54b8 | (flag, far params, obj) | ported, not shipped |
+| 7 | 0x5870 | 0x55f0 | (flag, far params, obj) | rare |
+| 8 | 0x5880 | 0x5694 | (flag, obj) | hot |
+| 9 | 0x588c | 0x56c8 | (flag, far params, obj) | hot |
+| 11 | 0x589c | 0x59d4 | (flag, far params, obj) | rare |
+| 12 | 0x58ac | 0x5a1a | (flag, argc, far params, obj) | rare |
+| 13 | 0x58be | 0x5aaa | (flag, far params, obj) | — |
+| 14 | 0x58ce | 0x5b78 | (flag, far params, obj) | — |
+| 15 | 0x58de | 0x5b04 | (flag, far params, obj) | some |
+| 16 | 0x58ee | 0x5bec | (flag, argc, far params, obj) | hot |
+| 17 | 0x5900 | 0x5cb6 | (flag, argc, far params, obj) | some |
+| 21 | 0x5912 | 0x592e | (flag, argc, far params, obj) | hot (JUNGMAIN menu) |
+
+**Param-block convention (verified):** relative (builtin 90, flag=1) passes
+raw words; absolute (builtin 91, flag=0) passes uid handles and the
+constructor subtracts `0x7531`. Exception: type 8 takes no params and is
+`S_025` stop/hide (`obj+0x4E` status byte -> 0).
+
+**Engine port status:** type 5 (path) fully ported; type 8 (hide) wired as
+`visible=false`; every other type stores the decoded block in
+`jg_object.bparam[]` (`bparam_count`) via builtin 90/91 but has no per-frame
+behavior yet. Per-frame dispatch `FUN_1000_4b16` (17-case) is the next step
+(mapped in the S_001 section).
+
 ## Event table (tag 0x0C) = key -> handler dispatch
 
 Confirmed by histogramming tag 0x0C across the corpus: `idx` is a Windows
