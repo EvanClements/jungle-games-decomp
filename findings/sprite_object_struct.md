@@ -278,8 +278,17 @@ status/active flags, decrements `behavior+6`, and returns done when it hits 0.
 The engine models this as `behavior_frames` + `frame`, interval =
 `var_get(bparam[2])`, and `visible=true` each fire; the actual sprite-frame
 redraw (helper `0x36a2`/`0x370e` dirty-rect pipeline) is still TODO. Types
-9/21 remain TODO for a faithful per-frame port; type 9 runs the generic
-re-arm skeleton, type 21 is left unanimated.
+9/21 remain TODO for a faithful per-frame port; type 9 is now ported as a
+dual-timer loop (see below) and type 21 is left unanimated.
+
+**Type 9 ported (2026-12-02, timer structure):** the constructor
+(`0x56c8`) stores the target/delta + speed in the behavior array; the
+per-frame body `0x3f34` is a **dual-timer sprite update**: timer B (primary)
+re-arms `due_b += interval_b` and redraws; timer A (secondary, gated by
+`obj+0x55`) re-arms `due_a += interval_a` and redraws. The engine models this
+in `jg_scene_animate` as two independent re-arm/advance branches (timer B
+advances `frame`; both mark `visible=true`); the `+0x55` gate is approximated
+by `due_a != 0`, and the shared dirty-rect redraw helpers remain TODO.
 
 ## Event table (tag 0x0C) = key -> handler dispatch
 

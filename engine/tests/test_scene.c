@@ -320,6 +320,54 @@ static int test_type1_animate(const char *dir) {
     return 0;
 }
 
+/* Type 9 per-frame: dual-timer sprite update (FUN_1000_3f34). */
+static int test_type9_animate(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_runtime *rt = jg_scene_runtime(s);
+
+    /* builtin 90(handle 0x8B9F, type 9, p0..p4 = 0,0,0,0,0). */
+    uint8_t b[128]; size_t n = 0;
+    put16(b, &n, 0x4C); put16(b, &n, 0);
+    size_t stmt = n - 4;
+    b[n++] = 0x01; put16(b, &n, 90);
+    b[n++] = 0x01; put16(b, &n, (int16_t)0x8B9F);
+    b[n++] = 0x01; put16(b, &n, 9);
+    b[n++] = 0x01; put16(b, &n, 0);
+    b[n++] = 0x01; put16(b, &n, 0);
+    b[n++] = 0x01; put16(b, &n, 0);
+    b[n++] = 0x01; put16(b, &n, 0);
+    b[n++] = 0x01; put16(b, &n, 0);
+    b[n++] = 0x0C; put16(b, &n, 0); put16(b, &n, 7);
+    b[n++] = 0x00;
+    b[stmt + 2] = (uint8_t)((n - stmt) & 0xFF);
+    b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
+    put16(b, &n, 0x2C);
+    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].behavior == 9);
+
+    /* RT_035 arms timer A (50 ms) then timer B (100 ms) at now=0. */
+    CHECK(jg_runtime_arm_timers(rt, 0x166E, 50, 100, 0) == &o[0]);
+    CHECK(o[0].interval_a == 50 && o[0].interval_b == 100);
+    CHECK(o[0].due_a == 50 && o[0].due_b == 100);
+
+    CHECK(jg_scene_animate(s, 49) == 0);       /* neither due */
+    CHECK(jg_scene_animate(s, 50) == 1);       /* timer A only */
+    CHECK(o[0].due_a == 100 && o[0].frame == 0);
+    CHECK(jg_scene_animate(s, 100) == 2);      /* both timers */
+    CHECK(o[0].due_a == 150 && o[0].due_b == 200);
+    CHECK(o[0].frame == 1);                    /* timer B advanced one frame */
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -369,6 +417,7 @@ int main(void) {
     if (test_arm_and_animate(dir)) return 1;
     if (test_behavior_noop(dir)) return 1;
     if (test_type1_animate(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 ok\n");
+    if (test_type9_animate(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 ok\n");
     return 0;
 }

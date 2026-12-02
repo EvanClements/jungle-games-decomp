@@ -242,6 +242,26 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
             continue;
         }
 
+        /* Type 9 (FUN_1000_3f34): dual-timer sprite update. Timer B is the
+           primary animation clock; timer A is a secondary (gated by +0x55 in
+           the original; v1 arms it whenever due_a is set). Both re-arm and
+           mark the object visible (the redraw helpers are the shared dirty-
+           rect pipeline, still TODO). */
+        if (o->behavior == 9) {
+            if (o->due_b && (int32_t)(now_ms - o->due_b) >= 0) {
+                o->due_b += o->interval_b;
+                o->frame++;
+                o->visible = true;
+                fired++;
+            }
+            if (o->due_a && (int32_t)(now_ms - o->due_a) >= 0) {
+                o->due_a += o->interval_a;
+                o->visible = true;
+                fired++;
+            }
+            continue;
+        }
+
         /* 16 (and 13/14/15/18) have no per-frame body; 21 is a
            callback/emit operation, not an animation. */
         if (o->behavior == 13 || o->behavior == 14 || o->behavior == 15 ||
