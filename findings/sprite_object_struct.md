@@ -148,11 +148,16 @@ c = (t*t*(c2-c0) + t*s*((c1-c0)*4 - (c2-c0))) >> 20 + c0
 The curve passes through c1 at the midpoint (frame == max/2) and c2 at the
 end (frame == max). Ported as `jg_sprite_path_step` in src/res/sprite.c.
 
-**Remaining wiring for live animation:** builtin 90/91 (`CreateDispatch`,
-handlers 0x2148/0x219c in JUNGLE.EXE) must build the 7-word param block from
-its variadic script args and populate the object's path fields, and
-`S_041`/`S_036` (the timer interval) must be called to arm the animation.
-The path math + behavior step themselves are ported and unit-tested.
+**Wiring for live animation (done 2026-12-02):** builtin 90/91 builds the
+7-word param block and populates the object's path fields (see the
+BuiltinFunctionDispatch note below), and the object timers are armed by the
+`S_036`/`S_041`/`S_040`/`S_059` equivalents (`jg_object_arm_a/b`,
+`jg_object_set_due_a/b`) reached through the `RT_035` equivalent
+`jg_runtime_arm_timers(rt, uid, interval_a, interval_b, now)` — matching the
+original chain `RT_035 -> S_041 -> S_036`. In the shipped title `RT_035` is
+an export reachable only via the unused external-DLL bridge, so the engine
+exposes it as a public API rather than a builtin; the type-5 path math +
+behavior step are ported and unit-tested end-to-end.
 
 ### BuiltinFunctionDispatch re-located (2026-12-02)
 

@@ -562,6 +562,36 @@ static int test_builtin_90_91(void) {
     return 0;
 }
 
+/* Object animation timers (S_036/S_041/S_040/S_059 + RT_035 arming). */
+static int test_object_timers(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    buf_t b;
+
+    /* create a type-5 path object: handle 0x8B9F -> uid 0x166E */
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 90); e_imm(&b, (int16_t)0x8B9F); e_imm(&b, 5);
+    e_imm(&b, 10); e_imm(&b, 20); e_imm(&b, 30); e_imm(&b, 40);
+    e_imm(&b, 6); e_imm(&b, 0); e_call(&b, 8); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_object_count(rt) == 1);
+
+    /* RT_035: S_041(interval_b=100) then S_036(interval_a=50) at now=1000. */
+    jg_object *o = jg_runtime_arm_timers(rt, 0x166E, 50, 100, 1000);
+    CHECK(o != NULL);
+    CHECK(o->interval_b == 100 && o->interval_a == 50);
+    CHECK(o->due_b == 1100 && o->due_a == 1050);
+
+    /* S_059/S_040 set the due times directly. */
+    jg_object_set_due_b(o, 2222);
+    jg_object_set_due_a(o, 1111);
+    CHECK(o->due_b == 2222 && o->due_a == 1111);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Effect records are forwarded to the hook; NOP (0x2D) is not. */
 typedef struct { uint16_t tags[8]; uint16_t lens[8]; int n; } effect_log;
 static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len) {
@@ -610,6 +640,7 @@ int main(void) {
     if (test_builtin_abs()) return 1;
     if (test_builtin_minmax()) return 1;
     if (test_builtin_90_91()) return 1;
+    if (test_object_timers()) return 1;
     if (test_iskeydown()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");

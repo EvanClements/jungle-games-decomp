@@ -116,6 +116,41 @@ static jg_object *object_find_or_create_behavior(jg_runtime *rt,
     return o;
 }
 
+static jg_object *object_by_uid(jg_runtime *rt, uint16_t uid) {
+    for (size_t i = 0; i < rt->object_count; i++)
+        if (rt->objects[i].uid == uid) return &rt->objects[i];
+    return NULL;
+}
+
+/* ---- object animation timers (S_036/S_041/S_040/S_059) ------------- */
+
+void jg_object_arm_b(jg_object *o, uint16_t lo, uint16_t hi, uint32_t now_ms) {
+    (void)hi;                       /* engine intervals are 16-bit ms */
+    o->interval_b = lo;
+    o->due_b = now_ms + o->interval_b;
+    o->due_a = now_ms + o->interval_a;
+}
+
+void jg_object_arm_a(jg_object *o, uint16_t lo, uint16_t hi, uint32_t now_ms) {
+    (void)hi;
+    o->interval_a = lo;
+    o->due_b = now_ms + o->interval_b;
+    o->due_a = now_ms + o->interval_a;
+}
+
+void jg_object_set_due_b(jg_object *o, uint32_t due) { o->due_b = due; }
+void jg_object_set_due_a(jg_object *o, uint32_t due) { o->due_a = due; }
+
+jg_object *jg_runtime_arm_timers(jg_runtime *rt, uint16_t uid,
+                                 uint16_t interval_a, uint16_t interval_b,
+                                 uint32_t now_ms) {
+    jg_object *o = object_by_uid(rt, uid);
+    if (!o) return NULL;
+    jg_object_arm_b(o, interval_b, 0, now_ms);   /* S_041 first */
+    jg_object_arm_a(o, interval_a, 0, now_ms);   /* then S_036 */
+    return o;
+}
+
 static void jg_runtime_set_alive(jg_runtime *rt, uint16_t uid, bool alive) {
     for (size_t i = 0; i < rt->object_count; i++) {
         if (rt->objects[i].uid == uid) { rt->objects[i].alive = alive; return; }

@@ -91,6 +91,14 @@ size_t         jg_runtime_object_count(const jg_runtime *rt);
 const jg_object *jg_runtime_objects(const jg_runtime *rt);
 jg_object      *jg_runtime_objects_mut(jg_runtime *rt);
 
+/* Object animation timers (JUNGS01 S_036/S_041/S_040/S_059). The original
+   stores 32-bit (lo,hi) intervals; the engine models intervals as 16-bit ms
+   and due times as 32-bit ms, so `hi` is accepted and ignored. */
+void jg_object_arm_b(jg_object *o, uint16_t lo, uint16_t hi, uint32_t now_ms);
+void jg_object_arm_a(jg_object *o, uint16_t lo, uint16_t hi, uint32_t now_ms);
+void jg_object_set_due_b(jg_object *o, uint32_t due);
+void jg_object_set_due_a(jg_object *o, uint32_t due);
+
 /* Timer table (tag 0x13) and event table (tag 0x0C). */
 typedef struct {
     uint16_t idx;
@@ -112,6 +120,13 @@ void              jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms);
    periodic timers are re-armed for their delay. Returns the count collected. */
 size_t            jg_runtime_poll_timers(jg_runtime *rt, uint32_t now,
                                           uint16_t *fns, size_t max);
+
+/* RT_035 equivalent: resolve uid to its type-15 behavior object and arm both
+   object timers -- S_041(interval_b) then S_036(interval_a) -- at `now_ms`.
+   Returns the object, or NULL if no such object exists. */
+jg_object         *jg_runtime_arm_timers(jg_runtime *rt, uint16_t uid,
+                                          uint16_t interval_a, uint16_t interval_b,
+                                          uint32_t now_ms);
 
 /* Keyboard state (builtin 47 = iskeydown reads this). vk is the game's key
    code (whatever the scripts pass); stored masked to 8 bits. */

@@ -182,6 +182,58 @@ static int test_animate(const char *dir) {
     return 0;
 }
 
+/* End-to-end: builtin 90 creates a type-5 path object, jg_runtime_arm_timers
+   (RT_035) arms it, and the scene animation advances it. */
+static int test_arm_and_animate(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_runtime *rt = jg_scene_runtime(s);
+
+    /* STMT: builtin 90(handle 0x8B9F, type 5, ctrl 50,50, end 100,100,
+       max 10, rel 0). */
+    uint8_t b[256]; size_t n = 0;
+    put16(b, &n, 0x4C); put16(b, &n, 0);           /* size patched below */
+    size_t stmt = n - 4;
+    b[n++] = 0x01; put16(b, &n, 90);               /* fn */
+    b[n++] = 0x01; put16(b, &n, (int16_t)0x8B9F);  /* handle */
+    b[n++] = 0x01; put16(b, &n, 5);                /* type */
+    b[n++] = 0x01; put16(b, &n, 50);
+    b[n++] = 0x01; put16(b, &n, 50);
+    b[n++] = 0x01; put16(b, &n, 100);
+    b[n++] = 0x01; put16(b, &n, 100);
+    b[n++] = 0x01; put16(b, &n, 10);
+    b[n++] = 0x01; put16(b, &n, 0);
+    b[n++] = 0x0C; put16(b, &n, 0); put16(b, &n, 8);
+    b[n++] = 0x00;
+    b[stmt + 2] = (uint8_t)((n - stmt) & 0xFF);
+    b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
+    put16(b, &n, 0x2C);
+
+    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_object_count(rt) == 1);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].behavior == 5 && o[0].path_max == 10);
+    CHECK(o[0].px1 == 50 && o[0].py1 == 50);
+    CHECK(o[0].px2 == 100 && o[0].py2 == 100);
+
+    /* arm both timers at now=0 (RT_035: S_041 then S_036). */
+    CHECK(jg_runtime_arm_timers(rt, 0x166E, 50, 100, 0) == &o[0]);
+    CHECK(o[0].interval_b == 100 && o[0].due_b == 100);
+
+    CHECK(jg_scene_animate(s, 90) == 0);           /* before due_b */
+    CHECK(jg_scene_animate(s, 100) == 1);          /* frame 1 */
+    CHECK(o[0].frame == 1);
+    CHECK(o[0].x == 9 && o[0].y == 9);             /* curve near start */
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -228,6 +280,7 @@ int main(void) {
     if (test_dispatch(dir)) return 1;
     if (test_audio_play(dir)) return 1;
     if (test_animate(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate ok\n");
+    if (test_arm_and_animate(dir)) return 1;
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm ok\n");
     return 0;
 }
