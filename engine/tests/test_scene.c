@@ -204,7 +204,7 @@ static int test_arm_and_animate(const char *dir) {
     put16(b, &n, 0x4C); put16(b, &n, 0);           /* size patched below */
     size_t stmt = n - 4;
     b[n++] = 0x01; put16(b, &n, 90);               /* fn */
-    b[n++] = 0x01; put16(b, &n, (int16_t)0x8B9F);  /* handle */
+    b[n++] = 0x01; put16(b, &n, 0x8B9F);  /* handle */
     b[n++] = 0x01; put16(b, &n, 5);                /* type */
     b[n++] = 0x01; put16(b, &n, 50);
     b[n++] = 0x01; put16(b, &n, 50);
@@ -254,7 +254,7 @@ static int test_behavior_noop(const char *dir) {
     put16(b, &n, 0x4C); put16(b, &n, 0);
     size_t stmt = n - 4;
     b[n++] = 0x01; put16(b, &n, 90);
-    b[n++] = 0x01; put16(b, &n, (int16_t)0x8B9F);
+    b[n++] = 0x01; put16(b, &n, 0x8B9F);
     b[n++] = 0x01; put16(b, &n, 16);
     b[n++] = 0x01; put16(b, &n, 30);
     b[n++] = 0x01; put16(b, &n, 70);
@@ -292,7 +292,7 @@ static int test_type1_animate(const char *dir) {
     put16(b, &n, 0x4C); put16(b, &n, 0);
     size_t stmt = n - 4;
     b[n++] = 0x01; put16(b, &n, 90);
-    b[n++] = 0x01; put16(b, &n, (int16_t)0x8B9F);
+    b[n++] = 0x01; put16(b, &n, 0x8B9F);
     b[n++] = 0x01; put16(b, &n, 1);
     b[n++] = 0x01; put16(b, &n, 0);
     b[n++] = 0x01; put16(b, &n, 2);
@@ -340,7 +340,7 @@ static int test_type9_animate(const char *dir) {
     put16(b, &n, 0x4C); put16(b, &n, 0);
     size_t stmt = n - 4;
     b[n++] = 0x01; put16(b, &n, 90);
-    b[n++] = 0x01; put16(b, &n, (int16_t)0x8B9F);
+    b[n++] = 0x01; put16(b, &n, 0x8B9F);
     b[n++] = 0x01; put16(b, &n, 9);
     b[n++] = 0x01; put16(b, &n, 0);
     b[n++] = 0x01; put16(b, &n, 0);

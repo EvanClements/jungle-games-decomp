@@ -12,8 +12,15 @@ static void patch16(buf_t *b, size_t at, uint16_t v) {
 }
 static void tag(buf_t *b, uint16_t t)  { put16(b, t); }
 
-/* RPN expression helpers */
-static void e_imm(buf_t *b, int16_t v)  { put8(b, 0x01); put16(b, (uint16_t)v); }
+/* Type-15 object handles are 16-bit words (uid + 0x7531) that the VM
+   sign-extends to int32. Taking the word through a parameter keeps the
+   call sites free of constant-truncation casts, which MSVC rejects under
+   /W4 /WX (C4310). */
+static int16_t h16(uint16_t word) { return (int16_t)word; }
+
+/* RPN expression helpers. Immediates are one word wide and may be negative,
+   so take int32 and keep the low 16 bits. */
+static void e_imm(buf_t *b, int32_t v)  { put8(b, 0x01); put16(b, (uint16_t)((uint32_t)v & 0xFFFFu)); }
 static void e_var(buf_t *b, uint16_t u) { put8(b, 0x02); put16(b, u); }
 static void e_addr(buf_t *b, uint16_t u){ put8(b, 0x04); put16(b, u); }
 static void e_store(buf_t *b)           { put8(b, 0x08); }
@@ -521,7 +528,7 @@ static int test_builtin_90_91(void) {
     /* builtin 90(handle, type=5, ctrl, end, max, rel=0) */
     memset(&b, 0, sizeof b);
     e_imm(&b, 90);
-    e_imm(&b, (int16_t)0x8B9F);            /* handle -> uid 0x166E */
+    e_imm(&b, h16(0x8B9F));            /* handle -> uid 0x166E */
     e_imm(&b, 5);
     e_imm(&b, 10); e_imm(&b, 20);          /* ctrl */
     e_imm(&b, 30); e_imm(&b, 40);          /* end */
@@ -543,7 +550,7 @@ static int test_builtin_90_91(void) {
     /* re-run with rel=1 after moving the object: P1/P2 offset by P0 */
     o[0].x = 5; o[0].y = 7;
     memset(&b, 0, sizeof b);
-    e_imm(&b, 90); e_imm(&b, (int16_t)0x8B9F); e_imm(&b, 5);
+    e_imm(&b, 90); e_imm(&b, h16(0x8B9F)); e_imm(&b, 5);
     e_imm(&b, 10); e_imm(&b, 20); e_imm(&b, 30); e_imm(&b, 40);
     e_imm(&b, 6); e_imm(&b, 1); e_call(&b, 8); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
@@ -557,7 +564,7 @@ static int test_builtin_90_91(void) {
     jg_runtime_var_set(rt, 0x104, 6);
     memset(&b, 0, sizeof b);
     e_imm(&b, 91);
-    e_imm(&b, (int16_t)0x8C00);            /* handle -> uid 0x16CF */
+    e_imm(&b, h16(0x8C00));            /* handle -> uid 0x16CF */
     e_imm(&b, 5);
     e_imm(&b, (int16_t)(0x100 + 0x7531));
     e_imm(&b, (int16_t)(0x101 + 0x7531));
@@ -590,7 +597,7 @@ static int test_object_timers(void) {
 
     /* create a type-5 path object: handle 0x8B9F -> uid 0x166E */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 90); e_imm(&b, (int16_t)0x8B9F); e_imm(&b, 5);
+    e_imm(&b, 90); e_imm(&b, h16(0x8B9F)); e_imm(&b, 5);
     e_imm(&b, 10); e_imm(&b, 20); e_imm(&b, 30); e_imm(&b, 40);
     e_imm(&b, 6); e_imm(&b, 0); e_call(&b, 8); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
@@ -620,7 +627,7 @@ static int test_builtin_behavior_types(void) {
 
     /* type 8 (S_025 stop/hide): builtin 90(handle, 8) hides the object. */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 90); e_imm(&b, (int16_t)0x8B9F); e_imm(&b, 8);
+    e_imm(&b, 90); e_imm(&b, h16(0x8B9F)); e_imm(&b, 8);
     e_call(&b, 2); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     CHECK(jg_runtime_object_count(rt) == 1);
@@ -630,7 +637,7 @@ static int test_builtin_behavior_types(void) {
 
     /* type 9 relative/raw: builtin 90(handle, 9, a, b, c). */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 90); e_imm(&b, (int16_t)0x8C00); e_imm(&b, 9);
+    e_imm(&b, 90); e_imm(&b, h16(0x8C00)); e_imm(&b, 9);
     e_imm(&b, 10); e_imm(&b, 20); e_imm(&b, 30);
     e_call(&b, 5); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
@@ -640,7 +647,7 @@ static int test_builtin_behavior_types(void) {
 
     /* type 21 absolute/uid handles: builtin 91(handle, 21, uid1, uid2). */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 91); e_imm(&b, (int16_t)0x8D00); e_imm(&b, 21);
+    e_imm(&b, 91); e_imm(&b, h16(0x8D00)); e_imm(&b, 21);
     e_imm(&b, (int16_t)(0x100 + 0x7531));
     e_imm(&b, (int16_t)(0x101 + 0x7531));
     e_call(&b, 4); e_end(&b);
@@ -651,7 +658,7 @@ static int test_builtin_behavior_types(void) {
 
     /* type 1 (timed frame animation): relative -> |b-a|+1 frames. */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 90); e_imm(&b, (int16_t)0x8E00); e_imm(&b, 1);
+    e_imm(&b, 90); e_imm(&b, h16(0x8E00)); e_imm(&b, 1);
     e_imm(&b, 2); e_imm(&b, 5); e_imm(&b, 0x100);
     e_call(&b, 5); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
@@ -662,7 +669,7 @@ static int test_builtin_behavior_types(void) {
 
     /* type 1 absolute -> frame count 0 (done). */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 91); e_imm(&b, (int16_t)0x8F00); e_imm(&b, 1);
+    e_imm(&b, 91); e_imm(&b, h16(0x8F00)); e_imm(&b, 1);
     e_imm(&b, (int16_t)(0x102 + 0x7531));
     e_imm(&b, (int16_t)(0x106 + 0x7531));
     e_imm(&b, (int16_t)(0x100 + 0x7531));
@@ -694,9 +701,9 @@ static int test_builtin_type15_lifecycle(void) {
 
     /* 101(handle 0x8B9F) -> create type-15 object, returns the handle. */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 101); e_imm(&b, (int16_t)0x8B9F); e_call(&b, 1); e_end(&b);
+    e_imm(&b, 101); e_imm(&b, h16(0x8B9F)); e_call(&b, 1); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
-    CHECK(out == (int16_t)0x8B9F);
+    CHECK(out == h16(0x8B9F));
     CHECK(jg_runtime_object_count(rt) == 1);
     jg_object *o = jg_runtime_objects_mut(rt);
     CHECK(o[0].uid == 0x166E && o[0].handle == 0x8B9F);
@@ -704,7 +711,7 @@ static int test_builtin_type15_lifecycle(void) {
 
     /* 95(handle) -> set current-object global 0x14DC = uid, return 1. */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 95); e_imm(&b, (int16_t)0x8B9F); e_call(&b, 1); e_end(&b);
+    e_imm(&b, 95); e_imm(&b, h16(0x8B9F)); e_call(&b, 1); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     CHECK(out == 1);
     CHECK(jg_runtime_global_get(rt, 0x14DC) == 0x166E);
@@ -717,7 +724,7 @@ static int test_builtin_type15_lifecycle(void) {
 
     /* 102(handle) -> destroy: hidden + dead. */
     memset(&b, 0, sizeof b);
-    e_imm(&b, 102); e_imm(&b, (int16_t)0x8B9F); e_call(&b, 1); e_end(&b);
+    e_imm(&b, 102); e_imm(&b, h16(0x8B9F)); e_call(&b, 1); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     CHECK(out == 1);
     CHECK(o[0].visible == false && o[0].alive == false);
