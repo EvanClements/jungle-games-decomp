@@ -608,6 +608,103 @@ static int test_dispatch(const char *dir) {
     return 0;
 }
 
+/* Type-13 mover blocks against real shipped payloads. The main scripts bind
+   only animation/trigger behaviours (mostly resource 44 and menu trigger
+   tables), so a scene's natural moved-object count does not change; this test
+   binds the real mover-bearing payloads through the shipped tag-0x05 path to
+   prove the S_039/45b2/4b16 port end-to-end on corpus data. Each case records
+   the object's anchor after the bind (some blocks move during the synchronous
+   first-record run) and again after two seconds of frames. */
+typedef struct {
+    const char *file;
+    uint16_t res;      /* type-13 resource with a kind 5/9/12 mover */
+} mover_case;
+
+static void test_put16(uint8_t *p, size_t *n, uint16_t v) {
+    p[(*n)++] = (uint8_t)(v & 0xFF);
+    p[(*n)++] = (uint8_t)(v >> 8);
+}
+
+static int test_type13_movers(const char *dir) {
+    static const mover_case cases[] = {
+        { "JUNGMAIN.BIN", 481 },   /* kind 20 -> kind 12 (absolute move) */
+        { "JUNGHIPP.BIN", 4175 },  /* kind 16 -> kind 5 (curve move) */
+        { "JUNGBUGD.BIN", 2772 },  /* kind 16 -> kind 5 (curve move) */
+        { "JUNGSHOT.BIN", 1182 },  /* kind 12 -> kind 7 -> kind 16 -> kind 9 */
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, cases[k].file);
+        jg_error e;
+        jg_scene *s = jg_scene_open(path, &e);
+        if (!s) { fprintf(stderr, "%s: %s\n", cases[k].file, e.msg); return 1; }
+        CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+
+        jg_runtime *rt = jg_scene_runtime(s);
+        jg_container *c = jg_scene_container(s);
+        CHECK(cases[k].res < c->index_count);
+        CHECK(c->index[cases[k].res].type == 13);
+
+        /* Choose an unused type-15 resource as the object to drive. */
+        size_t n = jg_runtime_object_count(rt);
+        jg_object *objs = jg_runtime_objects_mut(rt);
+        size_t t15 = SIZE_MAX;
+        for (size_t i = 0; i < c->index_count && t15 == SIZE_MAX; i++) {
+            if (c->index[i].type != 15) continue;
+            bool used = false;
+            for (size_t j = 0; j < n; j++)
+                if (objs[j].handle == i) { used = true; break; }
+            if (!used) t15 = i;
+        }
+        CHECK(t15 != SIZE_MAX);
+
+        /* Snapshot BEFORE the bind so a block that moves on its very first
+           record (the kinds-7/12 immediate-step tail) still counts. */
+        int16_t x0 = 0, y0 = 0;
+
+        /* The shipped tag-0x05 record shape: {tag, obj word, behaviour word,
+           flags}. Literal uid = resource index + 0x8ACF. */
+        uint8_t b[16]; size_t bn = 0;
+        test_put16(b, &bn, 0x05);
+        test_put16(b, &bn, (uint16_t)(t15 + 0x8ACF));
+        test_put16(b, &bn, (uint16_t)(cases[k].res + 0x8ACF));
+        test_put16(b, &bn, 0);
+        test_put16(b, &bn, 0x2C);
+        CHECK(jg_script_exec(rt, b, bn, NULL, &e) == JG_OK);
+
+        jg_object *o = NULL;
+        objs = jg_runtime_objects_mut(rt);
+        n = jg_runtime_object_count(rt);
+        for (size_t i = 0; i < n; i++)
+            if (objs[i].handle == t15) { o = &objs[i]; break; }
+        CHECK(o != NULL);
+        CHECK(o->beh_data != NULL);
+        CHECK(o->beh_size > 0);
+        CHECK(jg_runtime_behaviour_bound(rt) >= 1);
+
+        for (uint32_t t = 20; t <= 2000; t += 20) {
+            jg_scene_tick(s, t);
+            jg_scene_animate(s, t);
+        }
+        objs = jg_runtime_objects_mut(rt);
+        n = jg_runtime_object_count(rt);
+        o = NULL;
+        for (size_t i = 0; i < n; i++)
+            if (objs[i].handle == t15) { o = &objs[i]; break; }
+        CHECK(o != NULL);
+        CHECK(o->x != x0 || o->y != y0);         /* the mover ran */
+
+        size_t nonzero_after = 0;
+        for (size_t i = 0; i < n; i++)
+            if (objs[i].x || objs[i].y) nonzero_after++;
+        CHECK(nonzero_after >= 1);
+        printf("  %-14s type-13 res %u moved to (%d,%d); %zu objects off-origin\n",
+               cases[k].file, cases[k].res, o->x, o->y, nonzero_after);
+        jg_scene_close(s);
+    }
+    return 0;
+}
+
 static int test_slot3_inits(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -683,6 +780,7 @@ int main(void) {
 
     if (test_all_scenes(dir)) return 1;
     if (test_created_objects(dir)) return 1;
+    if (test_type13_movers(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_render(dir)) return 1;
@@ -697,6 +795,6 @@ int main(void) {
     if (test_type15_frames(dir)) return 1;
     if (test_rect_tracking(dir)) return 1;
     if (test_dirty_render(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect + dirty ok\n");
+    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect + dirty + type13 ok\n");
     return 0;
 }

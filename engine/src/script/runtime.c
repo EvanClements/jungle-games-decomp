@@ -1,4 +1,5 @@
 #include "jungle/runtime.h"
+#include "jungle/sprite.h"
 #include "jungle/stream.h"
 #include <math.h>
 #include <stdarg.h>
@@ -29,6 +30,7 @@ struct jg_runtime {
     jg_expr_env    env;
     jg_object      objects[MAX_OBJECTS];
     size_t         object_count;
+    size_t         behaviour_inert; /* dispatch calls with no engine body */
     jg_timer       timers[MAX_TIMERS];
     size_t         timer_count;
     jg_event_slot  events[EVENT_COUNT];
@@ -165,6 +167,442 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
     uint16_t handle = resolve_word(rt, word);
     if (type != 15) return NULL;
     return jg_runtime_object_create(rt, handle, handle, 15);
+}
+
+/* ---- type-13 behaviour blocks (S_039 / FUN_1000_45b2 / FUN_1000_4b16) ----
+
+   A tag-0x05 record binds the type-13 resource at its behaviour uid. The
+   original LocalAllocs a private copy of the payload (S_039, JUNGS01
+   1000:4c8c): the record interpreters rewrite resolved uids, counters and
+   armed flags in place, so two objects driven by the same resource must not
+   share storage. This port keeps the same model with a bounded heap copy.
+
+   Record framing is the DLL's kind-size table (DS:0x0BCE), whose contents we
+   could not recover; the sizes below are tools/parse7l.py's TYPE13_SIZES,
+   cross-checked against every handler field offset in the decode report.
+   Kind 20 is the only variable-length kind: its second word is the total
+   record size. */
+
+#define BEH_NONE 0xFFFFu
+#define BEH_CHAIN_LIMIT 4096u   /* pathological loop guard */
+
+static uint16_t beh_record_size(const jg_object *o, uint16_t off) {
+    static const uint8_t sizes[23] = {
+        0, 10, 14, 0, 0, 30, 8, 10, 2, 22, 8, 6, 8,
+        4, 4, 8, 6, 4, 0, 0, 0, 0, 12
+    };
+    if (off + 2 > o->beh_size) return 0;
+    uint16_t kind = rd16(o->beh_data, off);
+    if (kind == 20) {
+        if (off + 4 > o->beh_size) return 0;
+        uint16_t size = rd16(o->beh_data, off + 2);
+        return size >= 4 ? size : 0;
+    }
+    return kind < 23 ? sizes[kind] : 0;
+}
+
+static uint16_t beh_get16(const jg_object *o, uint16_t off) {
+    return (uint32_t)off + 2 <= o->beh_size ? rd16(o->beh_data, off) : 0;
+}
+static uint8_t beh_get8(const jg_object *o, uint16_t off) {
+    return off < o->beh_size ? o->beh_data[off] : 0;
+}
+static void beh_put16(jg_object *o, uint16_t off, uint16_t v) {
+    if ((uint32_t)off + 2 > o->beh_size) return;
+    o->beh_data[off] = (uint8_t)(v & 0xFF);
+    o->beh_data[off + 1] = (uint8_t)(v >> 8);
+}
+static int16_t beh_geti16(const jg_object *o, uint16_t off) {
+    return (int16_t)beh_get16(o, off);
+}
+
+static void beh_unbind(jg_object *o) {
+    free(o->beh_data);
+    o->beh_data = NULL;
+    o->beh_size = 0;
+    o->beh_cursor = 0;
+    o->beh_kind = 0;
+    o->beh_latched = false;
+    o->beh_animated = false;
+    o->beh_dirty = false;
+    o->beh_frame_first = o->beh_frame_last = 0;
+    o->due_a = o->due_b = 0;
+    o->interval_a = o->interval_b = 0;
+}
+
+/* FUN_1000_4164: advance past the current record and return the next one,
+   consuming kind-6 loop-control records on the way. Returns BEH_NONE at the
+   block end (the caller then runs S_010's unbind). */
+static uint16_t beh_next_record(jg_object *o) {
+    uint8_t *d = o->beh_data;
+    uint16_t off;
+    if (o->beh_cursor) {
+        off = (uint16_t)(o->beh_cursor - 1);
+        uint16_t size = beh_record_size(o, off);
+        if (size < 2 || (uint32_t)off + size > o->beh_size) return BEH_NONE;
+        off = (uint16_t)(off + size);
+    } else {
+        off = 0;
+    }
+    for (uint32_t guard = 0; guard < BEH_CHAIN_LIMIT; guard++) {
+        if ((uint32_t)off + 2 > o->beh_size) return BEH_NONE;
+        uint16_t kind = rd16(d, off);
+        if (kind != 6) return off;
+        if ((uint32_t)off + 8 > o->beh_size) return BEH_NONE;
+        uint16_t count = rd16(d, off + 2);
+        uint16_t reload = rd16(d, off + 4);
+        uint16_t target = rd16(d, off + 6);
+        if (o->beh_loop_break || count == 1) {
+            /* Reload and fall through the loop-control record. */
+            d[off + 2] = (uint8_t)(reload & 0xFF);
+            d[off + 3] = (uint8_t)(reload >> 8);
+            off = (uint16_t)(off + 8);
+        } else {
+            if (count) {
+                count--;
+                d[off + 2] = (uint8_t)(count & 0xFF);
+                d[off + 3] = (uint8_t)(count >> 8);
+            }
+            if ((uint32_t)target + 2 > o->beh_size) return BEH_NONE;
+            off = target;
+        }
+    }
+    return BEH_NONE;
+}
+
+/* FUN_1000_37ca: the only anchor writer. `relative` adds to the current
+   position; both proceeds update the dirty-rect flag. */
+static void beh_move(jg_object *o, bool relative, int16_t x, int16_t y) {
+    o->x = relative ? (int16_t)(o->x + x) : x;
+    o->y = relative ? (int16_t)(o->y + y) : y;
+    o->visual_dirty = true;
+    o->beh_moved = true;         /* obj+0x4F */
+}
+
+/* resolve() for one block word. */
+static uint16_t beh_resolve(jg_runtime *rt, const jg_object *o, uint16_t off) {
+    return resolve_word(rt, beh_get16(o, off));
+}
+
+/* FUN_1000_45b2 kind 7 / FUN_1000_41d6: mirror flags + optional relative move. */
+static void beh_apply_mirror_move(jg_runtime *rt, jg_object *o, uint16_t off) {
+    bool flip_h = beh_resolve(rt, o, off + 2) == 0;
+    bool flip_v = beh_resolve(rt, o, off + 4) == 0;
+    int16_t dx = (int16_t)beh_resolve(rt, o, off + 6);
+    int16_t dy = (int16_t)beh_resolve(rt, o, off + 8);
+    if (o->mirror != flip_h || o->flip_v != flip_v)
+        o->visual_dirty = true;
+    o->mirror = flip_h;
+    o->flip_v = flip_v;
+    if (dx || dy) {
+        beh_move(o, true, dx, dy);
+        o->beh_dirty = true;
+    }
+}
+
+/* FUN_1000_45b2: advance one record and apply it. Returns non-zero when the
+   caller should apply the following record immediately (the recursion in the
+   original). */
+static int beh_enter(jg_runtime *rt, jg_object *o) {
+    uint16_t off = beh_next_record(o);
+    if (off == BEH_NONE) {
+        beh_unbind(o);                       /* S_010 */
+        return 0;
+    }
+    o->beh_cursor = (uint16_t)(off + 1);
+    uint16_t kind = beh_get16(o, off);
+    o->beh_kind = kind;
+    o->beh_dirty = false;
+
+    switch (kind) {
+    case 1: {                                /* frame window + wait count */
+        uint16_t first = beh_resolve(rt, o, off + 2);
+        uint16_t last  = beh_resolve(rt, o, off + 4);
+        o->beh_frame_first = first;
+        o->beh_frame_last = last;
+        o->frame = first;
+        beh_put16(o, off + 6, (uint16_t)((last >= first ? last - first
+                                                          : first - last) + 1));
+        o->beh_animated = true;
+        o->visual_dirty = true;
+        return 0;
+    }
+    case 2:                                  /* trigger: armed byte clear */
+        beh_put16(o, off + 0xC, 0);
+        o->beh_dirty = false;
+        return 0;
+    case 3: case 4: case 6: case 8: case 10:
+        return 0;                            /* no enter body */
+    case 5: {                                /* curve move: arm */
+        int32_t p0x = o->x, p0y = o->y;
+        int32_t p1x = beh_resolve(rt, o, off + 6);
+        int32_t p1y = beh_resolve(rt, o, off + 8);
+        int32_t p2x = beh_resolve(rt, o, off + 0xA);
+        int32_t p2y = beh_resolve(rt, o, off + 0xC);
+        if (beh_get8(o, off + 4) != 0) {
+            p1x += p0x; p1y += p0y;
+            p2x += p0x; p2y += p0y;
+        }
+        beh_put16(o, off + 0xE, (uint16_t)p0x);
+        beh_put16(o, off + 0x10, (uint16_t)p0y);
+        beh_put16(o, off + 0x12, (uint16_t)p1x);
+        beh_put16(o, off + 0x14, (uint16_t)p1y);
+        beh_put16(o, off + 0x16, (uint16_t)p2x);
+        beh_put16(o, off + 0x18, (uint16_t)p2y);
+        beh_put16(o, off + 0x1A, 0);                        /* t */
+        beh_put16(o, off + 0x1C, beh_resolve(rt, o, off + 2)); /* steps */
+        o->beh_animated = true;
+        return 0;
+    }
+    case 7:                                  /* mirror + optional move */
+        beh_apply_mirror_move(rt, o, off);
+        return 1;
+    case 9: {                                /* linear move: arm */
+        int32_t p0x = o->x, p0y = o->y;
+        int32_t tx = beh_resolve(rt, o, off + 6);
+        int32_t ty = beh_resolve(rt, o, off + 8);
+        if (beh_get8(o, off + 5) != 0) { tx += p0x; ty += p0y; }
+        beh_put16(o, off + 0xA, (uint16_t)p0x);
+        beh_put16(o, off + 0xC, (uint16_t)p0y);
+        beh_put16(o, off + 0xE, (uint16_t)tx);
+        beh_put16(o, off + 0x10, (uint16_t)ty);
+        beh_put16(o, off + 0x12, 0);                        /* t */
+        beh_put16(o, off + 0x14, beh_resolve(rt, o, off + 2)); /* steps */
+        o->beh_animated = true;
+        return 0;
+    }
+    case 11:                                 /* disarm the one-shot delay */
+        beh_put16(o, off + 4, 0);
+        return 0;
+    case 12:                                 /* immediate move */
+        beh_move(o, beh_get8(o, off + 6) != 0,
+                 (int16_t)beh_resolve(rt, o, off + 2),
+                 (int16_t)beh_resolve(rt, o, off + 4));
+        o->beh_dirty = true;
+        return 1;
+    case 13:                                 /* latch flag, zero timers */
+        o->beh_latched = beh_get8(o, off + 2) != 0;
+        o->due_a = o->due_b = 0;
+        o->interval_a = o->interval_b = 0;
+        return 1;
+    case 14: {                               /* S_036: interval + both deadlines
+                                                (obj+0x20/0x22 written, dueA
+                                                rebased to now+ms, dueB to
+                                                now+interval_b) */
+        uint16_t ms = beh_resolve(rt, o, off + 2);
+        o->interval_a = ms;
+        o->due_a = rt->now + ms;
+        o->due_b = rt->now + o->interval_b;
+        return 1;
+    }
+    case 15: {                               /* frame window, no count */
+        o->beh_frame_first = beh_resolve(rt, o, off + 2);
+        o->beh_frame_last = beh_resolve(rt, o, off + 4);
+        o->frame = o->beh_frame_first;
+        o->beh_animated = true;
+        o->visual_dirty = true;
+        return 1;
+    }
+    case 16: {                               /* S_041 interval (+ S_036) */
+        uint16_t ms = beh_resolve(rt, o, off + 2);
+        o->interval_a = ms;
+        o->due_a = rt->now + ms;
+        /* The original tests the record word (R+4), not the resolved value. */
+        if (beh_get16(o, off + 4) != 0) {
+            uint16_t ms2 = beh_resolve(rt, o, off + 4);
+            o->interval_b = ms2;
+            o->due_b = rt->now + ms2;
+        }
+        return 1;
+    }
+    default:
+        rt->behaviour_inert++;               /* kind > 16 / unknown */
+        return 0;
+    }
+}
+
+/* FUN_1000_4b16: tick the current record. Returns 1 when the record is
+   finished and the caller should advance. */
+static int beh_tick(jg_runtime *rt, jg_object *o) {
+    uint16_t off = o->beh_cursor ? (uint16_t)(o->beh_cursor - 1) : BEH_NONE;
+    if (off == BEH_NONE || (uint32_t)off + 2 > o->beh_size) {
+        beh_unbind(o);
+        return 0;
+    }
+    uint16_t kind = beh_get16(o, off);
+    o->beh_kind = kind;
+    /* The original compares timeGetTime() against the deadline word; a
+       zeroed deadline is therefore already due (this is how a bare kind-1
+       record with no interval runs to completion on the first frame). */
+    bool due = (int32_t)(rt->now - o->due_a) >= 0;
+
+    switch (kind) {
+    case 1: {                                /* wait/count loop */
+        if (!due) return 0;
+        uint16_t iv = beh_resolve(rt, o, off + 8);
+        if (iv != 0xFFFF) o->interval_a = iv;
+        o->due_a = rt->now + o->interval_a;
+        o->beh_animated = true;
+        o->visual_dirty = true;
+        uint16_t count = beh_get16(o, off + 6);
+        if (count) beh_put16(o, off + 6, (uint16_t)(count - 1));
+        return (count <= 1 && o->interval_a == 0) ? 1 : 0;
+    }
+    case 2:                                  /* trigger: no engine predicate */
+        rt->behaviour_inert++;
+        return 0;
+    case 3: case 6:
+        return 1;
+    case 4:                                  /* draw + destroy: inert */
+        rt->behaviour_inert++;
+        return 1;
+    case 5: {                                /* timed curve step */
+        uint16_t steps = beh_get16(o, off + 0x1C);
+        if (steps == 0) return 1;
+        if (!due) return 0;
+        if (o->interval_a) o->due_a = rt->now + o->interval_a;
+        else               o->due_a = 0;
+        uint16_t t = beh_get16(o, off + 0x1A);
+        if (t < steps) t++;
+        beh_put16(o, off + 0x1A, t);
+        int16_t nx = jg_sprite_path_step(beh_geti16(o, off + 0xE),
+                                         beh_geti16(o, off + 0x12),
+                                         beh_geti16(o, off + 0x16), t, steps);
+        int16_t ny = jg_sprite_path_step(beh_geti16(o, off + 0x10),
+                                         beh_geti16(o, off + 0x14),
+                                         beh_geti16(o, off + 0x18), t, steps);
+        beh_move(o, false, nx, ny);
+        o->beh_dirty = true;
+        return t >= steps ? 1 : 0;
+    }
+    case 7:                                  /* mirror + optional move */
+        beh_apply_mirror_move(rt, o, off);
+        return 1;
+    case 8:                                  /* S_025 deactivate */
+        o->visible = false;
+        o->visual_dirty = true;
+        return 1;
+    case 9: {                                /* timed linear step */
+        uint16_t steps = beh_get16(o, off + 0x14);
+        if (steps == 0) return 1;
+        if (!due) return 0;
+        if (o->interval_a) o->due_a = rt->now + o->interval_a;
+        else               o->due_a = 0;
+        uint16_t t = beh_get16(o, off + 0x12);
+        if (t < steps) t++;
+        beh_put16(o, off + 0x12, t);
+        int32_t p0x = beh_geti16(o, off + 0xA);
+        int32_t p0y = beh_geti16(o, off + 0xC);
+        /* int64 throughout: delta can reach 65535 and t up to `steps`, so the
+           product exceeds INT32_MAX for large step counts (UBSan-trapped). */
+        int64_t dx = (int64_t)beh_geti16(o, off + 0xE) - p0x;
+        int64_t dy = (int64_t)beh_geti16(o, off + 0x10) - p0y;
+        int64_t st = (int64_t)steps;
+        int64_t sx = dx * (int64_t)t;
+        int64_t sy = dy * (int64_t)t;
+        sx = (sx >= 0 ? sx + st / 2 : sx - st / 2) / st;
+        sy = (sy >= 0 ? sy + st / 2 : sy - st / 2) / st;
+        beh_move(o, false, (int16_t)((int64_t)p0x + sx),
+                 (int16_t)((int64_t)p0y + sy));
+        o->beh_dirty = true;
+        return t >= steps ? 1 : 0;
+    }
+    case 10:                                 /* timed relative step */
+        if (!o->beh_animated || !due) return 0;
+        if (o->interval_a) o->due_a = rt->now + o->interval_a;
+        else               o->due_a = 0;
+        beh_move(o, beh_get16(o, off + 2) != 0,
+                 (int16_t)beh_resolve(rt, o, off + 4),
+                 (int16_t)beh_resolve(rt, o, off + 6));
+        o->beh_dirty = true;
+        return 1;
+    case 11:                                 /* arm-once delay */
+        if (beh_get16(o, off + 4) == 0) {
+            beh_put16(o, off + 4, 1);
+            o->due_a = rt->now + beh_resolve(rt, o, off + 2);
+            return 0;
+        }
+        return due ? 1 : 0;
+    case 12:                                 /* immediate move */
+        beh_move(o, beh_get8(o, off + 6) != 0,
+                 (int16_t)beh_resolve(rt, o, off + 2),
+                 (int16_t)beh_resolve(rt, o, off + 4));
+        o->beh_dirty = true;
+        return 1;
+    case 13: case 14: case 15: case 16: case 17: case 18:
+        return 1;                            /* no tick body */
+    case 19: case 20: case 21:               /* host script callback */
+    case 22:                                 /* set sprite: needs host */
+        rt->behaviour_inert++;
+        return 1;                            /* skip rather than stall */
+    default:
+        rt->behaviour_inert++;
+        return 1;                            /* kind > 22: advance */
+    }
+}
+
+/* Apply records until one stops chaining. Kinds 7 and 12 end in the
+   original's tail: after their recursive 45b2 call returns, if nothing moved
+   (obj+0x4F == 0) and a record is still current, the deadline is cleared and
+   the current record is ticked once -- so a timed mover reached through 7/12
+   takes its first step immediately instead of one interval later. */
+static void beh_enter_chain(jg_runtime *rt, jg_object *o, int depth) {
+    bool saw_tail_kind = false;
+    o->beh_moved = false;
+    for (uint32_t guard = 0; guard < BEH_CHAIN_LIMIT; guard++) {
+        if (!o->beh_data) return;
+        int r = beh_enter(rt, o);
+        if (o->beh_kind == 7 || o->beh_kind == 12) saw_tail_kind = true;
+        if (!r || !o->beh_data) break;
+    }
+    if (saw_tail_kind && !o->beh_moved && o->beh_data && o->beh_cursor &&
+        depth < 8) {
+        o->due_a = 0;
+        if (beh_tick(rt, o)) beh_enter_chain(rt, o, depth + 1);
+    }
+}
+
+/* S_039: copy the payload and run the first record. */
+static void behaviour_bind(jg_runtime *rt, jg_object *o, const uint8_t *data,
+                           size_t len) {
+    beh_unbind(o);
+    if (!data || len == 0 || len > JG_BEHAVIOUR_MAX) return;
+    o->beh_data = malloc(len);
+    if (!o->beh_data) return;
+    memcpy(o->beh_data, data, len);
+    o->beh_size = (uint16_t)len;
+    o->beh_cursor = 0;
+    o->beh_kind = 0;
+    /* S_039 tail: 45b2 runs the first record and chains through the kinds
+       that apply-and-continue (13/14/15/16 and the immediate movers). */
+    beh_enter_chain(rt, o, 0);
+}
+
+size_t jg_runtime_behaviour_bound(const jg_runtime *rt) {
+    size_t n = 0;
+    for (size_t i = 0; i < rt->object_count; i++)
+        if (rt->objects[i].beh_data) n++;
+    return n;
+}
+
+size_t jg_runtime_behaviour_inert(const jg_runtime *rt) {
+    return rt->behaviour_inert;
+}
+
+/* S_001's per-object loop: tick the current record, then advance/apply while
+   the applied record chains. Returns how many anchors moved this pass. */
+size_t jg_runtime_behaviour_tick(jg_runtime *rt, uint32_t now_ms) {
+    rt->now = now_ms;
+    if (rt->paused) return 0;
+    size_t moved = 0;
+    for (size_t i = 0; i < rt->object_count; i++) {
+        jg_object *o = &rt->objects[i];
+        if (!o->beh_data || !o->alive || o->hidden) continue;
+        int16_t ox = o->x, oy = o->y;
+        if (beh_tick(rt, o)) beh_enter_chain(rt, o, 0);
+        if (o->x != ox || o->y != oy) moved++;
+    }
+    return moved;
 }
 
 size_t jg_runtime_object_count(const jg_runtime *rt) { return rt->object_count; }
@@ -597,6 +1035,7 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
             o->alive = false;
             o->visible = false;
             o->visual_dirty = true;
+            beh_unbind(o);
         }
         return o ? 1 : 0;
     }
@@ -653,6 +1092,8 @@ jg_runtime *jg_runtime_create(const jg_runtime_ops *ops) {
 
 void jg_runtime_destroy(jg_runtime *rt) {
     if (!rt) return;
+    for (size_t i = 0; i < rt->object_count; i++)
+        free(rt->objects[i].beh_data);
     free(rt->vars);
     free(rt->globals);
     free(rt);
@@ -788,8 +1229,18 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
                 return fail(e, "script: create/bind truncated at %zu", pos);
             jg_object *o = object_create_from_word(rt, rd16(buf, pos + 2));
             if (o) {
-                o->behaviour_res = resolve_word(rt, rd16(buf, pos + 4));
+                uint16_t word = rd16(buf, pos + 4);
+                o->behaviour_res = resolve_word(rt, word);
                 o->flags = buf[pos + 6];
+                /* S_039: copy the type-13 payload into runtime-owned storage
+                   and run its first record. A missing hook or a payload that
+                   is empty/oversized leaves the object unbound, exactly like
+                   the original's silent alloc/payload failure. */
+                const uint8_t *payload = NULL;
+                size_t payload_len = 0;
+                if (rt->ops.res_data &&
+                    rt->ops.res_data(rt->ops.ctx, word, &payload, &payload_len))
+                    behaviour_bind(rt, o, payload, payload_len);
             }
             if (rt->ops.effect)
                 rt->ops.effect(rt->ops.ctx, tag, buf + pos, 8);
@@ -808,6 +1259,7 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
                     o->alive = false;
                     o->visible = false;
                     o->visual_dirty = true;
+                    beh_unbind(o);
                 }
             }
             if (rt->ops.effect)

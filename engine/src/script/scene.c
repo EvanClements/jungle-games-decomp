@@ -72,6 +72,23 @@ static int16_t scene_res_type(void *ctx, uint16_t uid) {
     return (int16_t)s->container.index[res].type;
 }
 
+/* Payload fetch for tag 0x05: the behaviour word resolves to a type-13
+   resource index, which the runtime copies into its private block. */
+static bool scene_res_data(void *ctx, uint16_t word, const uint8_t **data,
+                           size_t *len) {
+    jg_scene *s = ctx;
+    int32_t res = jg_runtime_var_get(s->runtime, word);
+    if (res < 0 || (size_t)res >= s->container.index_count) return false;
+    if (s->container.index[res].type != 13) return false;
+    jg_blob b;
+    jg_error e;
+    if (jg_container_resource(&s->container, (size_t)res, &b, &e) != JG_OK)
+        return false;
+    *data = b.data;
+    *len = b.size;
+    return b.size != 0;
+}
+
 /* Builtin 112 (A_025 play): decode the active type-7 resource and hand PCM
    to the audio sink. */
 static bool scene_builtin(void *ctx, uint16_t fn, const int32_t *args,
@@ -113,6 +130,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.effect = scene_effect;
     ops.builtin = scene_builtin;
     ops.res_type = scene_res_type;
+    ops.res_data = scene_res_data;
     ops.ctx = s;
 
     s->runtime = jg_runtime_create(&ops);
@@ -196,7 +214,7 @@ size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
 }
 
 size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
-    size_t fired = 0;
+    size_t fired = jg_runtime_behaviour_tick(s->runtime, now_ms);
     jg_runtime *rt = s->runtime;
     jg_object *objs = jg_runtime_objects_mut(rt);
     size_t n = jg_runtime_object_count(rt);

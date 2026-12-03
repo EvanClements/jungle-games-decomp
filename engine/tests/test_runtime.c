@@ -436,6 +436,281 @@ static int test_create_and_bind(void) {
     return 0;
 }
 
+/* --- type-13 behaviour blocks (S_039 / 45b2 / 4b16) ------------------- */
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    uint16_t word;              /* script word that names the payload */
+} payload_ctx;
+
+static bool payload_cb(void *ctx, uint16_t word, const uint8_t **data,
+                       size_t *len) {
+    payload_ctx *p = ctx;
+    if (word != p->word) return false;
+    *data = p->data;
+    *len = p->len;
+    return true;
+}
+
+/* kind 11 (arm-once delay) followed by kind 12 (immediate move): the bind runs
+   the delay record, the move only lands when the engine clock reaches it. */
+static int test_behaviour_delay_then_move(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 11); put16(&blk, 0x20); put16(&blk, 0);        /* delay var[0x20] */
+    tag(&blk, 12); put16(&blk, 0x21); put16(&blk, 0x22); put16(&blk, 0);
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x20, 30);
+    jg_runtime_var_set(rt, 0x21, 100);
+    jg_runtime_var_set(rt, 0x22, 200);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    CHECK(jg_runtime_object_count(rt) == 1);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_data != NULL);
+    CHECK(o[0].beh_size == blk.n);
+    CHECK(o[0].beh_kind == 11);              /* bind applied the delay record */
+    CHECK(o[0].x == 0 && o[0].y == 0);
+    CHECK(jg_runtime_behaviour_bound(rt) == 1);
+
+    CHECK(jg_runtime_behaviour_tick(rt, 0) == 0);   /* arms the delay */
+    CHECK(o[0].beh_kind == 11 && o[0].x == 0);
+    CHECK(jg_runtime_behaviour_tick(rt, 29) == 0);  /* not due yet */
+    CHECK(o[0].x == 0);
+    CHECK(jg_runtime_behaviour_tick(rt, 30) == 1);  /* fires and moves */
+    CHECK(o[0].x == 100 && o[0].y == 200);
+    CHECK(o[0].beh_data == NULL);            /* block consumed -> S_010 unbind */
+    CHECK(jg_runtime_behaviour_bound(rt) == 0);
+    CHECK(jg_runtime_behaviour_inert(rt) == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* kind 9 with a large step count: the interpolation must be computed in 64
+   bits. A kind 12 moves the object to -32768 first, so the delta to +32767 is
+   65535 and delta*t (t up to the 60000 steps) reaches 3.9e9 -- over int32. */
+static int test_behaviour_large_steps(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 12);                    /* immediate absolute move */
+    put16(&blk, 0x23); put16(&blk, 0x24);
+    put8(&blk, 0); put8(&blk, 0);
+    tag(&blk, 9);
+    put16(&blk, 0x20);            /* R+2  steps = var[0x20] */
+    put8(&blk, 0);                /* R+4  step divisor flag */
+    put8(&blk, 0);                /* R+5  relative */
+    put16(&blk, 0x21);            /* R+6  target x = var[0x21] */
+    put16(&blk, 0x22);            /* R+8  target y = var[0x22] */
+    for (int i = 0; i < 6; i++) put16(&blk, 0);   /* R+0xA..R+0x14 runtime */
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x20, 60000);
+    jg_runtime_var_set(rt, 0x21, 32767);
+    jg_runtime_var_set(rt, 0x22, 0);
+    jg_runtime_var_set(rt, 0x23, -32768);
+    jg_runtime_var_set(rt, 0x24, 0);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_kind == 9);
+    CHECK(o[0].x == -32768);
+
+    uint32_t now = 0;
+    for (int i = 0; i < 60100 && o[0].beh_data; i++) {
+        (void)jg_runtime_behaviour_tick(rt, now);
+        now += 1;
+    }
+    CHECK(o[0].x == 32767 && o[0].y == 0);   /* exact landing, no overflow */
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* kind 14 (S_036 interval) must arm the deadline the tick gates on, so a
+   following kind 9 steps at that interval -- the pair used to be swapped, so
+   the first step happened a full interval late and then every frame. */
+static int test_behaviour_interval_kind14(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 14); put16(&blk, 0x20);            /* 4-byte record: {kind, ms} */
+    tag(&blk, 9);
+    put16(&blk, 0x21);            /* steps */
+    put8(&blk, 0); put8(&blk, 0);
+    put16(&blk, 0x22);            /* target x */
+    put16(&blk, 0x23);            /* target y */
+    for (int i = 0; i < 6; i++) put16(&blk, 0);
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x20, 25);   /* interval */
+    jg_runtime_var_set(rt, 0x21, 10);   /* steps */
+    jg_runtime_var_set(rt, 0x22, 100);
+    jg_runtime_var_set(rt, 0x23, 0);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_kind == 9);
+
+    CHECK(jg_runtime_behaviour_tick(rt, 24) == 0);   /* not due */
+    CHECK(o[0].x == 0);
+    CHECK(jg_runtime_behaviour_tick(rt, 25) == 1);   /* first step */
+    CHECK(o[0].x == 10);                             /* 100 * 1/10 */
+    CHECK(jg_runtime_behaviour_tick(rt, 49) == 0);   /* next step at 50 */
+    CHECK(jg_runtime_behaviour_tick(rt, 50) == 1);
+    CHECK(o[0].x == 20);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* The kinds-7/12 tail: a kind 7 that does NOT move, followed by an interval
+   and a timed mover, must step immediately (the original clears the deadline
+   and ticks the current record once after the 7/12 recursion returns). */
+static int test_behaviour_kind7_tail(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 7);                 /* mirror only: no dx/dy -> no move */
+    put16(&blk, 0); put16(&blk, 0); put16(&blk, 0); put16(&blk, 0);
+    tag(&blk, 16); put16(&blk, 0x20); put16(&blk, 0);   /* interval 25 ms */
+    tag(&blk, 9);
+    put16(&blk, 0x21); put8(&blk, 0); put8(&blk, 0);
+    put16(&blk, 0x22); put16(&blk, 0x23);
+    for (int i = 0; i < 6; i++) put16(&blk, 0);
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x20, 25);
+    jg_runtime_var_set(rt, 0x21, 10);
+    jg_runtime_var_set(rt, 0x22, 100);
+    jg_runtime_var_set(rt, 0x23, 0);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_kind == 9);
+
+    /* No tick yet: the bind's chain already stepped once through the tail. */
+    CHECK(o[0].x == 10);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* kind 16 (S_041 interval) followed by kind 5 (curve move): the same curve
+   interpolator the builtin-90/91 path uses (jg_sprite_path_step). */
+static int test_behaviour_timed_curve(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 16); put16(&blk, 0x20); put16(&blk, 0);        /* interval 25 ms */
+    tag(&blk, 5);
+    put16(&blk, 0x21);               /* steps 10 */
+    put16(&blk, 0);                  /* relative = 0 */
+    put16(&blk, 0x22); put16(&blk, 0x23);   /* P1 (50, 50) */
+    put16(&blk, 0x24); put16(&blk, 0x25);   /* P2 (100, 100) */
+    /* runtime fields: P0x,P0y,P1x,P1y,P2x,P2y,t,steps */
+    for (int i = 0; i < 8; i++) put16(&blk, 0);
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x20, 25);
+    jg_runtime_var_set(rt, 0x21, 10);
+    jg_runtime_var_set(rt, 0x22, 50);
+    jg_runtime_var_set(rt, 0x23, 50);
+    jg_runtime_var_set(rt, 0x24, 100);
+    jg_runtime_var_set(rt, 0x25, 100);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_kind == 5);               /* kind 16 chained into kind 5 */
+    CHECK(o[0].interval_a == 25);
+    CHECK(o[0].x == 0 && o[0].y == 0);
+
+    CHECK(jg_runtime_behaviour_tick(rt, 24) == 0);
+    CHECK(jg_runtime_behaviour_tick(rt, 25) == 1);   /* first curve step */
+    CHECK(o[0].x == 9 && o[0].y == 9);
+    for (uint32_t t = 50; t <= 250; t += 25)
+        jg_runtime_behaviour_tick(rt, t);
+    CHECK(o[0].x == 100 && o[0].y == 100);           /* reached P2 */
+    CHECK(o[0].beh_data == NULL);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Unknown record kinds are inert: no crash, no movement, counted. */
+static int test_behaviour_unknown_inert(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 23); put16(&blk, 0); put16(&blk, 0);           /* unknown kind */
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_data != NULL);
+    CHECK(jg_runtime_behaviour_inert(rt) == 1);       /* enter dispatch */
+    CHECK(jg_runtime_behaviour_tick(rt, 10) == 0);    /* tick skipped it */
+    CHECK(o[0].x == 0 && o[0].y == 0);
+    CHECK(jg_runtime_behaviour_inert(rt) >= 2);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Tag 0x3B/0x3C are WIN.INI profile slot load/save, NOT object binding: they
    must not create objects, and without a profile store the slot keeps the
    value the script preset. */
@@ -1122,6 +1397,12 @@ int main(void) {
     if (test_script_call()) return 1;
     if (test_objects()) return 1;
     if (test_create_and_bind()) return 1;
+    if (test_behaviour_delay_then_move()) return 1;
+    if (test_behaviour_timed_curve()) return 1;
+    if (test_behaviour_unknown_inert()) return 1;
+    if (test_behaviour_large_steps()) return 1;
+    if (test_behaviour_interval_kind14()) return 1;
+    if (test_behaviour_kind7_tail()) return 1;
     if (test_profile_ops()) return 1;
     if (test_mirror()) return 1;
     if (test_showhide()) return 1;

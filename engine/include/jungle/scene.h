@@ -60,8 +60,9 @@ size_t       jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
    script functions. Returns the number of timer handlers that fired. */
 size_t       jg_scene_tick(jg_scene *s, uint32_t now_ms);
 
-/* Per-frame sprite animation (S_001 skeleton): re-arm due object timers and
-   advance their frame counters. Returns the number of timer firings. */
+/* Per-frame object pass (S_001 skeleton): timer-driven frame advance, the
+   type-13 behaviour tick, and the kinds-7/12 immediate-step tail. Returns the
+   number of timer firings plus the number of objects whose anchor moved. */
 size_t       jg_scene_animate(jg_scene *s, uint32_t now_ms);
 
 /* Dispatch a key event through the 0x0C event table. vk is a Windows VK code;

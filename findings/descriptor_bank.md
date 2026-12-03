@@ -207,7 +207,8 @@ explicit moves do all the placing.
   type 15 -> `FUN_1008_5e9a` -> `S_009(ctx,0,0,resolve(payload+0x0C))`.
 - **tag 0x05** `{tag, obj_uid, behaviour_uid, flags}` (8 B): `FUN_1008_a312`
   -> instantiate the type-15, optionally `S_025`, then bind the type-13
-  behaviour (`S_039`) and run the 17-case behaviour dispatcher.
+  behaviour (`S_039`) and run the two dispatchers: `FUN_1000_45b2`
+  (16 kinds, apply-and-chain) and `FUN_1000_4b16` (22 kinds, per-frame tick).
 - builtin **101** (create type-15 by uid) is a third path.
 - Type-15 instantiation then builds the frame list: each uid in
   `payload+0x14` is loaded (`669c`), and `S_003` appends `{ofs,seg}` to
@@ -261,8 +262,9 @@ the earlier "anchor init" puzzle was an artefact of the wrong object model.
   the scene's container lookup, `resolve(word)` for the handle, create only
   when the type is 15 (type 1's dispatcher slot is dead code).
 - **tag 0x05** `{tag, obj_uid, behaviour_uid, flags}` → creates the type-15
-  object and records `behaviour_res` (the type-13 resource) and the flags
-  byte. The type-13 payload is not executed yet (open item).
+  object, records `behaviour_res` and the flags byte, and (2026-12-09) copies
+  the type-13 payload into runtime-owned storage and runs its record
+  interpreters — see §8.
 - **tag 0x03** destroys through `resolve()`; **tags 0x24/0x3F** resolve the
   object and both coordinates, and force-instantiate the object when the move
   is its first reference (the original's `1008:9a2c → 669c(15,uid)`).
@@ -284,3 +286,96 @@ Measured effect on the shipped containers (first frame, 640×480):
 Tests: `test_objects`, `test_create_and_bind`, `test_profile_ops` (runtime) and
 `test_created_objects` (corpus — asserts JUNGMAIN's `05 00 16 8B 17 8B 00 00`
 record produces handle 0x47 bound to type-15 resource 71 with behaviour 72).
+
+
+## 8. Type-13 behaviour blocks ported (2026-12-09)
+
+Tag 0x05 now implements the `S_039` contract (`JUNGS01 1000:4c8c`) instead of
+only recording the resource index:
+
+- The payload is fetched through a new `jg_runtime_ops.res_data` hook (the
+  scene resolves the behaviour word to a container type-13 resource) and
+  copied into a **private mutable heap block** owned by the runtime, capped at
+  `JG_BEHAVIOUR_MAX` (8192; the shipped maximum is 6454 bytes). The original
+  `LocalAlloc`/`memcpy` at `1000:4caf–4cd2` has the same private-copy
+  requirement because the interpreters rewrite resolved uids, counters and
+  armed flags in place. A missing hook, an empty payload, an oversized payload
+  or an allocation failure leaves the object unbound, matching S_039's silent
+  failure; `behaviour_res` is still recorded.
+- Record framing uses `tools/parse7l.py`'s per-kind sizes (kind 20 is the only
+  variable-length record; its size is the u16 at +2). The DLL's kind-size
+  table at `DS:0x0BCE` is BSS-zero in the shipped image with no writer, so the
+  port deliberately does not depend on it.
+- `jg_runtime_behaviour_tick(rt, now_ms)` is the per-frame `S_001` pass. It is
+  called at the top of `jg_scene_animate`, is driven by the engine clock, and
+  returns the number of anchors that moved. It honours `jg_runtime_paused`.
+- `beh_cursor` stores current-record offset + 1 (0 = not started) and
+  `beh_kind` exposes the current kind. Kind-6 loop control is consumed by the
+  advance helper, including the count/reload/break semantics.
+
+Ported record bodies:
+
+| kind | enter (`FUN_1000_45b2`) | tick (`FUN_1000_4b16`) |
+|---|---|---|
+| 1 | frame window from resolve(+2/+4), count written to +6, animated flag | deadline/count loop; interval from resolve(+8); completes at count 0 with interval 0 |
+| 5 | arms P0=anchor, P1/P2 (+anchor when +4 ≠ 0), t=0, steps | timed curve step through `jg_sprite_path_step` (the builtin-90/91 interpolator), absolute move |
+| 7 | mirror flags from resolve(+2/+4), optional relative move | same helper |
+| 9 | arms P0/target/t/steps (relative flag at byte +5) | timed linear step with rounding, absolute move |
+| 10 | — | timed relative step, gated on the animated flag (+0x55) |
+| 11 | disarms +4 | arms once, then fires at the deadline |
+| 12 | immediate move (relative flag at byte +6) | immediate move |
+| 13 | latch byte, zero timers | no-op, advance |
+| 14 | `S_036`-style interval: writes the interval the tick gates on (dueA) and rebases both deadlines | no-op, advance |
+| 15 | frame window, no count write-back | no-op, advance |
+| 16 | `S_041`-style interval (+ `S_036` when +4 ≠ 0) | no-op, advance |
+| 3/4/6/8/10 | no enter body | 8 hides; 3/6 advance |
+| 17 | — | no-op, advance (shipped `11 00 FF FF`) |
+
+Caveats on "ported" (2026-12-09 review):
+
+- Kind 13 stores the latch byte but nothing consumes it yet.
+- Kind 17 is a frame setter; every shipped record carries uid `0xFFFF`, which
+  the `frame < count` guard rejects, so it is a verified no-op on this corpus.
+- Kind 4's tick is inert-counted rather than draw-and-destroy.
+- `beh_loop_break` (`obj+0x5A`) has no writer yet, so the kind-6 break branch
+  is unreachable.
+- `findings/type13_record_kinds.csv` still labels kind 1 "uid-trigger"; the
+  payloads say frame window + count + interval uid. The CSV is a DB snapshot
+  and the DB is currently empty, so the fix is to re-export after rebuilding
+  `ne_analysis.duckdb` (`3_review.py --export-findings findings/`).
+- The S_036/S_041 timer-pair to `obj+0x14..0x22` mapping is inferred from the
+  tick's gating (dueA is the compared deadline, interval at +0x20/0x22).
+  Kinds 14 and 16 both arm dueA/intervalA so a chained mover steps at the
+  recorded interval; the second pair is rebased per the decode table.
+
+Still inert (counted by `jg_runtime_behaviour_inert`, never executed, never
+crash):
+
+- **kind 2** (multi-uid trigger): internals are `[INFERRED]` in the decode
+  report, so the block waits at the trigger record. This is why the main
+  scripts' natural moved-object counts do not change: every shipped main-script
+  binding is either resource 44 (kind 1) or a kind-2 trigger table (JUNGMAIN
+  resource 72).
+- **kinds 19/20/21** (host script callback via `ctx+0x0C`) and **kind 22**
+  (set sprite via host callback `ctx+0x10`): the callbacks are not wired in
+  the engine. The tick returns "finished" so one inert record cannot stall a
+  whole block forever — a documented divergence from the original, which
+  returns 0 and continues through the callback's pending flag.
+- Kind 4 (draw + destroy) is dead in the corpus and inert.
+- Kind 1's tick reproduces the decode report's deadline/count body; who
+  increments `obj+0x46` inside the configured frame window is not resolved, so
+  the port does not invent a frame step.
+
+Corpus evidence (`test_type13_movers`): the main scripts bind no
+mover-bearing payload, so the test binds the scene's own type-13 mover
+resource through the shipped tag-0x05 path and runs two seconds of frames:
+
+| scene | payload | result | nonzero objects before → after / total |
+|---|---|---|---|
+| JUNGMAIN | res 481 | (−7,−6) | 0 → 1 / 51 |
+| JUNGHIPP | res 4175 | (45,0) | 1 → 2 / 18 |
+| JUNGBUGD | res 2772 | (27,−50) | 1 → 2 / 23 |
+| JUNGSHOT | res 1182 | (450,0) → (−475,0) | 1 → 2 / 38 |
+
+The natural baseline (after `jg_scene_run_main` only) remains JUNGMAIN 0/50,
+JUNGHIPP 1/17, JUNGBUGD 1/22, JUNGSHOT 1/37.

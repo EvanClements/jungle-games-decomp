@@ -20,6 +20,11 @@
 
 typedef struct jg_runtime jg_runtime;
 
+/* Largest type-13 behaviour payload the runtime will copy. The shipped corpus
+   tops out at 6454 bytes (JUNGSHOT res 844); a larger block is left unbound
+   rather than truncated, so a malformed resource can never run off the end. */
+#define JG_BEHAVIOUR_MAX 8192u
+
 /* Object table. Objects are created by tag 0x02 {tag, uid} and tag 0x05
    {tag, obj_uid, behaviour_uid, flags} -- NOT by tag 0x3B/0x3C, which is WIN.INI
    profile slot load/save (JUNGLE.EXE FUN_1008_aa68; verified 2026-12-03). A
@@ -68,7 +73,8 @@ typedef struct {
     int16_t r_left, r_top, r_right, r_bottom;
     int16_t pr_left, pr_top, pr_right, pr_bottom;
     bool     visual_dirty;  /* position/frame changed since last dirty render */
-    bool     mirror;        /* horizontal mirror (tag 0x19 / S_004, obj+0x5A) */
+    bool     mirror;        /* horizontal mirror (tag 0x19 / S_004; blit uses it,
+                               the JUNGS01 flip byte is obj+0x3A) */
     bool     flip_v;        /* vertical mirror (JUNGS01 obj+0x3B; no tag sets it yet) */
     /* JUNGS01 object fields the script builtins reach (see
        findings/sprite_object_struct.md and builtin_port_status.md):
@@ -79,6 +85,21 @@ typedef struct {
     uint16_t attr3e;        /* +0x3E */
     uint16_t group;         /* +0x38 collision / z-order domain */
     uint16_t behaviour_res; /* type-13 behaviour resource bound by tag 0x05 */
+    /* Type-13 behaviour block (S_039). The payload is copied into a private
+       mutable buffer because the record interpreters rewrite resolved uids,
+       counters and armed flags in place. `beh_cursor` is the current record
+       offset + 1 (0 = not started), and `beh_kind` is that record's u16 kind
+       (0 = none). See findings/descriptor_bank.md section 8. */
+    uint8_t *beh_data;      /* private copy, owned by the runtime */
+    uint16_t beh_size;      /* bytes copied (0 = unbound) */
+    uint16_t beh_cursor;    /* current record offset + 1 (0 = not started) */
+    uint16_t beh_kind;      /* kind of the current record (0 = none) */
+    bool     beh_latched;   /* +0x58: kind 13 timestamp latch */
+    bool     beh_animated;  /* +0x55: kind 1/5/9 animation enabled */
+    bool     beh_dirty;     /* this record changed the object (per record) */
+    bool     beh_moved;     /* +0x4F: a mover ran during the current chain */
+    bool     beh_loop_break;/* +0x5A: kind-6 loop control break */
+    uint16_t beh_frame_first, beh_frame_last; /* kind 1/15 frame window */
     bool     hidden;        /* +0x5C: 1 = hidden */
     bool     hit_when_hidden; /* +0x5D: hit-test even when status is 0 */
     bool     hit_rect_only;   /* +0x5E: always hit inside the rect */
@@ -112,6 +133,14 @@ typedef struct {
        Returns -1 when unmapped or when NULL (creation then does nothing). */
     int16_t (*res_type)(void *ctx, uint16_t uid);
 
+    /* Fetch the raw payload of the type-13 resource named by a script word
+       (tag 0x05's behaviour uid). The runtime copies it immediately, so the
+       pointer only has to stay valid for the call. The scene resolves the
+       word through the variable store and checks the container type. When
+       NULL, tag 0x05 records `behaviour_res` but binds no block. */
+    bool (*res_data)(void *ctx, uint16_t word, const uint8_t **data,
+                     size_t *len);
+
     void *ctx;
 } jg_runtime_ops;
 
@@ -127,6 +156,19 @@ int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid);
 size_t         jg_runtime_object_count(const jg_runtime *rt);
 const jg_object *jg_runtime_objects(const jg_runtime *rt);
 jg_object      *jg_runtime_objects_mut(jg_runtime *rt);
+
+/* Per-frame type-13 behaviour pass (JUNGS01 S_001 / FUN_1000_4b16 +
+   FUN_1000_45b2). Advances the current record of every object tag 0x05 bound
+   a block to, using `now_ms` as the engine clock, and returns the number of
+   objects whose anchor moved during the pass. Unknown record kinds are inert:
+   they are counted (jg_runtime_behaviour_inert) and skipped, never executed. */
+size_t jg_runtime_behaviour_tick(jg_runtime *rt, uint32_t now_ms);
+
+/* Number of objects with a type-13 block currently bound. */
+size_t jg_runtime_behaviour_bound(const jg_runtime *rt);
+
+/* Number of dispatch calls that hit a record kind with no engine body. */
+size_t jg_runtime_behaviour_inert(const jg_runtime *rt);
 
 /* Object animation timers (JUNGS01 S_036/S_041/S_040/S_059). The original
    stores 32-bit (lo,hi) intervals; the engine models intervals as 16-bit ms

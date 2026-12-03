@@ -221,3 +221,29 @@ object's descriptor fields via HandleToDescr, same dependency.
 dedicated section above. (This paragraph used to guess that 123's numerator
 came from `arg0/arg1`; the push order proves the opposite, and the shared
 tail is at `1008:1600`, not `0x15ff`.)
+
+## Type-13 behaviour blocks (tag 0x05) — ported 2026-12-09
+
+Not a builtin, but it shares the object model these builtins touch. `S_039`
+(`JUNGS01 1000:4c8c`) now copies the type-13 payload into runtime-owned storage
+and `jg_runtime_behaviour_tick` runs the `FUN_1000_4b16` tick +
+`FUN_1000_45b2` enter dispatchers from `jg_scene_animate`.
+
+Ported kinds: 1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 (kind 6 is
+consumed as loop control; 3/8 are the documented no-op/hide bodies). Movers
+5/7/9/10/12 write the anchor through the `FUN_1000_37ca` equivalent; 5 and 9
+reuse the same timers and curve/linear interpolators as the builtin-90/91
+type-5/9 paths.
+
+Inert (counted, never executed): kind 2 (trigger predicate is `[INFERRED]`,
+so blocks wait there), kinds 19/20/21 (host script callback `ctx+0x0C`) and 22
+(host set-sprite callback `ctx+0x10`); kind 4 is dead in the corpus. Inert
+tick records return "finished" so a single unsupported record cannot stall a
+block forever — the original instead returns 0 and resumes through its host
+callback's pending flag. Kind 1's countdown is ported, but the writer of the
+current frame inside its configured window is unresolved, so no frame step is
+invented.
+
+Status is detailed in `descriptor_bank.md` §8; tests are
+`test_behaviour_delay_then_move`, `test_behaviour_timed_curve`,
+`test_behaviour_unknown_inert` (runtime) and `test_type13_movers` (corpus).

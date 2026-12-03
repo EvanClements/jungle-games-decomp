@@ -477,11 +477,29 @@ at the output stage. Decode side is done and byte-exact.
       `test_created_objects` (corpus, pins JUNGMAIN's `05 00 16 8B …` record)
       cover it. Effect on real content: JUNGMAIN 6→50 objects and 0→31,460
       rendered pixels, JUNGHIPP 515→56,909, JUNGSHOT 515→82,750.
-- [ ] **Behaviour binding (tag 0x05's type-13 block).** The object now records
-      `behaviour_res`, but the type-13 payload is not executed, so behaviours
-      never run their per-frame bodies (the type-5/9/17 paths only run when a
-      builtin-90/91 behaviour is constructed). Port `S_039`/`FUN_1000_45b2`
-      (17-case dispatcher) next.
+- [x] **Behaviour binding (tag 0x05's type-13 block) — ported 2026-12-09.**
+      `S_039` copies the payload into bounded runtime-owned storage and
+      `jg_runtime_behaviour_tick` runs the `FUN_1000_45b2` enter / `4b16` tick
+      dispatchers from `jg_scene_animate`. Kinds 1/3/5/6/7/8/9/10/11/12/14/15/16
+      are ported (13 stores its latch but nothing consumes it yet; 17 is a
+      frame setter that every shipped record makes a no-op via uid 0xFFFF);
+      the movers 5/7/9/10/12 write the anchor through the
+      `FUN_1000_37ca` equivalent, and 5/9 reuse the builtin-90/91 timer and
+      interpolation machinery. Kind 2 (trigger), 19/20/21 (host script
+      callback) and 22 (host set-sprite) stay inert and are counted by
+      `jg_runtime_behaviour_inert`; see `findings/descriptor_bank.md` §8.
+      Tests: `test_behaviour_delay_then_move`, `test_behaviour_timed_curve`,
+      `test_behaviour_unknown_inert`, `test_type13_movers`. Note: shipped main
+      scripts bind only resource 44 (kind 1) and kind-2 trigger tables, so the
+      natural moved-object counts are unchanged (JUNGMAIN 0/50, JUNGHIPP
+      1/17, JUNGBUGD 1/22, JUNGSHOT 1/37); the corpus test binds the scenes'
+      own mover payloads through tag 0x05 and measures 1→2, 0→1, 1→2, 1→2.
+- [ ] Kind-2 trigger semantics (`1000:0d3c`): the predicate over monitored
+      objects/rects is still `[INFERRED]`. Until it is ported, every shipped
+      binding that starts with a trigger table waits indefinitely.
+- [ ] Kind-2/19/20/21/22 host callbacks (`ctx+0x0C` script staging and
+      `ctx+0x10` set-sprite) are not wired; inert records are skipped rather
+      than resuming through the original pending flag.
 - [ ] Type-10 is a **hot-spot override** (`{uid,dx,dy}` → header copy with
       `+0x0A/+0x0C` replaced), not a placement table — implement it with the
       frame-model item above.
@@ -521,7 +539,9 @@ the whole correctness criterion under the behavioral decision.
 ### Loose analysis ends (low priority; nothing depends on them)
 - [ ] Type-1 sprite header field B meaning.
 - [ ] Media types 2/4/8 have no converter and no round-trip test.
-- [ ] Semantics (not framing) of the 17 type-13 record kinds.
+- [ ] Remaining type-13 semantics: kind 2 trigger internals, kind 20/22 host
+      callbacks, and who advances the current frame (`obj+0x46`) inside kind
+      1/15's configured window.
 - [ ] `S_017` (2964) real role; how clip helper `0x2f1e` flags reach the RLE
       loop; the unresolved allocator call inside `0x3d5e`.
 - [ ] Which resource type (if any) carries MIDI (JUNGA01 has `midiOut*`).

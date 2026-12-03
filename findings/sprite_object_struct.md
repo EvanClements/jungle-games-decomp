@@ -85,8 +85,8 @@ handles to int16.
 1. increments a frame counter (ctx+0x882),
 2. walks the object list (ctx+0 / ctx+1),
 3. for each object, gates on `+0x34` (sub-part/type ptr), `+0x5B`, `+0x5C`,
-4. calls `FUN_1000_4b16(obj)` — a **17-case behavior dispatcher** keyed by
-   the object's type word at `*(+0x34)`:
+4. calls `FUN_1000_4b16(obj)` — the **tick dispatcher**, a 22-entry table
+   (`1000:4B38`) keyed by the record's u16 kind at `*(+0x34)`:
 
 | type | behavior fn | notes |
 |---|---|---|
@@ -103,14 +103,22 @@ handles to int16.
 | 17 | S_043 | |
 
 5. then `FUN_1000_6130` (callback at ctx+8/ctx+10) and `FUN_1000_45b2`
-   (redraw: resolves the current frame via `FUN_1000_4164`, blits it).
+   — the **enter/apply dispatcher**, a separate 16-entry table (`1000:45F6`)
+   that advances via `FUN_1000_4164` and applies the next record. There is no
+   17-case table; the two real tables are 16 (enter, kinds 1–16) and 22
+   (tick, kinds 1–22). Kinds 3/4/6/8/10 return 0 from enter, which stops the
+   same-frame chaining; 13/14/15/16 chain into the next record.
 
 The timers feeding this are S_036/S_041 (set intervals + due-times) and
 S_040/S_059 (set due-times), all internal to JUNGS01 (not script tags).
 
 **v1 engine status:** `jg_scene_animate` re-arms object timers and advances
 frame counters; per-type behavior bodies for 1/5/9 are ported (timer
-structure). The blit primitives S_020/S_019 and the masked 0x21a6 variant are
+structure). The type-13 blocks bound by tag 0x05 are now executed too:
+`jg_runtime_behaviour_tick` runs the enter/tick tables above from
+`jg_scene_animate` (ported 2026-12-09; kinds 1/3/5/6/7/8/9/10/11/12/13/14/15/
+16/17 active, kinds 2/19/20/21/22 inert and counted). See
+`descriptor_bank.md` §8 for the per-kind status. The blit primitives S_020/S_019 and the masked 0x21a6 variant are
 now ported in `engine/src/res/blit.c` (`jg_blit_fill`/`jg_blit_indexed`/
 `jg_blit_indexed_masked`) and `jg_scene_render` uses the indexed blit with the
 correct RLE row count (`count-1`). **Frame resolution ported (2026-12-02):**
