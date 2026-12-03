@@ -13,23 +13,8 @@ jobs:
         include:
           - { os: ubuntu-latest,  cc: gcc }
           - { os: ubuntu-latest,  cc: clang }
-          - { os: macos-latest,   cc: clang }
           - { os: windows-latest, cc: cl }
     runs-on: ${{ matrix.os }}
-    # Two separate macOS problems, two separate mitigations:
-    #  * a test failure  -> continue-on-error (reported, does not fail the run);
-    #  * a runner-acquisition stall ('the job was not acquired by Runner') is
-    #    NOT covered by continue-on-error -- the job never starts, so the run
-    #    goes red anyway (observed twice, ~15 min each). macOS arm64 capacity is
-    #    the flakiest part of the hosted fleet, so only run that leg where it
-    #    earns its cost: master and manual dispatch. dev pushes keep the four
-    #    linux/windows jobs plus the sanitizer job.
-    if: >-
-      matrix.os != 'macos-latest' ||
-      github.ref == 'refs/heads/master' ||
-      github.event_name == 'workflow_dispatch'
-    timeout-minutes: 20
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -38,6 +23,27 @@ jobs:
       - name: Configure (MSVC)
         run: cmake -S engine -B build
         if: matrix.cc == 'cl'
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  # Hosted macOS arm64 is the flakiest part of the fleet, in two ways:
+  #  * a test failure -> continue-on-error reports it without failing the run;
+  #  * a runner-acquisition stall ("the job was not acquired by Runner") is NOT
+  #    covered by continue-on-error -- the job never starts, so the run goes red
+  #    anyway (observed twice, ~15 min each). So the leg only runs where it
+  #    earns its cost: master and manual dispatch. dev pushes keep the
+  #    linux/windows matrix plus the sanitizer job.
+  build-test-macos:
+    if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S engine -B build -DCMAKE_C_COMPILER=clang
       - name: Build
         run: cmake --build build --config Release
       - name: Test
