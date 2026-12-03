@@ -16,6 +16,11 @@ jobs:
           - { os: macos-latest,   cc: clang }
           - { os: windows-latest, cc: cl }
     runs-on: ${{ matrix.os }}
+    # Hosted macOS runners are the flakiest leg (capacity stalls have failed a
+    # run with "job was not acquired by Runner" and no log at all). Keep the
+    # signal without blocking merges on Apple's queue: a macOS failure is
+    # reported but does not fail the workflow. Drop this once the leg is stable.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure
