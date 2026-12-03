@@ -34,6 +34,9 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 | 108, 109 | S_072 show/hide (uid or all) |
 | 110 | set bool global `0x5A57` = (arg >= 1) |
 | 112 | A_025 audio play (scene `builtin` override) |
+| 121 | fixed add: `{int,frac} += (a*10000 + b)` |
+| 122 | fixed mul: `{int,frac} *= (a*10000 + b)` |
+| 123 | fixed div: `{int,frac} /= (a*10000 + b)` |
 | 126 | distance(x1,y1,x2,y2) integer |
 | 127 | reflect(angle, normal) = (2*normal - angle) mod 3600 |
 | 128 | sqrt(x) integer |
@@ -48,11 +51,98 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 
 28-45, 48, 50-56, 59-64, 67, 69-89, 92-94, 96, 97, 103, 106, 113, 119.
 
-### TODO — math/trig (remaining)
+### TODO — remaining
 
-57 (strcmp), 58 (stricmp), 99/100 (indexOf), 116 (getchar), 117 (setchar),
-118 (strcpy), 121 (fixed add), 122 (fixed mul), 123 (fixed div),
-124 (collision), 125 (binary op).
+String: 57 (strcmp, 22 call sites), 58 (stricmp), 99/100 (indexOf),
+116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 124 (COLLIDE),
+125 (binary op). Sprite/object wrappers: 107, 111, 114, 115, 131, 132, 134,
+138. Window/GDI/input: 27, 104, 120, 137. See the call-site census below
+before picking one — 10 of these are never called by shipped content.
+
+### Fixed-point 121/122/123 (decoded and ported 2026-12-03)
+
+Wrappers are cases in the single `switch` in `FUN_1008_0c52`:
+`1008:1584` (121), `1008:161e` (122), `1008:1696` (123), all ending in the
+shared split tail at `1008:1600`.
+The 32-bit helpers they call are `1018:05e6` (long multiply), `1018:054c`
+(long quotient) and `1018:0618` (long remainder); both divide helpers take
+absolute values, divide, then reapply the sign — i.e. **truncation toward
+zero**, with the remainder carrying the dividend's sign (C `/` and `%`).
+
+Arguments are `(a, b, &pi, &pf)`: `a`/`b` are the two halves of the operand
+(`A = a*10000 + b`, sign-extended 16-bit words) and `pi`/`pf` point at the
+`{int, frac}` destination pair, which is also the other operand. Each
+handler re-splits the 32-bit result by 10000 (`*pi = t/10000`,
+`*pf = t%10000`). Per-op arithmetic, all 32-bit signed and wrapping:
+
+| id | op | t |
+|---|---|---|
+| 121 | ADD | `(a + *pi)*10000 + *pf + b` |
+| 122 | MUL | `(a*10000 + b) * (*pi*10000 + *pf)` |
+| 123 | DIV | `(*pi*10000 + *pf) / (a*10000 + b)` (dividend is the memory pair) |
+
+So `Q = *pi*10000 + *pf` is the base-10000 number, and `A = a*10000 + b` is
+the operand encoded the same way: 121 adds `A`, 122 multiplies by `A`, 123
+divides by `A`. The *scale* of `A` does not follow from that encoding —
+every one of the 35 shipped call sites passes `a == 0`, and `b` is used both
+as a plain factor (`123(0,10,...)` = divide by 10) and as a ×10000 value
+(`122(0,sin,...)`, where builtin 66 returns `sin*10000`, multiplies by
+`sin*10000`). Reproduce the machine; do not "fix" the scale.
+
+**Argument order (proof, 2026-12-03).** Ghidra's C for the helpers had the
+123 operands inverted, and the earlier note here repeated that (it claimed
+`arg0/arg1` was the numerator). The binaries push **right-to-left**: the
+split tail pushes `10000` first and then `t`, and only `t/10000` makes sense
+as a split, so the *second* push is parameter 1. For 123 that makes the
+memory pair the dividend and `(a*10000+b)` the divisor. `0x054c`'s own body
+(`param_1` = dividend) agrees.
+
+**Port:** `engine/src/script/runtime.c` (`case 121/122/123`), tests in
+`engine/tests/test_runtime.c` (`test_builtin_fixed_point`). Pointers are
+uid-space words — the expression VM's `push.addr` pushes the uid and
+`idx.addr` scales by the element size (verified at `1008:1bf2`, the real
+`EvalExpression`, whose array/index cases multiply the index by 2), so the
+engine's uid store is the address space the original dereferences. A zero
+divisor leaves the pair untouched (the original would trap on `DIV`).
+
+## Call-site census (2026-12-03)
+
+Every `call.builtin` in all 13 shipped containers, counted by emulating the
+RPN operand stack (the fn id is not in the token — it is the value pushed
+below the args), over the records the disassembler frames (0x4C/0x59/0x4D/
+0x4F): **1411 call sites, 0 unresolved fn ids.**
+
+| id | calls | id | calls | id | calls |
+|---|---|---|---|---|---|
+| 90 | 403 | 91 | 140 | 46 | 111 |
+| 68 | 66 | 102 | 60 | 107 | 60 |
+| 105 | 51 | 101 | 48 | 131 | 43 |
+| 108 | 39 | 49 | 37 | 135 | 35 |
+| 111 | 34 | 109 | 33 | 112 | 33 |
+| 136 | 29 | 132 | 28 | 134 | 27 |
+| 57 | 22 | 123 | 16 | 140 | 13 |
+| 129 | 12 | 121 | 11 | 124 | 8 |
+| 98 | 8 | 138 | 8 | 122 | 7 |
+| 120 | 5 | 137 | 5 | 126 | 5 |
+| 133 | 5 | 115 | 3 | 66 | 3 |
+| 65 | 2 | 127 | 1 | — | — |
+
+(35 distinct ids; the other 79 of the 114 table entries were never called.)
+
+**Never called by a shipped script** (10 of the remaining 21 open ids):
+27, 58, 99, 100, 104, 114, 116, 117, 118, 125. The whole string cluster
+*except* 57 is dead code in the shipped content, so the runtime string
+table is only needed for `strcmp`; the rest can stay stubs with a documented
+divergence. The hot open ids are 107 (60), 131 (43), 111 (34), 132 (28),
+134 (27), and 124 (8) — all descriptor-bank dependent.
+
+Method: `tools/builtin_usage.py` (`python3 tools/builtin_usage.py
+/path/to/JUNGLE/`), which walks the type-14 records like `parse7l.py dis`
+and evaluates each expression's operand stack. `--sites ID` lists the
+individual call sites. A non-zero `unknown` count means the stack model
+has drifted from the VM at `1008:1bf2`. Short-circuit skips are not
+followed, so the per-id counts are an upper bound (which is why a zero is
+trustworthy); one caveat: the walk uses `0x25`/`0x26` fall-through.
 
 **124 (COLLIDE) decoded (2026-12-02), port pending field mapping:**
 the wrapper pops 8 args and calls JUNGU01 COLLIDE (ord 36, seg1 `0x0ebc`):
@@ -63,7 +153,8 @@ else `angle = normalize(atan2(y2-y1, x2-x1))`, subtract it from `*ptrB` and
 `cos/sin(angle)*speed` (fixed-point /10000) and write the new magnitude into
 `*ptrC` and normalized angles back into `*ptrB`/`*ptrD` — a 2D two-body
 collision response. Porting needs the DS-global addresses the scripts pass
-as ptrA..ptrD plus the fixed-point helper targets (`0x1726` mul).
+as ptrA..ptrD plus the fixed-point helper targets (JUNGU01 `0x1726` mul;
+that is a JUNGU01 helper, unrelated to builtin 123's `1008:1600` tail).
 
 **Convention settled (2026-12-02):** angles are **degrees × 10** (full
 circle = 3600) and cos/sin return **fixed-point × 10000**. Verified from the
@@ -115,9 +206,7 @@ type-1/16 resource, then runs a sprite composition helper — it needs the
 sprite-descriptor model before porting. 111/107 operate on the current
 object's descriptor fields via HandleToDescr, same dependency.
 
-**121/122/123 (fixed-point x10000) are 32-bit scaled arithmetic.** Wrapper
-arg layout for 123 (DIV): `arg0 = pair.int, arg1 = pair.frac, arg2 = &a,
-arg3 = &b`; numerator `= arg1 + 10000*arg0`, denominator
-`= *arg3 + 10000 * *arg2`, then `__aFldiv` and a shared tail that splits the
-quotient back into {int, frac} (divide/mod by 10000). Self-contained but
-needs the shared tail `0x15ff` decoded to nail the result scaling.
+**121/122/123 (fixed-point) were closed on 2026-12-03** -- see the
+dedicated section above. (This paragraph used to guess that 123's numerator
+came from `arg0/arg1`; the push order proves the opposite, and the shared
+tail is at `1008:1600`, not `0x15ff`.)

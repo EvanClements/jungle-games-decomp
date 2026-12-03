@@ -2077,11 +2077,13 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       byte-for-byte against `dis --trace` across all 13 containers, and the live
       interpreter now runs: record executor, 40-opcode RPN VM with live values,
       uid tables, locals frames, DS globals, timers, event-table population, key
-      state, object table (bind/create/destroy), movement tags, and 90/114 builtins
-      (27 ported + 63 verified return-0 stubs). 12/13 scenes boot their main script.
-      Still open: 24 builtins, the event-table reader (`0x4ADB`), descriptor banks,
-      real sprite positions/hot spots, and the audio mixer. See `TODO.md` for the
-      live checklist and `findings/builtin_port_status.md` for per-id status.
+      state, object table (bind/create/destroy), movement tags, hot-spot-aligned
+      sprite placement, and 93/114 builtins (30 ported + 63 verified return-0
+      stubs; fixed-point 121/122/123 closed 2026-12-03). 12/13 scenes boot their
+      main script. Still open: 21 builtins (**10 of them never called by shipped
+      scripts** — see the call-site census in `findings/builtin_port_status.md`),
+      the event-table reader (`0x4ADB`), descriptor banks / composite sub-parts,
+      and the audio mixer. See `TODO.md` for the live checklist.
 
 ### Phase 4 — Game correctness
 

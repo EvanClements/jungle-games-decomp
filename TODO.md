@@ -12,7 +12,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
 | Script VM (records + RPN + uid store + timers/events) | running |
-| Builtin library | **90/114 accounted** (27 ported + 63 verified return-0 stubs); **24 open** |
+| Builtin library | **93/114 accounted** (30 ported + 63 verified return-0 stubs); **21 open**, and 10 of those are never called by shipped scripts |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode done |
 | Effects (audio mixer, composite sprites, mouse/joystick dispatch) | open |
 | Side-by-side verification vs original | not started |
@@ -70,9 +70,24 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
       `args[0]` is the *leftmost*; result in `AX` (sign-extended) written to
       the freed slot; type-15 object refs are handles (`uid + 0x7531`).
 - [x] 27/114 builtins ported and 63 confirmed return-only stubs = **90/114
+      accounted** — then 121/122/123 closed on 12-03: **30 ported, 93/114
       accounted**. Ported: 46, 47, 49, 65, 66, 68, 90, 91, 95, 98, 101, 102,
-      105, 108, 109, 110, 112, 126, 127, 128, 129, 130, 133, 135, 136, 139,
-      140. 24 remain — see `## Next steps`.
+      105, 108, 109, 110, 112, 121, 122, 123, 126, 127, 128, 129, 130, 133,
+      135, 136, 139, 140. 21 open — see `## Next steps`.
+- [x] Fixed-point 121/122/123 decoded and ported (2026-12-03): they operate
+      on a base-10000 number `Q = *pi*10000 + *pf` reached through two
+      pointer args, adding/multiplying/dividing by `A = a*10000 + b` and
+      re-splitting with 32-bit `/` and `%` by 10000. Shared split tail at
+      `1008:1600`; helpers `1018:05e6/054c/0618` truncate toward zero.
+      Argument order proven from the push sequence (the earlier note here
+      had 123's dividend and divisor swapped).
+- [x] **Call-site census of all 114 builtins (2026-12-03)** over the 13
+      containers by emulating the RPN operand stack: 1411 call sites, 35
+      distinct ids, 0 unresolved. Hottest: 90 (403), 91 (140), 46 (111),
+      68 (66), 102/107 (60). **Never called** (10 of the 21 open): 27, 58,
+      99, 100, 104, 114, 116, 117, 118, 125 — the string cluster is dead
+      code except 57 (22 sites), so the runtime string table is needed only
+      for `strcmp`. Table in `findings/builtin_port_status.md`.
 - [x] Math/trig cluster closed: angles are **degrees × 10** (circle = 3600),
       cos/sin return **fixed-point × 10000**; JUNGU01 ordinals named
       (COSINE=20, GETANGLE=21, GETQUADRANT=22, SINE=24, COLLIDE=36,
@@ -369,27 +384,28 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (24 of 114 left)
-Per-id status: `findings/builtin_port_status.md`. Cheapest first:
+### P0 — Finish the builtin library (21 of 114 left)
+Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
+Do the ones shipped content actually calls first.
 
-- [ ] **Fixed-point cluster 121/122/123** (add/mul/div x10000). Wrapper arg
-      layout for 123 is decoded; only the shared tail `0x15ff` (split the
-      quotient back into `{int, frac}` by `/10000` and `%10000`) is missing.
-      Self-contained — good first item.
-- [ ] **String cluster 57 (strcmp), 58 (stricmp), 99/100 (indexOf),
-      116 (getchar), 117 (setchar), 118 (strcpy).** Resolver is decoded
-      (above); needs (a) a runtime string table exposed through
-      `jg_runtime_ops`, (b) whoever populates it (a startup tag or a
-      container resource — not yet found). Ops themselves are plain C.
-- [ ] **124 COLLIDE port.** Needs the DS object-field addresses the scripts
-      pass as `ptrA..ptrD` plus the `0x1726` fixed-point multiply.
-- [ ] **Descriptor wrappers 107, 111, 114, 115, 131, 132, 134, 138**
-      (S_074/075/078/079/048/080 …, `HandleToDescr`). Blocked on P2.
-- [ ] **125 (binary/compose).** Resolves arg0 to a type-1 object, arg1 to a
-      type-1/16 resource, then runs sprite composition. Blocked on P2.
-- [ ] **Low-value four: 27 (debug out), 104 (print), 120 (S_076 window),
-      137 (input-device select).** Barely used by shipped scripts — either
-      port from the decompiled bodies or stub with a documented divergence.
+- [x] **Fixed-point 121/122/123** — done 2026-12-03 (`test_builtin_fixed_point`).
+- [ ] **57 (strcmp), 22 call sites — the only used string builtin.** Needs a
+      runtime string table exposed through `jg_runtime_ops` plus whoever
+      populates it (resolver decoded: bit 15 = resource string, else a
+      24-byte descriptor table). 58/99/100/116/117/118 have **zero** call
+      sites — leave them stubs with the divergence documented instead of
+      building machinery for them.
+- [ ] **124 COLLIDE, 8 sites.** Needs the DS object-field addresses the
+      scripts pass as `ptrA..ptrD` plus the JUNGU01 `0x1726` fixed-point
+      multiply.
+- [ ] **Descriptor wrappers 107 (60), 131 (43), 111 (34), 132 (28),
+      134 (27), 138 (8), 115 (3)** (`HandleToDescr` / S_074-080). The
+      hottest remaining cluster after 90/91 — but blocked on P2.
+- [ ] **120 (S_076 window), 5 sites; 137 (input-device select), 5 sites.**
+      Small, self-contained; port from the decompiled bodies.
+- [ ] **Zero-call-site ids: 27, 58, 99, 100, 104, 114, 116, 117, 118, 125.**
+      Stub with a documented divergence (or port opportunistically when
+      their dependency already exists — 125 needs P2).
 
 Verify per id with a unit test in `engine/tests/test_runtime.c` using
 hand-computed values, and update `findings/builtin_port_status.md` in the
