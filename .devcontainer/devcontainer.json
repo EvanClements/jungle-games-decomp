@@ -1,0 +1,32 @@
+{
+  "name": "jungle-games-decomp (linux/amd64)",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+    // To pin the build to x86_64 even on an arm64 host, add:
+    // "options": ["--platform=linux/amd64"]
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  // The original game data is copyrighted and not in the repo. To run the
+  // optional corpus tests, mount your own JUNGLE/ directory and point
+  // JUNGLE_DATA at it, e.g.:
+  // "mounts": ["source=${localWorkspaceFolder}/../,target=/data/jungle,type=bind,readonly"],
+  // "containerEnv": { "JUNGLE_DATA": "/data/jungle" }
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools",
+        "twxs.cmake"
+      ],
+      "settings": {
+        "cmake.sourceDirectory": "${containerWorkspaceFolder}/engine",
+        "cmake.buildDirectory": "${containerWorkspaceFolder}/build",
+        "cmake.generator": "Ninja",
+        "C_Cpp.default.cStandard": "c11",
+        "C_Cpp.default.cppStandard": "c++17"
+      }
+    }
+  }
+}

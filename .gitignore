@@ -4,11 +4,22 @@ MS/
 borland_cpp_4_5/
 *.iso
 *.img
-__pycache__/
 *.duckdb
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# CMake build trees for the engine
+build/
+build-*/
+engine/build/
+CMakeUserPresets.json
+compile_commands.json
+
+# Corpus-derived artifacts (regenerate against your own copy)
+traces/
 
 # git worktrees (SDD isolation)
 .claude/worktrees/
-
-# CMake build tree for the engine scaffold
-engine/build/

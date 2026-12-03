@@ -1,4 +1,76 @@
-# NE Decompilation Pipeline
+# Jungle Games — decompilation and C11/SDL3 rewrite
+
+Reverse engineering of 7th Level's *Jungle Games* (1995, Win16) and a
+behavioral rewrite of its runtime in C11 + SDL3. The game logic ships as
+bytecode in the `.BIN` containers, so the rewrite reimplements the
+interpreter, its 114 builtins, and the sprite/audio libraries rather than
+porting native code.
+
+Two halves of the repo:
+
+- **Analysis pipeline** — Kaitai NE parser + Rizin/rz-ghidra → DuckDB, plus
+the 7L content tools in `tools/` (containers, sprites, audio, script disassembler).
+- **Engine rewrite** — `engine/`, a dependency-free C11 library plus an
+  optional SDL3 player.
+
+Current status, done/open checklist: **`TODO.md`**. Detailed reverse-engineering
+findings: **`PROJECT.md`**.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `engine/` | C11 rewrite: `src/res/` (container, sprite, audio, palette, blit), `src/script/` (record executor, expression VM, runtime, scene), `src/platform/sdl3.c`, `tests/` |
+| `tools/` | 7L tooling: `parse7l.py` (info/extract/dir/dis), `render7l.py`, `assets7l.py`, `audio7l.py`, `roundtrip7l.py`, `scatter7l.py`, Kaitai spec `7l.ksy` |
+| `findings/` | Hand-derived tables snapshotted as CSV/Markdown (durable source of truth) |
+| `1_parse_to_db.py` … `5_relocs_to_db.py` | NE analysis stages → `ne_analysis.duckdb` |
+| `schema.py` | DuckDB schema, including the findings tables |
+| `.devcontainer/` | x86_64 Linux build/test container |
+| `docs/superpowers/` | Design docs and per-task plans for the rewrite |
+
+## Building and testing the engine
+
+Requirements: CMake ≥ 3.20 and a C11 compiler (gcc or clang). SDL3 is
+optional — it only enables the `jungle_player` executable; without it you
+get the library and the full test suite.
+
+```bash
+cmake -S engine -B build            # add -G Ninja if you have it
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+The corpus tests (`test_corpus`, `test_scene`, `test_audio`,
+`test_walk_corpus`) self-skip unless `JUNGLE_DATA` points at a directory
+holding the original `.BIN` files. Those files are copyrighted and are not
+in this repo:
+
+```bash
+export JUNGLE_DATA=/path/to/JUNGLE
+export PATH="$PWD/tools:$PATH"
+# optional: golden traces for the C-vs-Python walk equivalence test
+mkdir -p "$JUNGLE_DATA/traces"
+for f in "$JUNGLE_DATA"/*.BIN; do
+  python3 tools/parse7l.py dis --trace --quiet "$f" > "$JUNGLE_DATA/traces/$(basename "$f").trace"
+done
+ctest --test-dir build --output-on-failure
+```
+
+### Dev container (linux/amd64)
+
+`.devcontainer/` builds Debian trixie with gcc/clang, CMake, Ninja, gdb,
+valgrind, Python 3 and SDL3, then configures, builds and runs the tests on
+create. With the Dev Containers extension this is just *Reopen in Container*.
+By hand:
+
+```bash
+docker build --platform linux/amd64 -t jungle-decomp-dev .devcontainer
+docker run --rm -it --platform linux/amd64 \
+  -v "$PWD:/workspaces/jungle-games-decomp" -w /workspaces/jungle-games-decomp \
+  jungle-decomp-dev bash .devcontainer/setup.sh
+```
+
+## Analysis pipeline
 
 Parses a Win16 NE executable (or DLL) with your `win_ne.ksy` Kaitai spec,
 stores every structural fact (segments, resources, exports, entry points) in

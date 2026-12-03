@@ -1994,6 +1994,9 @@ Use this as the starting point for Phase 1 instead of re-deriving.
 
 ## Roadmap to a modern C + SDL rewrite
 
+> Historical planning document. The live, maintained checklist is `TODO.md`;
+> the detail behind each item is in the findings sections above.
+
 ### Phase 0 — Provenance (done)
 
 - [x] Identify compiler/linker of shipped binaries (MS VC++ 1.0, LINK 5.50)
@@ -2062,19 +2065,23 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
 - [x] Choose SDL version (**SDL3**) and C standard (**C11**)
 - [x] Repo layout: `engine/{include,src,tests}` established (`src/res/`, `src/platform/`)
 - [x] CMake cross-platform build; CI 3-OS matrix (gcc/clang/msvc) + ASan/UBSan job
-- [~] Core loop: event handling + palettized ARGB8888 present path done (static-image
-      player); timing/pacing + dirty-rect blitting still TODO
-- [~] Reimplement the four libraries: **Resource** (.BIN loading, two address spaces,
-      uid map) ✓; **Sprite** (RLE `0x8000` + scatter `0x0000` decode, LZW, byte-run,
-      palette LUT) ✓ decode-only — blitting TODO; **Utils** partial (error/blob/platform
-      seam); **Audio** (type-7 mixer) NOT started
-- [~] Runtime Player equivalent: scene/script interpreter. **v1 landed
-      2026-08-03**: structural walk (record sizer `jg_record_size` + branch-following
-      CFG walk `jg_stream_walk`, ports of parse7l.py record_size/disassemble_stream)
-      proven byte-for-byte against `dis --trace` across all 13 containers, plus the
-      40-opcode RPN VM (`jg_expr_eval`) built and unit-tested in isolation. Deferred
-      to v2: live value execution (VM driven by the walk, runtime branch decisions),
-      effect handlers (sprite/audio/window), and the 114 real builtins.
+- [x] Core loop: event handling + palettized ARGB8888 present path, dirty-rect
+      erase/redraw compositor (`jg_blit` + `jg_scene`), sprite blit and RLE/scatter
+      decode all landed; timing/pacing still TODO
+- [x] Reimplement the four libraries: **Resource** (.BIN loading, two address spaces,
+      uid map) ✓; **Sprite** (RLE `0x8000` + scatter `0x0000` decode, LZW, palette
+      LUT, blit primitives) ✓; **Utils** partial (error/blob/platform seam);
+      **Audio** (type-7 IMA ADPCM decode, byte-exact vs `audio7l.py`) ✓ decode +
+      single-channel SDL playback — the multi-channel mixer is still TODO
+- [~] Runtime Player equivalent: scene/script interpreter. Structural walk proven
+      byte-for-byte against `dis --trace` across all 13 containers, and the live
+      interpreter now runs: record executor, 40-opcode RPN VM with live values,
+      uid tables, locals frames, DS globals, timers, event-table population, key
+      state, object table (bind/create/destroy), movement tags, and 90/114 builtins
+      (27 ported + 63 verified return-0 stubs). 12/13 scenes boot their main script.
+      Still open: 24 builtins, the event-table reader (`0x4ADB`), descriptor banks,
+      real sprite positions/hot spots, and the audio mixer. See `TODO.md` for the
+      live checklist and `findings/builtin_port_status.md` for per-id status.
 
 ### Phase 4 — Game correctness
 
