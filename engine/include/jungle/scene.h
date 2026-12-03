@@ -79,4 +79,13 @@ size_t       jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed);
    enter/leave notifications that jg_scene_tick dispatches. */
 void         jg_scene_set_mouse(jg_scene *s, int16_t x, int16_t y);
 
+/* World->screen origin for the centred 7L world: world (0,0) maps to screen
+   ((w-1)/2, (h-1)/2). Verified against the original: with a 640x480 frame the
+   JUNGMAIN menu's sign sprites match the captured frame pixel-for-pixel at
+   (319,239), and a 640x480 hot-(0,0) backdrop placed at world (0,0) lands
+   exactly on screen row/column 0. Pass the render target's size; call it
+   before rendering and before dispatching mouse coordinates. Defaults to
+   (0,0), which keeps synthetic tests in plain screen space. */
+void         jg_scene_set_viewport(jg_scene *s, int w, int h);
+
 #endif

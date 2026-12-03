@@ -104,12 +104,12 @@ reference indices:
 | 80x80 tiles with <10% of the original's coverage | **36 of 48** | — |
 
 The 95% index overlap says the *palette and the sprites are right*; the
-coverage says the *layout* is not. Visually the engine paints a corner
+coverage says the *layout* is not. Visually the engine painted a corner
 fragment: part of the Options/Score panel and the Bug Drop sign, plus foliage,
-everything else black. Expected at this stage: object creation works (tags
-0x02/0x05) but object *positions* come from move records we reach only after
-the behaviour/host-callback paths are ported, and the intro that arranges the
-menu is not run.
+everything else black. The cause turned out not to be missing move records
+(JUNGMAIN has none) but the missing **centred world origin** and the tag-0x06
+**playfield backdrop**; see `findings/scene_viewport.md`. The intro does not
+arrange the menu.
 
 So the menu is now a concrete, measurable target rather than a guess, and the
 next layout work can be driven by "which tile still differs".
@@ -143,17 +143,24 @@ is black, and the reference frame contains 6,631 such pixels; the engine paints
 3,911 pixels with it (3,898 of them over reference content). Counting on-screen
 black as unpainted is the honest comparison, and it is why the harness says
 
-| metric | engine | original |
-|---|---|---|
-| non-black (screen) | 28,953 (9.4%) | 300,569 (97.8%) |
-| coverage | 9.6% | — |
-| palette entries / shared | 127 / 121 (95.3%) | 207 |
-| 80x80 tiles <10% covered | 36 of 48 | — |
+| metric | before viewport | after viewport | original |
+|---|---|---|---|
+| non-black (screen) | 28,953 (9.4%) | 76,198 (24.8%) | 300,569 (97.8%) |
+| coverage | 9.6% | **25.4%** | — |
+| exact positional match | 272 | **10,412** | — |
+| palette entries / shared | 127 / 121 (95.3%) | 128 / **128 (100%)** | 207 |
+| 80x80 tiles <10% covered | 36 of 48 | **24 of 48** | — |
 
-The earlier 10.7% counted the 3,911 black-aliased engine pixels as painted;
-both numbers describe the same frame. `--keep-black-indices` reproduces the
-raw-index view. A gated corpus test is deferred until the menu is close enough
-for the number to be a stable target.
+The earlier raw-index 10.7% counted 3,911 black-aliased engine pixels as
+painted; `--keep-black-indices` reproduces that view.
+
+**The centred viewport is now on by default.** `jg_dump_frame` sets it from
+`--w/--h` exactly like the player; `--no-viewport` reproduces the left column
+above. The remaining gap is the backdrop and the multi-container resource pool
+that supplies the reference's background collage, plus per-object animation
+frame phases and a wrongly-visible PAUSE sign — all detailed in
+`findings/scene_viewport.md`. A gated corpus test is deferred until the menu is
+close enough for the number to be a stable target.
 
 ## Reproducing
 

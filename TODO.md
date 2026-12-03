@@ -15,7 +15,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 | Builtin library | **96/114 accounted** (33 ported + 63 verified return-0 stubs); **18 open**, and 10 of those are never called by shipped scripts |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | not started |
+| Side-by-side verification vs original | harness + centred viewport done; resource pool open |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
@@ -515,6 +515,11 @@ at the output stage. Decode side is done and byte-exact.
       copy `S_045`. `S_009` receives `(0,0)` at the only call site. JUNGMAIN
       has zero move records, so its menu object's box really is
       `(-130,-105)-(-29,54)` — negative placements are normal here.
+      **Corollary (see `findings/scene_viewport.md`):** the world is centred,
+      so those world coordinates are drawn through a screen origin of
+      `((w-1)/2, (h-1)/2)`. The engine applies it via
+      `jg_scene_set_viewport`; with it, JUNGMAIN's sign sprites match the
+      original pixel-for-pixel.
 - [x] **Object-creation model ported (2026-12-03).** Tags 0x02/0x05 create
       objects (`jg_runtime_object_create`, handle = resource index), 0x3B/0x3C
       are now profile no-ops that keep the slot, moves force-instantiate, and
@@ -598,12 +603,39 @@ at the output stage. Decode side is done and byte-exact.
       container's black entry are indistinguishable in a capture, so screen
       black is normalised to index 0 on both sides (`--keep-black-indices` to
       compare raw indices). Recipe and reconciliation: `findings/oracle.md`.
+- [x] **Centred world / viewport (2026-12-03).** World (0,0) maps to screen
+      `((w-1)/2, (h-1)/2)`: every sign object in the captured menu agrees on
+      exactly (+319,+239) for a 640x480 frame (95-100% per-object index
+      matches; sharp 1 px peak), and a 640x480 hot-(0,0) backdrop at world 0,0
+      lands on screen 0,0 under the same origin. Implemented as
+      `jg_scene_set_viewport` (player + `jg_dump_frame` call it), pinned by
+      `test_viewport`. Menu effect: coverage 9.6% -> 25.4%, positional matches
+      272 -> 10,412, entry overlap 121/127 -> 128/128, weak tiles 36 -> 24.
+      Details: `findings/scene_viewport.md`.
+- [ ] **Tag 0x06 backdrop: decode done, render still missing.** Handler chain
+      `1008:c724` case 6 -> `05a6` -> `032c` -> `0416` loads the uid into
+      `DAT_1020_0e2c/0e2e` as the playfield surface (800x600 vs 640x480 variant
+      from the display profile); all 13 containers bind one. Blocked on the
+      resource pool below, because JUNGMAIN's own page art (res70) is *not* the
+      captured menu background (2.59% index match).
+- [ ] **Multi-container resource pool.** The reference menu's background is a
+      collage of sprites from JUNGBURP/JUNGINT1/2/JUNGSHOT/JUNGOPTS (88%, 67%,
+      42%, 40% sampled index matches), and JUNGMAIN's type-15 frame uids
+      resolve only in other files (e.g. frame uid 0x8BB9 is a type-13 in
+      JUNGMAIN but a type-1 in JUNGINT1/2, JUNGSCOR, JUNGPRTY and JUNGOPTS).
+      The runtime needs a uid -> (file, resource) map over the loaded scene
+      set. Open: the conflict/load order (same uid, different art across
+      files) and the animation frame at capture time (`res579` alone has 272).
+      Evidence: `findings/scene_viewport.md` §3.
+- [ ] **PAUSE sign shown at the menu.** Object `0x8B02` (type-15 res51, one
+      frame res52 424x176) is created by tag 0x02 at `res45 +0x0060` and is
+      visible in the engine; the captured menu does not show it. The original's
+      hide mechanism is undecoded (`findings/scene_viewport.md` §4).
 - [ ] Gate the harness as a corpus test once the menu is close enough for the
-      metric to be stable (today `--min-coverage 0.09` is the floor; object
-      placement still moves with every behaviour fix).
-- [ ] Drive the layout work from it: the menu's positions come from move
-      records reached only after the behaviour/host-callback kinds and the
-      intro are ported.
+      metric to be stable (today `--min-coverage 0.24` is the floor; the
+      backdrop/pool work will move it again).
+- [ ] Drive the layout work from it: after the pool, per-object frame phases
+      and the pause-sign hide are the remaining layout deltas.
 
 No test currently compares the rewrite against the original binary, which is
 the whole correctness criterion under the behavioral decision.

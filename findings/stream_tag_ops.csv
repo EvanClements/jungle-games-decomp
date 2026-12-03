@@ -3,9 +3,9 @@ tag,handler,subsystem,apis,semantics
 1,0xd81e,sprite,"S_055,S_057,GDI,USER (wider fn)",variable-size op (payload (b[5]+3)*2); handler 0xd81e; likely draw/composite list
 2,inline,resource,RESGETTYPE,"CREATE/LOAD object: uid -> handle, RESGETTYPE, feed into create-dispatcher 0x787c (16 cases = resource types)"
 3,inline,resource,RESGETTYPE,"DESTROY/UNLOAD object: same lookup, feeds destroy-dispatcher 0x7698"
-4,0x3fa0,unknown,(pure logic),"18-byte record, uid pair + 12 zero bytes"
+4,0x2dc0,sprite,FUN_1008_27e0,"18-byte record {tag, uid_a, uid_b, u0..u3, flags@+14/15/16}; uid_a==0 -> register a 4-object tuple (u0..u3) in the 6-word collision-group table at DS:0x55D9; else resolve uid_a and write uid_b into its payload+0 with the +14/+15/+16 flags (JUNGLE.EXE FUN_1008_2dc0)"
 5,0xb4f2,sprite,"S_010,S_025,S_039","args (u16 uid, u16 uid2, u8); sprite op"
-6,0x1786,unknown,(pure logic),"14-byte record {0, uid, uid, 0...}"
+6,0x5a6,resource,"FUN_1008_0416,FUN_1008_032c,S_031","playfield backdrop, 14-byte {tag, mode, uid_800x600, uid_640x480, ...}: mode 0 -> load the uid (low-res variant when profile flags allow) into DAT_1020_0e2c/0e2e and set up the bitmap/clip; mode 1 -> offscreen-surface ops; mode 2 -> clear. Every container binds one"
 7,0x4086,window,"USER.17,USER.29",10-byte
 8,0x9a92,audio,A_029,"28-byte record, uid + params"
 9,0x9a78,audio,A_027,1-byte arg

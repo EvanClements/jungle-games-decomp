@@ -43,6 +43,7 @@ int main(int argc, char **argv) {
         jg_scene_close(s);
         return 1;
     }
+    jg_scene_set_viewport(s, w, h);
     if (plat_audio_init())
         jg_scene_set_audio_play(s, audio_cb, NULL);
 

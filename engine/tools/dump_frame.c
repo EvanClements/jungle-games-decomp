@@ -3,10 +3,16 @@
 
    Usage:
      jg_dump_frame <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]
-                   [--mouse X,Y] [--w W] [--h H]
+                   [--mouse X,Y] [--w W] [--h H] [--objects] [--per-object]
+                   [--origin X,Y] [--only N] [--no-viewport]
 
    Writes W*H palette indices (one byte per pixel, row-major, pitch = W).
-   Diagnostics go to stderr; the frame goes to --out or stdout.
+   Diagnostics go to stderr; the frame goes to --out or stdout. --objects
+   prints the rendered object table (anchor, sprite box, visibility) to
+   stderr after the render, for layout work against the oracle. --origin
+   shifts every object anchor before rendering (world-origin experiments);
+   --only N renders one object alone. The centred 7L world origin is applied
+   from --w/--h by default (as the player does); --no-viewport disables it.
 
    The tick loop mirrors engine/src/main.c: tick + animate at increasing
    timestamps, then a full render. No SDL, so the harness runs headless. */
@@ -40,14 +46,76 @@ static int parse_pair(const char *s, int *a, int *b) {
 static void usage(const char *argv0) {
     fprintf(stderr,
         "usage: %s <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]\n"
-        "       [--mouse X,Y] [--w W] [--h H]\n", argv0);
+        "       [--mouse X,Y] [--w W] [--h H] [--objects] [--per-object]\n"
+        "       [--origin X,Y] [--only N] [--no-viewport]\n", argv0);
+}
+
+static void dump_objects(jg_scene *s) {
+    jg_runtime *rt = jg_scene_runtime(s);
+    const jg_object *o = jg_runtime_objects(rt);
+    size_t n = jg_runtime_object_count(rt);
+    fprintf(stderr,
+            "# obj uid    handle res type  x     y    vis hid beh  parts"
+            "  frame box(l,t,r,b)\n");
+    for (size_t i = 0; i < n; i++) {
+        char parts[32] = "-";
+        if (o[i].part_count) {
+            size_t k = 0;
+            for (uint8_t p = 0; p < o[i].part_count && k + 8 < sizeof parts; p++)
+                k += (size_t)snprintf(parts + k, sizeof parts - k, "%s%u",
+                                      p ? "," : "", o[i].part_sprite[p]);
+        }
+        fprintf(stderr,
+                "%3zu %04x %6x %4x %4d %5d %5d %3d %3d %4x %-6s %5u"
+                " (%d,%d,%d,%d)\n",
+                i, o[i].uid, o[i].handle, o[i].res1, o[i].res1_type,
+                o[i].x, o[i].y, o[i].visible, o[i].hidden,
+                o[i].behaviour_res, parts, o[i].frame,
+                o[i].r_left, o[i].r_top, o[i].r_right, o[i].r_bottom);
+    }
+}
+
+/* Render each object on its own into a scratch frame: which objects actually
+   contribute pixels, and where. Answers "is the missing menu content an
+   object that never resolves to a sprite, or one that paints the wrong
+   thing?". Restores the visibility flags afterwards. */
+static void dump_per_object(jg_scene *s, int w, int h) {
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    size_t n = jg_runtime_object_count(rt);
+    size_t npx = (size_t)w * (size_t)h;
+    uint8_t *buf = calloc(npx, 1);
+    bool *vis = calloc(n, sizeof *vis);
+    if (!buf || (!vis && n)) { free(buf); free(vis); return; }
+    for (size_t i = 0; i < n; i++) vis[i] = o[i].visible;
+
+    fprintf(stderr, "# per-object paint: obj pixels box(l,t,r,b) res uid\n");
+    for (size_t i = 0; i < n; i++) {
+        for (size_t j = 0; j < n; j++) o[j].visible = (j == i);
+        memset(buf, 0, npx);
+        (void)jg_scene_render(s, buf, w, h, w);
+        size_t px = 0;
+        for (size_t k = 0; k < npx; k++) if (buf[k]) px++;
+        fprintf(stderr, "%3zu %6zu (%d,%d,%d,%d) res %u uid %04x\n",
+                i, px, o[i].r_left, o[i].r_top, o[i].r_right,
+                o[i].r_bottom, o[i].res1, o[i].uid);
+    }
+    for (size_t i = 0; i < n; i++) o[i].visible = vis[i];
+    /* Re-run the full render so the object table and rects reflect reality. */
+    memset(buf, 0, npx);
+    (void)jg_scene_render(s, buf, w, h, w);
+    free(vis);
+    free(buf);
 }
 
 int main(int argc, char **argv) {
     const char *path = NULL;
     const char *out = NULL;
     long ticks = 0, tick_ms = 16, w = 640, h = 480;
-    int mouse_set = 0, mouse_x = 0, mouse_y = 0;
+    int mouse_set = 0, mouse_x = 0, mouse_y = 0, show_objects = 0;
+    int per_object = 0, origin_set = 0, origin_x = 0, origin_y = 0;
+    int no_viewport = 0;
+    long only = -1;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -74,6 +142,23 @@ int main(int argc, char **argv) {
                 usage(argv[0]); return 2;
             }
             mouse_set = 1;
+        } else if (!strcmp(a, "--objects")) {
+            show_objects = 1;
+        } else if (!strcmp(a, "--per-object")) {
+            per_object = 1;
+        } else if (!strcmp(a, "--no-viewport")) {
+            no_viewport = 1;
+        } else if (!strncmp(a, "--origin", 8)) {
+            const char *v = val ? val : (i + 1 < argc ? argv[++i] : NULL);
+            if (!v || !parse_pair(v, &origin_x, &origin_y)) {
+                usage(argv[0]); return 2;
+            }
+            origin_set = 1;
+        } else if (!strncmp(a, "--only", 6)) {
+            const char *v = val ? val : (i + 1 < argc ? argv[++i] : NULL);
+            if (!v || !parse_int(v, &only) || only < 0) {
+                usage(argv[0]); return 2;
+            }
         } else if (!strncmp(a, "--w", 3)) {
             const char *v = val ? val : (i + 1 < argc ? argv[++i] : NULL);
             if (!v || !parse_int(v, &w)) { usage(argv[0]); return 2; }
@@ -100,7 +185,29 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (!no_viewport) jg_scene_set_viewport(s, (int)w, (int)h);
+
     if (mouse_set) jg_scene_set_mouse(s, (int16_t)mouse_x, (int16_t)mouse_y);
+
+    if (origin_set) {
+        jg_object *objs = jg_runtime_objects_mut(jg_scene_runtime(s));
+        size_t nobj = jg_runtime_object_count(jg_scene_runtime(s));
+        for (size_t i = 0; i < nobj; i++) {
+            objs[i].x = (int16_t)(objs[i].x + origin_x);
+            objs[i].y = (int16_t)(objs[i].y + origin_y);
+        }
+    }
+    if (only >= 0) {
+        jg_object *objs = jg_runtime_objects_mut(jg_scene_runtime(s));
+        size_t nobj = jg_runtime_object_count(jg_scene_runtime(s));
+        if ((size_t)only >= nobj) {
+            fprintf(stderr, "error: --only %ld out of range (%zu objects)\n",
+                    only, nobj);
+            jg_scene_close(s);
+            return 2;
+        }
+        for (size_t i = 0; i < nobj; i++) objs[i].visible = (i == (size_t)only);
+    }
 
     for (long i = 0; i < ticks; i++) {
         uint32_t now = (uint32_t)((i + 1) * tick_ms);
@@ -113,6 +220,8 @@ int main(int argc, char **argv) {
     if (!frame) { jg_scene_close(s); return 1; }
 
     size_t drawn = jg_scene_render(s, frame, (int)w, (int)h, (int)w);
+    if (per_object) dump_per_object(s, (int)w, (int)h);
+    if (show_objects || per_object) dump_objects(s);
 
     size_t nonblack = 0;
     for (size_t i = 0; i < n; i++) if (frame[i]) nonblack++;

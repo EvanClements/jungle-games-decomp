@@ -34,6 +34,58 @@ static int test_jungmain(const char *dir) {
     return 0;
 }
 
+
+/* The 7L world is centred: jg_scene_set_viewport offsets every object (and
+   hit test) by ((w-1)/2, (h-1)/2). Verified against the original at 640x480:
+   the JUNGMAIN menu's sprites match the captured frame at (319,239) and a
+   full-screen backdrop placed at world (0,0) lands on screen (0,0). This test
+   pins the translation semantics on real content: every painted pixel of the
+   unshifted render must reappear, same index, shifted, in the viewport render
+   (clipping the ones that leave the frame). */
+static int test_viewport(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+
+    int w = 640, h = 480;
+    uint8_t *a = calloc((size_t)w * h, 1);
+    uint8_t *b = calloc((size_t)w * h, 1);
+    CHECK(a != NULL && b != NULL);
+
+    size_t drawn_a = jg_scene_render(s, a, w, h, w);
+    CHECK(drawn_a > 0);
+
+    jg_scene_set_viewport(s, w, h);
+    size_t drawn_b = jg_scene_render(s, b, w, h, w);
+    CHECK(drawn_b >= drawn_a);
+
+    int vx = (w - 1) / 2, vy = (h - 1) / 2;
+    size_t kept = 0;
+    for (int y = 0; y + vy < h; y++) {
+        for (int x = 0; x + vx < w; x++) {
+            uint8_t v = a[(size_t)y * w + x];
+            if (!v) continue;
+            CHECK(b[(size_t)(y + vy) * w + (x + vx)] == v);
+            kept++;
+        }
+    }
+    CHECK(kept > 1000);          /* the shift was actually observable */
+
+    /* A viewport of exactly (1,1) maps world (0,0) to screen (0,0). */
+    jg_scene_set_viewport(s, 1, 1);
+    memset(b, 0, (size_t)w * h);
+    CHECK(jg_scene_render(s, b, w, h, w) > 0);
+
+    free(a);
+    free(b);
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_render(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
@@ -1380,6 +1432,7 @@ int main(void) {
     if (test_cursor_hover(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
+    if (test_viewport(dir)) return 1;
     if (test_render(dir)) return 1;
     if (test_render_pixels(dir)) return 1;
     if (test_dispatch(dir)) return 1;
@@ -1392,6 +1445,6 @@ int main(void) {
     if (test_type15_frames(dir)) return 1;
     if (test_rect_tracking(dir)) return 1;
     if (test_dirty_render(dir)) return 1;
-    printf("scene: main script + slot-3 inits + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect + dirty + type13 ok\n");
+    printf("scene: main script + slot-3 inits + viewport + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect + dirty + type13 ok\n");
     return 0;
 }

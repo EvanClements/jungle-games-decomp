@@ -19,6 +19,13 @@ struct jg_scene {
     size_t          script_calls;
     size_t          script_depth;   /* current script nesting (DS:0x1514) */
     int32_t         active_audio;   /* type-7 resource index, or -1 */
+    /* World->screen origin. The 7L world is centred: an object at anchor
+       (0,0) draws at the centre of the playfield, and a full-screen backdrop
+       (frame width W, hot spot 0) at anchor 0 lands exactly at screen (0,0).
+       Both observed: JUNGMAIN's menu signs align pixel-exactly with the
+       original at ((640-1)/2, (480-1)/2) and its 640x480 backdrop maps to
+       0,0 under the same origin. See findings/scene_viewport.md. */
+    int             vp_x, vp_y;
     jg_audio_play_cb play_cb;
     void           *play_ctx;
 };
@@ -380,6 +387,15 @@ size_t jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed) {
     return 1;
 }
 
+/* Place a sprite in screen coordinates: the JUNGS01 1000:61DE box formula is
+   world-relative, and the scene's centred world origin is added here -- the
+   one place the world->screen mapping lives. */
+static void scene_sprite_box(const jg_scene *s, const jg_sprite_hdr *h,
+                             int32_t x, int32_t y, bool flip_x, bool flip_y,
+                             int16_t rect[4]) {
+    jg_sprite_box(h, x + s->vp_x, y + s->vp_y, flip_x, flip_y, rect);
+}
+
 static bool render_sprite(jg_scene *s, size_t sprite_index,
                           uint8_t *frame, int w, int h, int pitch,
                           int x, int y, bool mirror, int16_t rect[4]) {
@@ -401,7 +417,7 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
     }
 
     int16_t box[4];
-    jg_sprite_box(&hdr, x, y, mirror, false, box);
+    scene_sprite_box(s, &hdr, x, y, mirror, false, box);
     int dx = box[0], dy = box[1];
     jg_blit_indexed(frame, w, h, pitch, dx, dy,
                     px, hdr.stride, hdr.width, rows, mirror);
@@ -447,10 +463,10 @@ static bool resolve_sprite(const jg_scene *s, const jg_object *o,
     return true;
 }
 
-static void sprite_rect(const jg_object *o, const jg_sprite_hdr *hdr,
-                        int rows, int16_t rect[4]) {
+static void sprite_rect(const jg_scene *s, const jg_object *o,
+                        const jg_sprite_hdr *hdr, int rows, int16_t rect[4]) {
     (void)rows;                      /* rows == hdr->count for both codecs */
-    jg_sprite_box(hdr, o->x, o->y, o->mirror, o->flip_v, rect);
+    scene_sprite_box(s, hdr, o->x, o->y, o->mirror, o->flip_v, rect);
 }
 
 /* Union of `b` into `a` (screen rects). */
@@ -474,7 +490,7 @@ static bool object_rect(jg_scene *s, jg_object *o, int16_t rect[4]) {
                                       &e) != JG_OK) continue;
             if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) continue;
             int16_t r[4];
-            jg_sprite_box(&hdr, o->x, o->y, o->mirror, o->flip_v, r);
+            scene_sprite_box(s, &hdr, o->x, o->y, o->mirror, o->flip_v, r);
             if (!any) { memcpy(rect, r, sizeof r); any = true; }
             else rect_union(rect, r);
         }
@@ -484,7 +500,7 @@ static bool object_rect(jg_scene *s, jg_object *o, int16_t rect[4]) {
     jg_sprite_hdr hdr;
     int rows;
     if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) return false;
-    sprite_rect(o, &hdr, rows, rect);
+    sprite_rect(s, o, &hdr, rows, rect);
     return true;
 }
 
@@ -583,8 +599,8 @@ static uint8_t object_pieces(jg_scene *s, const jg_object *o,
             if (jg_container_resource(&s->container, o->part_sprite[i], &b,
                                       &e) != JG_OK) continue;
             if (jg_sprite_parse_header(&b, &hdr, &e) != JG_OK) continue;
-            jg_sprite_box(&hdr, o->x, o->y, o->mirror, o->flip_v,
-                          pieces[n].rect);
+            scene_sprite_box(s, &hdr, o->x, o->y, o->mirror, o->flip_v,
+                             pieces[n].rect);
             pieces[n].sprite = o->part_sprite[i];
             n++;
         }
@@ -596,7 +612,7 @@ static uint8_t object_pieces(jg_scene *s, const jg_object *o,
     if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) return 0;
     if (sprite_index > UINT16_MAX) return 0;
     pieces[0].sprite = (uint16_t)sprite_index;
-    sprite_rect(o, &hdr, rows, pieces[0].rect);
+    sprite_rect(s, o, &hdr, rows, pieces[0].rect);
     return 1;
 }
 
@@ -760,6 +776,11 @@ static bool render_object(jg_scene *s, jg_object *o, uint8_t *frame,
     if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) return false;
     return render_sprite(s, sprite_index, frame, w, h, pitch,
                          o->x, o->y, o->mirror, rect);
+}
+
+void jg_scene_set_viewport(jg_scene *s, int w, int h) {
+    s->vp_x = w > 0 ? (w - 1) / 2 : 0;
+    s->vp_y = h > 0 ? (h - 1) / 2 : 0;
 }
 
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {

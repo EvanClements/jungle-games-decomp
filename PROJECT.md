@@ -2102,8 +2102,13 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       JUNGMAIN from 0 to 31,460 painted pixels and JUNGHIPP/JUNGSHOT from 515
       to ~57k/83k. The 2026-12-03
       sprite pass also fixed two data bugs: RLE sprites store `count` rows
-      (not `count-1`) and the engine's old `x - hot` placement. See `TODO.md`
-      and `findings/descriptor_bank.md`.
+      (not `count-1`) and the engine's old `x - hot` placement. **The world is
+      centred** (`findings/scene_viewport.md`): world (0,0) draws at screen
+      `((w-1)/2, (h-1)/2)`, applied by `jg_scene_set_viewport`; with it the
+      captured menu's sign sprites match pixel-for-pixel, and every container's
+      tag-0x06 playfield backdrop is decoded but not yet rendered (blocked on a
+      multi-container resource pool). See `TODO.md` and
+      `findings/descriptor_bank.md`.
 
 ### Phase 4 — Game correctness
 

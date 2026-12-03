@@ -72,7 +72,9 @@ python3 tools/compare_frames.py \
 
 It reports coverage, exact positional agreement, palette-index overlap and a
 per-tile layout report; `--ticks`/`--mouse` drive the scene before rendering
-and `--min-coverage`/`--min-match` make it exit non-zero for gating.
+and `--min-coverage`/`--min-match` make it exit non-zero for gating. The
+centred 7L world origin (`findings/scene_viewport.md`) is applied automatically,
+as the player does; `--no-viewport` reproduces the pre-viewport placement.
 
 ### Dev container (linux/amd64)
 
