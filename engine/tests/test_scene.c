@@ -570,10 +570,61 @@ static int test_slot3_inits(const char *dir) {
     return 0;
 }
 
+/* Every shipped container must open, load slot-3 inits, run its main script,
+   tick timers/animations and render a frame without error. This is the
+   broadest regression net over real content: the per-scene tests below pin
+   individual behaviours, this one catches a scene that stops booting at all.
+   Script-call and object counts are printed so a change in how far the
+   interpreter gets is visible in the log. */
+static int test_all_scenes(const char *dir) {
+    static const char *const names[] = {
+        "JUNGLE.BIN", "JUNGMAIN.BIN", "JUNGBUGD.BIN", "JUNGBURP.BIN",
+        "JUNGHIPP.BIN", "JUNGPINB.BIN", "JUNGSHOT.BIN", "JUNGINT1.BIN",
+        "JUNGINT2.BIN", "JUNGCRED.BIN", "JUNGOPTS.BIN", "JUNGPRTY.BIN",
+        "JUNGSCOR.BIN",
+    };
+    const size_t n = sizeof names / sizeof names[0];
+    const int w = 640, h = 480;
+    uint8_t *frame = calloc((size_t)w * h, 1);
+    CHECK(frame != NULL);
+
+    size_t booted = 0;
+    for (size_t i = 0; i < n; i++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        jg_error e;
+        memset(&e, 0, sizeof e);
+        jg_scene *s = jg_scene_open(path, &e);
+        if (!s) { fprintf(stderr, "%s: %s\n", names[i], e.msg); return 1; }
+
+        if (jg_scene_run_main(s, NULL, &e) != JG_OK) {
+            fprintf(stderr, "%s: run_main: %s\n", names[i], e.msg);
+            jg_scene_close(s);
+            return 1;
+        }
+        /* Three frames at 20 ms each: enough to fire a first timer step. */
+        for (uint32_t t = 20; t <= 60; t += 20) {
+            jg_scene_tick(s, t);
+            jg_scene_animate(s, t);
+            memset(frame, 0, (size_t)w * h);
+            jg_scene_render(s, frame, w, h, w);
+        }
+        printf("  %-14s scripts=%zu objects=%zu\n", names[i],
+               jg_scene_script_calls(s),
+               jg_runtime_object_count(jg_scene_runtime(s)));
+        booted++;
+        jg_scene_close(s);
+    }
+    free(frame);
+    CHECK(booted == n);
+    return 0;
+}
+
 int main(void) {
     const char *dir = getenv("JUNGLE_DATA");
     if (!dir || !dir[0]) { fprintf(stderr, "JUNGLE_DATA unset; skipping\n"); return 77; }
 
+    if (test_all_scenes(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_render(dir)) return 1;
