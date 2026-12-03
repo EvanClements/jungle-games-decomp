@@ -1145,6 +1145,160 @@ static int test_hit_tests(const char *dir) {
     return 0;
 }
 
+/* Builtin 111 on shipped content. JUNGMAIN's main script (res0062, record at
+   +0x00b2) installs its mouse-over handler: builtin 111 with handle 64, and
+   resource 64 is a type-14 stream. Pointer motion then hit-tests the scene
+   (JUNGS01 S_029) and the handler runs with the object under the pointer:
+   res0064 switches on that object (tag 0x2B over uid 0x13FE) and only its case
+   values -- the eight menu items -- forward the object (v13fe) to res0065,
+   which stores it in v0012; res0066 stores 0 on leave. v0012 is therefore the
+   shipped content's own record of the last menu item hovered. */
+
+/* The case values of res0064's dispatch: switch-uid over uid 0x13FE, table at
+   +4, count at +8, entries {0x71, value, distance}. */
+static size_t menu_handles(jg_scene *s, uint16_t res, uint16_t *out, size_t max) {
+    jg_blob b;
+    jg_error e;
+    if (jg_container_resource(jg_scene_container(s), res, &b, &e) != JG_OK)
+        return 0;
+    if (b.size < 10 || rd16(b.data) != 0x2B) return 0;
+    size_t tbl = rd16(b.data + 4);
+    size_t cnt = b.data[8];
+    if (b.size < tbl + 6 * cnt) return 0;
+    size_t n = 0;
+    for (size_t k = 0; k < cnt && n < max; k++) {
+        const uint8_t *p = b.data + tbl + 6 * k;
+        if (rd16(p) != 0x71) continue;
+        out[n++] = rd16(p + 2);
+    }
+    return n;
+}
+
+/* First point where builtin 138 (S_080, the per-object half of the scene walk)
+   reports a hit for object `i`, or false. */
+static bool object_point(jg_scene *s, jg_runtime *rt, jg_object *objs, size_t i,
+                         int32_t *px, int32_t *py) {
+    int16_t box[4];
+    if (!test_object_box(s, &objs[i], box)) return false;
+    for (int32_t y = box[1]; y < box[3]; y++) {
+        for (int32_t x = box[0]; x < box[2]; x++) {
+            int32_t args[3];
+            args[0] = (int32_t)objs[i].handle;
+            args[1] = x;
+            args[2] = y;
+            if (call_builtin(rt, 138, args, 3) != 1) continue;
+            *px = x;
+            *py = y;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int test_cursor_hover(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+    jg_runtime *rt = jg_scene_runtime(s);
+
+    CHECK(jg_runtime_cursor_script(rt) == 64);   /* shipped handler handle */
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+
+    for (uint32_t t = 16; t <= 512; t += 16) {
+        jg_scene_tick(s, t);
+        jg_scene_animate(s, t);
+    }
+    /* No pointer position has been reported yet, so nothing is hovered and the
+       handler has not run. */
+    CHECK(jg_runtime_cursor_script(rt) == 64);
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x0012) == 0);
+
+    jg_object *objs = jg_runtime_objects_mut(rt);
+    size_t n = jg_runtime_object_count(rt);
+
+    uint16_t menu[16];
+    size_t nmenu = menu_handles(s, 64, menu, 16);
+    CHECK(nmenu == 8);
+
+    /* A point on the topmost menu item, and one on an object the handler does
+       not dispatch on. */
+    int32_t mx = 0, my = 0, ox = 0, oy = 0;
+    uint16_t mhandle = 0, ohandle = 0;
+    bool have_menu = false, have_other = false;
+    for (size_t i = n; i-- > 0 && !(have_menu && have_other); ) {
+        bool is_menu = false;
+        for (size_t k = 0; k < nmenu; k++)
+            if (menu[k] == objs[i].handle) is_menu = true;
+        if (is_menu && have_menu) continue;
+        if (!is_menu && have_other) continue;
+        int32_t px, py;
+        if (!object_point(s, rt, objs, i, &px, &py)) continue;
+        if (is_menu) { mx = px; my = py; mhandle = objs[i].handle; have_menu = true; }
+        else         { ox = px; oy = py; ohandle = objs[i].handle; have_other = true; }
+    }
+    CHECK(have_menu);
+    CHECK(have_other);
+
+    /* The position reported by the platform drives the hover state. */
+    size_t calls_before = jg_scene_script_calls(s);
+    jg_scene_set_mouse(s, (int16_t)mx, (int16_t)my);
+    CHECK(jg_runtime_cursor_hover(rt) == mhandle);
+
+    /* The queued enter runs the shipped handler chain on the next tick, and
+       the chain stores the hovered menu item in v0012 (res0064 -> res0065). */
+    jg_scene_tick(s, 528);
+    CHECK(jg_scene_script_calls(s) >= calls_before + 2);
+    CHECK(jg_runtime_var_get(rt, 0x0012) == (int32_t)mhandle);
+
+    /* Holding the pointer still neither churns the hover state nor re-runs the
+       handler. */
+    size_t calls_still = jg_scene_script_calls(s);
+    for (uint32_t t = 544; t <= 640; t += 16) jg_scene_tick(s, t);
+    CHECK(jg_runtime_cursor_hover(rt) == mhandle);
+    CHECK(jg_scene_script_calls(s) == calls_still);
+
+    /* Moving to an object the handler does not dispatch on still changes the
+       hover state, but leaves v0012 alone: the handled menu item is reported
+       as leaving first (res0066 clears v0012) and the new object is ignored. */
+    jg_scene_set_mouse(s, (int16_t)ox, (int16_t)oy);
+    CHECK(jg_runtime_cursor_hover(rt) == ohandle);
+    jg_scene_tick(s, 656);
+    CHECK(jg_runtime_var_get(rt, 0x0012) == 0);
+
+    /* A point outside every object rect (cheap: the pixel test can only hit
+       inside the rect) reports the leave and keeps the hover empty. */
+    int32_t fx = -1, fy = -1;
+    for (int32_t y = 0; y < 480 && fx < 0; y += 6) {
+        for (int32_t x = 0; x < 640; x += 6) {
+            bool inside = false;
+            for (size_t i = 0; i < n && !inside; i++) {
+                int16_t box[4];
+                if (!test_object_box(s, &objs[i], box)) continue;
+                inside = x >= box[0] && x < box[2] && y >= box[1] && y < box[3];
+            }
+            if (!inside) { fx = x; fy = y; break; }
+        }
+    }
+    CHECK(fx >= 0);
+    jg_scene_set_mouse(s, (int16_t)fx, (int16_t)fy);
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+    jg_scene_tick(s, 672);
+    CHECK(jg_runtime_var_get(rt, 0x0012) == 0);
+
+    printf("  cursor hover: handler %u, %zu menu items, hovered %u at (%d,%d), "
+           "ignored %u at (%d,%d)\n",
+           (unsigned)jg_runtime_cursor_script(rt), nmenu, (unsigned)mhandle,
+           (int)mx, (int)my, (unsigned)ohandle, (int)ox, (int)oy);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_slot3_inits(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -1223,6 +1377,7 @@ int main(void) {
     if (test_type13_movers(dir)) return 1;
     if (test_composite_parts(dir)) return 1;
     if (test_hit_tests(dir)) return 1;
+    if (test_cursor_hover(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_render(dir)) return 1;

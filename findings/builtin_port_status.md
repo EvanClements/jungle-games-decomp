@@ -34,6 +34,7 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 | 108 | S_072 **hide** flag (`+0x5C`); operand 1 hides, uid 0 = all |
 | 109 | pause/resume the clock (0xE04A); resume shifts timer deadlines |
 | 110 | set bool global `0x5A57` = (arg >= 1) |
+| 111 | mouse-over handler (`1008:3604`): type-14 gate, returns the previous handler, hover tracking + enter/leave notifications (see below) |
 | 112 | A_025 audio play (scene `builtin` override) |
 | 121 | fixed add: `{int,frac} += (a*10000 + b)` |
 | 122 | fixed mul: `{int,frac} *= (a*10000 + b)` |
@@ -60,17 +61,17 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 
 String: 57 (strcmp, 22 call sites), 58 (stricmp), 99/100 (indexOf),
 116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 124 (COLLIDE),
-125 (binary op). Sprite/object wrappers: 107, 111, 115.
+125 (binary op, **dead**: zero call sites). Sprite/object wrappers: 107, 115.
 Window/GDI/input: 27, 104, 120, 137.
 See the call-site census below before picking one — 10 of these are never
 called by shipped content.
 
 Perid semantics for this cluster are in `descriptor_bank.md` (2026-12-03):
 107 is **not** a bank access -- it writes one of the 6 VK codes of an action
-chord (`DS:0x3C + slot*12`); 111 attaches a type-14 cursor object to the
-mouse; 114 is a lerp with **zero** call sites (dead code, skip it); 115 is
-the 10-argument S_075 wrapper; 134/138 are the per-pixel hit tests (ported
-2026-12-09, see the dedicated section below).
+chord (`DS:0x3C + slot*12`); 111 installs a type-14 mouse-over handler (ported
+2026-12-10, dedicated section below); 114 is a lerp with **zero** call sites
+(dead code, skip it); 115 is the 10-argument S_075 wrapper; 134/138 are the
+per-pixel hit tests (ported 2026-12-09, see the dedicated section below).
 
 ### Fixed-point 121/122/123 (decoded and ported 2026-12-03)
 
@@ -164,6 +165,102 @@ port does the latter. No composite object in the 13 shipped containers is
 mirrored at run time, so no corpus case discriminates the two readings -- this
 needs a direct disassembly trace of `1000:2306` before it counts as settled.
 
+### 111 mouse-over handler (decoded and ported 2026-12-10)
+
+**Nothing is drawn.** Type 14 is a command stream, never a sprite: the handle
+111 receives is a *type-14 script*, and no `LoadCursor`/`SetCursor` exists
+anywhere in the chain. 111 is "install the mouse-over handler for this screen".
+
+- **Wrapper** `1008:127e` (opcode 0x6F): save `DS:0x1518`, pop one operand,
+  `CALL 1008:3604(handle)`, then push `id2handle(old DS:0x1518)` -- the
+  **previous** handler's handle (0 on the first attach, since `id2handle(0)`
+  reads the all-zero static table). The script never uses the value.
+- **3604** = the state machine: `if (handle && RESGETTYPE(handle) != 0xE)
+  return;` (a non-type-14 handle is *silently ignored*, registration intact);
+  `if (DS:0x1518 && DS:0x151A) 2278()` (report the hovered object as leaving,
+  naming the OLD handler); `DS:0x1518 = handle - 0x7531`; then, for a non-zero
+  handle, re-hit-test at the current cursor position (`GetCursorPos` ->
+  `ScreenToClient` -> `26e2` -> `23c8`) so a freshly installed handler gets its
+  first enter.
+- **23c8(y,x)** = hit test (`S_029`) + hover update: nothing under the point ->
+  `2278()`; else `h = S_022(sprite)` (the sprite's owner id, i.e. the object
+  handle) and, if `h != DS:0x151A`, `2278()` then `DS:0x151A = h` and
+  `ea92(0x1518, h, 0x8AD0)` (enter). **26e2** is a pan/zoom transform of the
+  client point (identity at 1:1), *not* a hot-spot offset.
+- **2278** = `ea92(0x1518, 0x151A, 0x8ACF)`, `DS:0x151A = 0` -- a leave event
+  only; nothing is freed.
+- **ea92** queues an 0x12-byte record `{target uid @+2, arg1 @+6, arg2 @+8}`
+  (cap 0x28); **35de** drains it once per main-loop iteration (from `0000` at
+  `1008:0085`); **c63e** resolves both argument ids and parks the handles at
+  `DS:0x10AC` and `DS:0x10AC-2` -- frame slots 0 and 1, uid 0x13FE (object) and
+  0x13FF (1 = enter / 0 = leave) -- then **cfe2**/*c418* run the target stream
+  (type-14 only, recursion guard `DS:0x1514` = 30, error 0x6A).
+
+`0x8ACF`/`0x8AD0` are the uid forms of handles 0 and 1 and confirm the
+argument order; the shipped handler agrees: JUNGMAIN res0064 is
+`switch (v13fe) { menu items: IF (v13ff) 65 = v13fe else 66 = v13fe }`, i.e.
+**argument 0 = object handle, argument 1 = enter flag**. Corpus-wide, script
+parameters are read from uid 0x13FE upward (4255 reads of v13FE, 1766 of
+v13FF, ... and **zero** reads of v159E).
+
+**Port** (`engine/src/script/runtime.c`, `scene.c`):
+
+- runtime state `cursor_script` (DS:0x1518, stored as the handle -- the value
+  `id2handle` reconstructs), `cursor_hover` (DS:0x151A), `mouse_x/y` +
+  `mouse_valid`, and a 40-record notification queue; builtin 111 returns the
+  previous `cursor_script` and gates on `jg_runtime_ops.res_type` (type 14).
+- `jg_runtime_set_mouse` = the platform seam (`JG_EVENT_MOUSE` from SDL ->
+  `jg_scene_set_mouse`): it stores the position and, when a handler is
+  registered, hit-tests and queues enter/leave. `jg_runtime_cursor_dispatch`
+  drains the queue (called at the top of `jg_scene_tick`, once per frame), parks
+  the two arguments in uid 0x13FE/0x13FF and runs the target stream.
+- the hit test is `jg_runtime_ops.hit_test`; the scene implements it as
+  `S_029`: walk the object table from the top (render order) and take the first
+  `hit_test_point` (the S_080 body 138 uses). The view playfield bounds
+  (`view+0x862`) and the separate hot-region tracker `FUN_1008_2310`
+  (`DS:0x14F8`) are not reproduced.
+- **Divergences:** (a) an attach only primes the hover once the platform has
+  reported a position (the original always probes `GetCursorPos`, the engine
+  has no position before the first mouse event and 0,0 would be a guess);
+  (b) a full notification queue drops the record instead of raising fatal
+  error 0x70; (c) the nesting guard stops descending instead of raising fatal
+  error 0x6A; (d) the input-enable / paused / alternate-mode gates of `30ae`
+  (`DS:0x5A44`, `DS:0x5A54`, `DS:0x5A66`) are not modelled.
+- **Tests:** `test_builtin_cursor` (runtime: attach, re-attach returns the
+  previous handle, non-type-14 ignored, detach clears, enter/leave records and
+  their uid 0x13FE/0x13FF arguments, two moves queue two records in order,
+  re-attach reports the old hover to the old handler, no handler = no
+  tracking) and `test_cursor_hover` (corpus: JUNGMAIN's main script installs
+  handler 64; hovering one of the eight menu items the handler switches on runs
+  the shipped chain, whose res0065 stores the hovered handle in v0012; an
+  object the switch does not dispatch on changes the hover but not v0012; a
+  point outside every object clears both).
+
+**Local-frame mapping fixed in the same change** (it blocked the shipped
+chain): the engine mapped uid -> `locals[fp + (0x159E - uid)]` and copied
+arguments only while `k < frame_size`, so a callee read its parameter at uid
+0x159E and a `frame=0,argc=1` call delivered nothing (JUNGBURP res1130 ->
+res1131 then recursed through handle 0). `1008:1b5e` lowers `DS:0x10AC` by
+`frame_size` and parks all `argc` arguments against the new base regardless of
+it, argument 0 at the base itself: the callee reads argument k at uid
+0x13FE + k. The engine now does the same (`fp` = index of uid 0x13FE,
+`locals[fp + (uid - 0x13FE)]`, all `argc` arguments copied).
+
+One divergence follows from the fix. The original's local *addresses* descend
+from the frame base (`addr(0x13FE) + 2` addresses uid 0x13FD, which is outside
+the local range), while the engine's local uids ascend with its array index
+(uid 0x13FE + k). Nothing in shipped content computes a byte pointer into the
+locals region, so this is unreachable today -- but a later port that does
+(address-of a local slot, pointer walks inside a frame) must translate
+direction, not just offset.
+
+**125 is dead code.** The decode (`1008:632a`) is a destructive overlap blit
+between two bitmap resources (669c/S_077/INTERSECTRECT/S_019 -> the RLE decoder
+`1000:2848`, which writes into the destination bitmap in place), but the
+call-site census finds **zero** call sites in the 13 shipped containers (1411
+sites, 0 unresolved fn ids). It stays a return-only stub; porting it needs the
+sprite-descriptor model for a feature no shipped script uses.
+
 ## Call-site census (2026-12-03)
 
 Every `call.builtin` in all 13 shipped containers, counted by emulating the
@@ -193,8 +290,8 @@ below the args), over the records the disassembler frames (0x4C/0x59/0x4D/
 *except* 57 is dead code in the shipped content, so the runtime string
 table is only needed for `strcmp`; the rest can stay stubs with a documented
 divergence. Of the ones that are called, the hot ids are 107 (60, action key
-chords), 111 (34, cursor object), 134 (27) and 138 (8) (pixel hit/collision
-tests), 124 (8) and 115 (3).
+chords), 111 (34, mouse-over handler -- ported, see the section above),
+134 (27) and 138 (8) (pixel hit/collision tests, ported), 124 (8) and 115 (3).
 
 Method: `tools/builtin_usage.py` (`python3 tools/builtin_usage.py
 /path/to/JUNGLE/`), which walks the type-14 records like `parse7l.py dis`
@@ -232,8 +329,8 @@ bundle's segment byte applying to all entries.
 
 ### TODO — sprite/object wrappers (S_xxx JUNGS01)
 
-107 (helper `0x6246`), 111 (current-object getter/setter), 114 (S_074),
-115 (S_075). *(131/132 ported 2026-12-03; 134/138 ported 2026-12-09.)*
+107 (helper `0x6246`), 114 (S_074), 115 (S_075). *(131/132 ported 2026-12-03;
+134/138 ported 2026-12-09; 111 ported 2026-12-10.)*
 
 ### TODO — window / GDI / input (low priority, mostly unused)
 
@@ -260,11 +357,16 @@ populates it (a startup tag or a container resource). The string ops
 themselves are plain C: strcmp, stricmp, strstr/indexOf, getchar, setchar,
 strcpy (KERNEL LSTRCMP/LSTRCMPI/LSTRLEN/LSTRCPY).
 
-**125 (binary) and 111/107 (object getter/setter) are sprite-descriptor ops.**
-125 resolves arg0 to a type-1 object (`uid = handle-0x7531`) and arg1 to a
-type-1/16 resource, then runs a sprite composition helper — it needs the
-sprite-descriptor model before porting. 111/107 operate on the current
-object's descriptor fields via HandleToDescr, same dependency.
+**125 is dead code; 111 was a mouse-over handler, not a descriptor access.**
+`tools/builtin_usage.py --sites 125` returns **zero** call sites in all 13
+containers: it is a two-sprite overlap blit (`1008:632a` -> `S_077` rect from
+each sprite header, `IntersectRect`, `S_019` of the overlap) that the shipped
+game never calls, so it stays a stub. 111 is `FUN_1008_3604`: install a type-14
+mouse-over *handler* (leave posted to the old handler before the swap, the
+previous handle pushed as the result); ported 2026-12-09, see the section
+above. 107 is not a descriptor access either — it writes one of the six VK
+codes of an action chord (`DS:0x3C + slot*12`) and belongs to the input
+model.
 
 **121/122/123 (fixed-point) were closed on 2026-12-03** -- see the
 dedicated section above. (This paragraph used to guess that 123's numerator

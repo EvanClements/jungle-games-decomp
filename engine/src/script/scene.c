@@ -7,10 +7,17 @@
 
 #define MAX_TIMERS_HINT 20   /* matches the engine's timer table size */
 
+/* Script nesting cap: JUNGLE.EXE FUN_1008_cfe2 refuses to run a type-14 stream
+   nested more than 0x1E deep (DS:0x1514) and raises fatal error 0x6A. The
+   engine stops descending instead, the same way it treats the event-queue
+   overflow: the nested call returns without running. */
+#define MAX_SCRIPT_DEPTH 30u
+
 struct jg_scene {
     jg_container   container;
     jg_runtime     *runtime;
     size_t          script_calls;
+    size_t          script_depth;   /* current script nesting (DS:0x1514) */
     int32_t         active_audio;   /* type-7 resource index, or -1 */
     jg_audio_play_cb play_cb;
     void           *play_ctx;
@@ -28,12 +35,15 @@ static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
     (void)args; (void)argc;
     if (fn >= s->container.index_count) return;
     if (s->container.index[fn].type != 14) return;
+    if (s->script_depth >= MAX_SCRIPT_DEPTH) return;
 
     jg_blob b;
     jg_error e;
     if (jg_container_resource(&s->container, fn, &b, &e) != JG_OK) return;
     s->script_calls++;
+    s->script_depth++;
     jg_script_exec(s->runtime, b.data, b.size, NULL, &e);   /* sets DS:0x40AE */
+    s->script_depth--;
 }
 
 /* Enrich bound objects with the container type of their res1 resource, and
@@ -111,9 +121,11 @@ static bool scene_res_data(void *ctx, uint16_t word, const uint8_t **data,
 }
 
 /* The pixel hit/collision tests (builtins 134/138) live further down, after
-   the object-rect helpers they share; forward-declare the dispatcher. */
+   the object-rect helpers they share; forward-declare the dispatcher and the
+   scene hit test builtin 111's hover tracking calls back into. */
 static bool scene_hit_builtin(jg_scene *s, uint16_t fn, const int32_t *args,
                               uint16_t argc, int32_t *out);
+static uint16_t scene_hit_test(void *ctx, int32_t x, int32_t y);
 
 /* Builtin 112 (A_025 play): decode the active type-7 resource and hand PCM
    to the audio sink. Builtins 138 (S_080) and 134 (S_048) are the pixel
@@ -161,6 +173,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.res_type = scene_res_type;
     ops.res_data = scene_res_data;
     ops.frame_sprite = scene_frame_sprite;
+    ops.hit_test = scene_hit_test;
     ops.ctx = s;
 
     s->runtime = jg_runtime_create(&ops);
@@ -236,11 +249,19 @@ jg_status jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e) {
 }
 
 size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
+    /* The original drains the deferred event queue from the message loop
+       (JUNGLE.EXE 1008:0085 -> FUN_1008_35de), once per iteration: run the
+       mouse-over notifications before this frame's timer handlers. */
+    jg_runtime_cursor_dispatch(s->runtime);
     uint16_t fns[MAX_TIMERS_HINT];
     size_t n = jg_runtime_poll_timers(s->runtime, now_ms, fns, MAX_TIMERS_HINT);
     for (size_t i = 0; i < n; i++)
         scene_call_script(s, fns[i], NULL, 0);
     return n;
+}
+
+void jg_scene_set_mouse(jg_scene *s, int16_t x, int16_t y) {
+    jg_runtime_set_mouse(s->runtime, x, y);
 }
 
 size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
@@ -694,6 +715,27 @@ static bool scene_hit_builtin(jg_scene *s, uint16_t fn, const int32_t *args,
     *out = hit_test_collide(s, a, b, args[2] != 0, args[3] != 0,
                             args[4] != 0);
     return true;
+}
+
+/* S_029 (JUNGS01 1000:6888): the scene hit test -- the topmost object under
+   the point, or 0. JUNGS01 walks the view's sprite list from the top and
+   tests each sprite's box, status flags and pixel mask; the object table is
+   the engine's equivalent list (objects render in table order, so the last
+   one is on top) and hit_test_point is the per-object body (S_080). Two
+   details of the DLL body are not reproduced: the view playfield bounds
+   (view+0x862) -- the whole frame is the playfield at 1:1 -- and the
+   separate hot-region tracker FUN_1008_2310. The handle returned is what the
+   script receives as the second argument: S_022 reads the sprite's owner id.
+   A handler must be registered for it to be called (the original gates on
+   DS:0x1518), and hidden objects stay hittable, exactly as 138 behaves. */
+static uint16_t scene_hit_test(void *ctx, int32_t x, int32_t y) {
+    jg_scene *s = ctx;
+    jg_runtime *rt = s->runtime;
+    jg_object *objs = jg_runtime_objects_mut(rt);
+    size_t n = jg_runtime_object_count(rt);
+    for (size_t i = n; i-- > 0; )
+        if (hit_test_point(s, &objs[i], x, y)) return objs[i].handle;
+    return 0;
 }
 
 /* Draw one object: its kind-2 parts (each at the object anchor) or its single

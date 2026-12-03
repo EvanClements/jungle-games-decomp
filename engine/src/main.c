@@ -55,6 +55,8 @@ int main(int argc, char **argv) {
                 jg_runtime_set_key(jg_scene_runtime(s), ev.key, ev.pressed);
                 jg_scene_dispatch_key(s, ev.key, ev.pressed);
             }
+            if (ev.kind == JG_EVENT_MOUSE)
+                jg_scene_set_mouse(s, ev.x, ev.y);
         }
         if (quit) break;
         jg_scene_tick(s, plat_ticks_ms());

@@ -12,9 +12,9 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
 | Script VM (records + RPN + uid store + timers/events) | running |
-| Builtin library | **95/114 accounted** (32 ported + 63 verified return-0 stubs); **19 open**, and 10 of those are never called by shipped scripts |
+| Builtin library | **96/114 accounted** (33 ported + 63 verified return-0 stubs); **18 open**, and 10 of those are never called by shipped scripts |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode done |
-| Effects (audio mixer, composite sprites, mouse/joystick dispatch) | open |
+| Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
 | Side-by-side verification vs original | not started |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
@@ -332,7 +332,7 @@ end of this file.
       descriptor banks — record executor (jg_script_exec) + full RPN VM +
       live runtime (uid tables, locals frames, DS globals, pure builtins)
       landed; script-call token 0x0D pushes a locals frame, copies args
-      into uids 0x159E.. and returns via DS:0x40AE.
+      into uids 0x13FE+k and returns via DS:0x40AE.
       **fn-handle -> callee resource mapping SOLVED:** the fn handle on the
       expr stack is the 0-based resource index in the container's index
       table; type-14 resources are the script sub-streams. Verified in
@@ -400,7 +400,7 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (19 of 114 left)
+### P0 — Finish the builtin library (18 of 114 left)
 Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
 Do the ones shipped content actually calls first.
 
@@ -428,9 +428,47 @@ Do the ones shipped content actually calls first.
       mutations were verified to fail the suite. The one-sided-mirror pixel
       mapping of `1000:2306` is still **unverified** (unreachable in shipped
       content) — see `findings/builtin_port_status.md`.
-- [ ] **111 (34 sites)** — attach a **type-14 cursor object** to the mouse
-      and return the previous one (`FUN_1008_3604`); needs a cursor object
-      model plus mouse position from the platform layer.
+- [x] **111 (34 sites) — the mouse-over handler.** Not a cursor sprite: type
+      14 is a command stream and nothing is drawn. `FUN_1008_3604` stores the
+      handler (`DS:0x1518`), returns the previous one, gates on type 14 and
+      ignores other handles; mouse motion (`30ae` -> `23c8`, hit test `S_029`)
+      posts enter/leave events (`ea92`, drained by `35de` once per iteration)
+      and the handler runs with `(object handle, enter flag)` in uid
+      0x13FE/0x13FF. Ported 2026-12-10: `jg_runtime_set_mouse` +
+      `jg_runtime_cursor_dispatch` + `jg_runtime_ops.hit_test` (the scene walks
+      the object table top-down with the S_080 body), `JG_EVENT_MOUSE` in the
+      platform layer. Tests `test_builtin_cursor` (state machine, records) and
+      `test_cursor_hover` (JUNGMAIN's shipped handler 64 + its 8 menu items).
+      Divergences and the decode: `findings/builtin_port_status.md`.
+- [x] **Script arguments land in uid 0x13FE+k, frame_size is a local
+      allocation only.** `1008:1b5e` (expr token 0x0D) lowers `DS:0x10AC` by
+      `frame_size` and parks all `argc` arguments at the new base, so a callee
+      reads parameter k at uid 0x13FE+k -- corpus-wide 4255 reads of v13FE and
+      zero of v159E. The engine had this inverted (uid 0x159E, args dropped
+      when `frame_size == 0`), which broke every shipped script-to-script call
+      chain. Fixed with `fp` = the index of uid 0x13FE; nested-call and
+      frame-width regressions in `test_script_call`/`test_script_call_nested`.
+      One documented divergence: uid-space *pointers* into the locals region
+      now ascend instead of descending (unreachable in shipped content).
+- [x] **Script nesting guard.** `FUN_1008_cfe2` refuses to run a type-14
+      stream more than 0x1E deep (`DS:0x1514`, fatal error 0x6A); the scene
+      stops descending instead. Needed because the argument fix exposed deep
+      recursion in shipped content (see the open item below).
+- [ ] **JUNGOPTS's option menu recurses through handle 0.** After the
+      argument fix, JUNGOPTS res0085 calls `v0667[v13fe]` (a static
+      resource-id table entry, uid < 0x13FE); the engine fills that uid region
+      only from slot 3, so the entry is 0 and `callscript` re-enters resource 0
+      (scene init) until the nesting guard stops it (run_main: 22 calls before
+      the fix, 171 now). The original fills `DS:0x151E` from the resource
+      manager, so the entry is a real handle there. Needs the static-id table
+      model (uid < 0x13FE = resource id -> handle) rather than reusing the
+      script variable store.
+- [ ] **Per-container object/script counts moved with the argument fix** and
+      nothing pins them yet (run_main: JUNGBUGD 22 -> 20 objects, JUNGBURP
+      24 -> 42, JUNGOPTS 22 -> 171 script calls). `test_all_scenes` only prints
+      them. Verify against the original before treating any of them as
+      correct; the argument fix is independent evidence (1008:1b5e + the
+      corpus reads of v13FE).
 - [ ] **107 (60 sites)** — NOT a bank access: writes one of 6 VK codes of an
       action chord (`DS:0x3C + slot*12`, `FUN_1008_5066`) consumed by the
       key-binding pass `FUN_1008_4fde`. This is the input-model item (P3).
@@ -443,7 +481,10 @@ Do the ones shipped content actually calls first.
       Small, self-contained; port from the decompiled bodies.
 - [ ] **Zero-call-site ids: 27, 58, 99, 100, 104, 114, 116, 117, 118, 125.**
       Stub with a documented divergence (or port opportunistically when
-      their dependency already exists — 125 needs P2).
+      their dependency already exists). 125's decode (a destructive overlap
+      blit between two bitmap resources via `S_077`/`S_019`/`1000:2848`) is
+      recorded in `builtin_port_status.md`; it is **dead code** in shipped
+      content and needs the sprite-descriptor model, so it stays a stub.
 
 Verify per id with a unit test in `engine/tests/test_runtime.c` using
 hand-computed values, and update `findings/builtin_port_status.md` in the
@@ -521,13 +562,15 @@ at the output stage. Decode side is done and byte-exact.
       placement formula. Engine work: resolve the uid list to sprites when a
       type-2 behaviour is constructed, store 4-entry part arrays, and render
       parts (and use them for the 134/138 pixel tests).
-- [ ] Then: 125 (composite overlap blit), 107/111 (P3 input).
+- [ ] Then: 125 (composite overlap blit, dead in shipped content), 107 (P3
+      input).
 
 ### P3 — Event-table reader and the rest of the input path
 - [ ] `0x4ADB` reader: the polling side that turns hardware state into the
       4-slot event entries. Key down/up works (SDL -> VK -> 0x0C table);
       mouse buttons (1/2/4) and joystick slots are stored but never dispatched.
-- [ ] Mouse cursor/hot-spot semantics for the 0x0C mouse slots.
+- [ ] Mouse **button** slots (`0x0C`) and hot-spot semantics for them.
+      Mouse *motion* and the builtin-111 mouse-over handler are done.
 
 ### P4 — Side-by-side verification harness (biggest unknown)
 No test currently compares the rewrite against the original binary, which is

@@ -8,19 +8,30 @@
 #include <string.h>
 
 #define GLOBAL_VARS  0x13FEu    /* uid 0x0000 .. 0x13FD (globals) */
+#define LOCAL_BASE   0x13FE     /* first local uid (frame slot 0) */
 #define LOCAL_RANGE  0x1A1u     /* 0x13FE..0x159E inclusive = 417 words */
-#define MAX_FRAMES   30u        /* engine nesting cap (error 0x6A) */
+#define MAX_FRAMES   30u        /* local-window stack depth; the script
+                                   nesting guard (DS:0x1514) is in scene.c */
 #define LOCALS_CAP   (LOCAL_RANGE * (MAX_FRAMES + 1))
 #define GLOBAL_COUNT 0x10000u   /* one int32 per DS word address */
 #define MAX_STEPS    1000000u
 #define MAX_OBJECTS  256u
 #define MAX_TIMERS   20u
 #define EVENT_COUNT  256u
+#define CURSOR_QUEUE_MAX 40u    /* DS:0x40B2 limit (0x28 records) */
+
+/* One deferred mouse-over notification: JUNGLE.EXE's 0x12-byte event record
+   (target uid @+2, arg1 @+6, arg2 @+8) reduced to the three words it uses. */
+typedef struct {
+    uint16_t target;    /* registered type-14 handler (handle) */
+    uint16_t object;    /* arg1: object under the pointer (handle) */
+    bool     enter;     /* arg2: 1 = enter, 0 = leave */
+} jg_cursor_event;
 
 struct jg_runtime {
     int32_t       *vars;      /* GLOBAL_VARS entries, uid-indexed */
     int32_t        locals[LOCALS_CAP];
-    int32_t        fp;        /* index of local uid 0x159E's word */
+    int32_t        fp;        /* index of local uid 0x13FE's word */
     int32_t       *globals;   /* GLOBAL_COUNT entries, address-indexed */
     uint32_t       rng;
     uint32_t       now;
@@ -35,6 +46,16 @@ struct jg_runtime {
     size_t         timer_count;
     jg_event_slot  events[EVENT_COUNT];
     uint8_t        keys[256];
+    /* Builtin 111 (mouse-over handler): the registration, the object last
+       reported under the pointer, the pointer position and the deferred
+       notification queue (JUNGLE.EXE DS:0x1518 / DS:0x151A / DS:0x5771 +
+       DS:0x40B2). */
+    uint16_t       cursor_script;
+    uint16_t       cursor_hover;
+    int16_t        mouse_x, mouse_y;
+    bool           mouse_valid;     /* the platform reported a position */
+    jg_cursor_event cursor_queue[CURSOR_QUEUE_MAX];
+    size_t         cursor_queue_count;
 };
 
 static uint16_t rd16(const uint8_t *b, size_t p) {
@@ -49,15 +70,15 @@ static int16_t rds16(const uint8_t *b, size_t p) {
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid) {
     jg_runtime *rt = ctx;
     if (uid >= 0x159F) return (int16_t)(uid + 0x7531); /* handle, 16-bit wrap */
-    if (uid >= 0x13FE) return rt->locals[rt->fp + (0x159E - uid)];
+    if (uid >= LOCAL_BASE) return rt->locals[rt->fp + (uid - LOCAL_BASE)];
     return rt->vars[uid];
 }
 
 void jg_runtime_var_write_cb(void *ctx, uint16_t uid, int32_t val) {
     jg_runtime *rt = ctx;
     if (uid >= 0x159F) return;                          /* handles are read-only */
-    if (uid >= 0x13FE) {
-        rt->locals[rt->fp + (0x159E - uid)] = (int16_t)val;
+    if (uid >= LOCAL_BASE) {
+        rt->locals[rt->fp + (uid - LOCAL_BASE)] = (int16_t)val;
         return;
     }
     rt->vars[uid] = (int16_t)val;                       /* engine word truncation */
@@ -149,7 +170,10 @@ jg_object *jg_runtime_arm_timers(jg_runtime *rt, uint16_t uid,
 
 /* Resolve a script word to its handle (resource index), mirroring the VM's
    resolve(): <0x13FE static slot, 0x13FE..0x159E frame local, else word+0x7531.
-   jg_runtime_var_get implements exactly that. */
+   jg_runtime_var_get implements exactly that. A frame slot's number is its
+   offset from the frame base: uid 0x13FE + k is local k (see
+   jg_runtime_var_read_cb), which is how shipped streams read their
+   parameters -- 4255 reads of v13FE, none of v159E. */
 static uint16_t resolve_word(jg_runtime *rt, uint16_t word) {
     return (uint16_t)jg_runtime_var_get(rt, word);
 }
@@ -755,15 +779,24 @@ size_t jg_runtime_poll_timers(jg_runtime *rt, uint32_t now, uint16_t *fns,
 
 /* ---- script function calls ------------------------------------------ */
 
+/* Expression token 0x0D (JUNGLE.EXE FUN_1008_1b5e, reached from the case at
+   1008:1bf2+0x160). The token carries {frame_size, argc}: frame_size lowers the
+   frame base DS:0x10AC by that many words, while the argc arguments are popped
+   off the VM stack and parked just below the new base -- the last one popped
+   (argument 0) at the base itself, so the callee reads argument k at uid
+   0x13FE + k. The argument copy does NOT depend on frame_size: shipped streams
+   pass frame=0,argc=1 and the callee still reads its parameter (JUNGBURP
+   res1130 -> res1131). */
 static int32_t call_script_cb(void *ctx, uint16_t fn, const int32_t *args,
                               uint16_t argc, uint16_t frame_size) {
     jg_runtime *rt = ctx;
-    if (frame_size > LOCAL_RANGE || rt->fp - (int32_t)frame_size < 0)
+    if (frame_size > LOCAL_RANGE || argc > LOCAL_RANGE ||
+        rt->fp - (int32_t)frame_size < 0)
         return 0;
 
     rt->fp -= (int32_t)frame_size;
-    for (uint16_t k = 0; k < argc && k < frame_size; k++)
-        rt->locals[rt->fp + k] = args[k];   /* args -> uids 0x159E, 0x159D, ... */
+    for (uint16_t k = 0; k < argc; k++)
+        rt->locals[rt->fp + k] = args[k];   /* args -> uids 0x13FE, 0x13FF, ... */
 
     jg_runtime_global_set(rt, 0x40AE, 0);   /* zero the return register */
     if (rt->ops.call_script)
@@ -863,6 +896,93 @@ static void pair_split(jg_runtime *rt, const int32_t *args, uint32_t t) {
     int32_t s = (int32_t)t;
     jg_runtime_var_set(rt, (uint16_t)args[2], (int16_t)(s / 10000));
     jg_runtime_var_set(rt, (uint16_t)args[3], (int16_t)(s % 10000));
+}
+
+/* ---- mouse-over handler (builtin 111) -------------------------------- */
+
+/* FUN_1008_ea92: queue one notification. The original raises fatal error 0x70
+   when the 40-record queue is full; a full queue here drops the record. */
+static void cursor_post(jg_runtime *rt, uint16_t target, uint16_t object,
+                        bool enter) {
+    if (rt->cursor_queue_count >= CURSOR_QUEUE_MAX) return;
+    jg_cursor_event *ev = &rt->cursor_queue[rt->cursor_queue_count++];
+    ev->target = target;
+    ev->object = object;
+    ev->enter = enter;
+}
+
+/* FUN_1008_2278: report the object leaving and forget it. The registration
+   itself is untouched (only 3604 replaces it). */
+static void cursor_leave(jg_runtime *rt) {
+    cursor_post(rt, rt->cursor_script, rt->cursor_hover, false);
+    rt->cursor_hover = 0;
+}
+
+/* FUN_1008_23c8: hit-test the point and report a change of the object under
+   the pointer: leave the old one, then enter the new one. */
+static void cursor_track(jg_runtime *rt, int16_t x, int16_t y) {
+    uint16_t hit = 0;
+    if (rt->ops.hit_test) hit = rt->ops.hit_test(rt->ops.ctx, x, y);
+    if (hit == rt->cursor_hover) return;
+    if (rt->cursor_hover) cursor_leave(rt);
+    if (hit) {
+        rt->cursor_hover = hit;
+        cursor_post(rt, rt->cursor_script, hit, true);
+    }
+}
+
+/* FUN_1008_3604: replace the registration. A pending hover is reported as a
+   leave *before* the swap, so the leave names the old handler; a non-zero
+   handler then re-tests the pointer position, which is how a freshly
+   installed handler gets its first enter. The original always re-tests from
+   GetCursorPos; the engine can only do that once the platform has reported a
+   position (before then there is nothing meaningful to hit-test). */
+static void cursor_attach(jg_runtime *rt, uint16_t handle) {
+    if (rt->cursor_script && rt->cursor_hover) cursor_leave(rt);
+    rt->cursor_script = handle;
+    if (handle && rt->mouse_valid) cursor_track(rt, rt->mouse_x, rt->mouse_y);
+}
+
+void jg_runtime_set_mouse(jg_runtime *rt, int16_t x, int16_t y) {
+    rt->mouse_x = x;
+    rt->mouse_y = y;
+    rt->mouse_valid = true;
+    if (!rt->cursor_script) return;    /* FUN_1008_30ae gates on DS:0x1518 */
+    if (rt->paused) return;            /* 30ae also gates on DS:0x5A54/0x5A62 */
+    cursor_track(rt, x, y);
+}
+
+uint16_t jg_runtime_cursor_script(const jg_runtime *rt) {
+    return rt->cursor_script;
+}
+
+uint16_t jg_runtime_cursor_hover(const jg_runtime *rt) {
+    return rt->cursor_hover;
+}
+
+size_t jg_runtime_cursor_dispatch(jg_runtime *rt) {
+    /* 1008:35de iterates the LIVE count and clears it only afterwards
+       (`for (i < DS:0x40B2) c63e(&rec[i]); DS:0x40B2 = 0`), so a handler that
+       posts during the drain appends to this same drain and nothing pending is
+       lost or run twice. Clearing first would let a re-entrant post overwrite
+       index 0 of the live records. */
+    size_t n = 0;
+    for (size_t i = 0; i < rt->cursor_queue_count; i++, n++) {
+        const jg_cursor_event *ev = &rt->cursor_queue[i];
+        /* FUN_1008_c63e parks the resolved arguments at DS:0x10AC and one word
+           below it, i.e. frame slots 0 and 1, and then runs the stream with no
+           frame of its own (cfe2 -> c418). Shipped handlers read them there:
+           JUNGMAIN res0064 tests v13ff and forwards v13fe. */
+        int32_t args[2];
+        args[0] = ev->object;
+        args[1] = ev->enter ? 1 : 0;
+        jg_runtime_var_set(rt, LOCAL_BASE, args[0]);
+        jg_runtime_var_set(rt, (uint16_t)(LOCAL_BASE + 1), args[1]);
+        if (rt->ops.call_script)
+            rt->ops.call_script(rt->ops.ctx, ev->target, args, 2);
+    }
+    rt->cursor_queue_count = 0;
+    return n;
 }
 
 static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
@@ -1091,6 +1211,21 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
             beh_unbind(o);
         }
         return o ? 1 : 0;
+    }
+    case 111: {                       /* 0x6F: install the mouse-over handler.
+                                         FUN_1008_3604: a handle whose resource
+                                         is not type 14 is ignored and leaves
+                                         the registration alone; the pushed
+                                         result is the *previous* handler's
+                                         handle (id2handle(DS:0x1518)). */
+        int32_t prev = (int32_t)rt->cursor_script;
+        if (argc < 1) return prev;   /* the original always pops one operand */
+        uint16_t handle = (uint16_t)args[0];
+        if (handle != 0 && rt->ops.res_type &&
+            rt->ops.res_type(rt->ops.ctx, (uint16_t)(handle - 0x7531)) != 14)
+            return prev;
+        cursor_attach(rt, handle);
+        return prev;
     }
     case 112:                         /* A_025: audio play; not wired yet */
         return 0;

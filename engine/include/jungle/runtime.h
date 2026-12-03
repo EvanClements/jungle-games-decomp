@@ -132,9 +132,11 @@ typedef struct {
     bool (*compare)(void *ctx, int32_t b, int32_t a, uint8_t op, int32_t *out);
 
     /* Script-function call (expr token 0x0D). The runtime has already pushed
-       the locals frame and copied args into local uids 0x159E, 0x159D, ...;
-       run the callee. Its return value is read from DS:0x40AE (set by the
-       callee's 0x59 records), matching the original VM. May be NULL. */
+       the locals frame and copied args into local uids 0x13FE, 0x13FF, ...
+       (the frame base, which is where shipped streams read their
+       parameters); run the callee. Its return value is read from DS:0x40AE
+       (set by the callee's 0x59 records), matching the original VM. May be
+       NULL. */
     void (*call_script)(void *ctx, uint16_t fn, const int32_t *args,
                         uint16_t argc);
 
@@ -159,6 +161,12 @@ typedef struct {
        NULL, tag 0x05 records `behaviour_res` but binds no block. */
     bool (*res_data)(void *ctx, uint16_t word, const uint8_t **data,
                      size_t *len);
+
+    /* Scene hit test for builtin 111's hover tracking (JUNGS01 S_029): the
+       handle of the topmost object under the point, or 0. The runtime calls
+       it on every mouse move while a mouse-over handler is registered. NULL
+       means nothing is ever under the pointer. */
+    uint16_t (*hit_test)(void *ctx, int32_t x, int32_t y);
 
     void *ctx;
 } jg_runtime_ops;
@@ -247,6 +255,35 @@ jg_object         *jg_runtime_arm_timers(jg_runtime *rt, uint16_t uid,
    code (whatever the scripts pass); stored masked to 8 bits. */
 void              jg_runtime_set_key(jg_runtime *rt, uint16_t vk, bool pressed);
 bool              jg_runtime_key_down(const jg_runtime *rt, uint16_t vk);
+
+/* Mouse-over handler (builtin 111, JUNGLE.EXE FUN_1008_3604). The builtin
+   registers a type-14 command stream (a handle; 0 detaches) and returns the
+   previously registered one. Nothing is drawn: registration only turns mouse
+   motion into enter/leave notifications for that stream. DS:0x1518 holds the
+   registration as a uid (handle - 0x7531), DS:0x151A the object last reported
+   under the pointer; the engine stores both as handles, which is what
+   id2handle reconstructs from the uid. */
+
+/* Report the pointer position in playfield coordinates -- the platform
+   layer's mouse-motion seam (JUNGLE.EXE FUN_1008_30ae). Once a handler is
+   registered this hit-tests the scene and queues an enter/leave notification
+   whenever the object under the pointer changes. The original first applies
+   the client->playfield transform FUN_1008_26e2 (pan + integer zoom); with the
+   player's 1:1 frame buffer there is no pan or zoom, so the transform is the
+   identity. */
+void              jg_runtime_set_mouse(jg_runtime *rt, int16_t x, int16_t y);
+
+/* Registered mouse-over handler (handle; 0 = none) / object handle last
+   reported under the pointer (0 = none). */
+uint16_t          jg_runtime_cursor_script(const jg_runtime *rt);
+uint16_t          jg_runtime_cursor_hover(const jg_runtime *rt);
+
+/* Drain the queued mouse-over notifications (JUNGLE.EXE FUN_1008_35de, run
+   once per main-loop iteration). Each record parks its object handle in uid
+   0x13FE and its flag (1 = enter, 0 = leave) in uid 0x13FF -- the argument
+   slots FUN_1008_c63e writes -- and then runs the target type-14 stream.
+   Returns the number of records drained. */
+size_t            jg_runtime_cursor_dispatch(jg_runtime *rt);
 
 /* jg_expr_env callbacks (ctx is the jg_runtime*). */
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);

@@ -57,7 +57,9 @@ size_t       jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
                                    int pitch, const uint8_t *backdrop);
 
 /* Advance the scene clock to now_ms, fire expired timers, and run their bound
-   script functions. Returns the number of timer handlers that fired. */
+   script functions. Also drains the deferred mouse-over notifications queued
+   by jg_scene_set_mouse (JUNGLE.EXE's per-iteration queue drain). Returns the
+   number of timer handlers that fired. */
 size_t       jg_scene_tick(jg_scene *s, uint32_t now_ms);
 
 /* Per-frame object pass (S_001 skeleton): timer-driven frame advance, the
@@ -70,5 +72,11 @@ size_t       jg_scene_animate(jg_scene *s, uint32_t now_ms);
    mapping -- see findings). Runs the bound script function, if any. Returns
    the number of handlers fired (0 or 1). */
 size_t       jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed);
+
+/* Report the pointer position from the player's event pump, in playfield
+   (frame buffer) coordinates. This is builtin 111's mouse seam: while a
+   mouse-over handler is registered it hit-tests this point and queues the
+   enter/leave notifications that jg_scene_tick dispatches. */
+void         jg_scene_set_mouse(jg_scene *s, int16_t x, int16_t y);
 
 #endif

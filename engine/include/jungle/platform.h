@@ -4,11 +4,13 @@
 #include <stdint.h>
 #include "jungle/palette.h"
 
-typedef enum { JG_EVENT_NONE = 0, JG_EVENT_QUIT, JG_EVENT_KEY } jg_event_kind;
+typedef enum { JG_EVENT_NONE = 0, JG_EVENT_QUIT, JG_EVENT_KEY, JG_EVENT_MOUSE }
+    jg_event_kind;
 typedef struct {
     jg_event_kind kind;
     uint16_t key;      /* game key code (Windows VK) for JG_EVENT_KEY */
     bool     pressed;
+    int16_t  x, y;     /* pointer position for JG_EVENT_MOUSE */
 } jg_event;
 
 /* Create a window of w x h. Returns false on failure. */
@@ -20,7 +22,9 @@ void     plat_present(const uint8_t *indices, int pitch, const jg_lut *lut);
 
 /* Pop one pending event; returns false when the queue is empty. Escape and
    window-close both surface as JG_EVENT_QUIT; key presses/releases surface as
-   JG_EVENT_KEY with a Windows VK key code. */
+   JG_EVENT_KEY with a Windows VK key code; pointer motion surfaces as
+   JG_EVENT_MOUSE with the position in frame-buffer coordinates (the window is
+   1:1 with the frame, so no scaling is applied). */
 bool     plat_poll(jg_event *out);
 
 uint32_t plat_ticks_ms(void);

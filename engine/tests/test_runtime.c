@@ -230,13 +230,19 @@ static int test_if_compare(void) {
 
 /* Script-function calls (expr token 0x0D): locals frame + args + return. */
 static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out);
-typedef struct { jg_runtime *rt; int fn; int argc; int arg0; int local0; } call_log;
+typedef struct {
+    jg_runtime *rt;
+    int fn, argc, arg0, arg1;
+    int local0, local1;   /* uid 0x13FE / 0x13FF as the callee sees them */
+} call_log;
 static void mock_script(void *ctx, uint16_t fn, const int32_t *args, uint16_t argc) {
     call_log *log = ctx;
     log->fn = fn;
     log->argc = argc;
-    log->arg0 = argc ? args[0] : -999;
-    log->local0 = (int)jg_runtime_var_get(log->rt, 0x159E);   /* first local */
+    log->arg0 = argc > 0 ? args[0] : -999;
+    log->arg1 = argc > 1 ? args[1] : -999;
+    log->local0 = (int)jg_runtime_var_get(log->rt, 0x13FE);   /* frame slot 0 */
+    log->local1 = (int)jg_runtime_var_get(log->rt, 0x13FF);   /* frame slot 1 */
     jg_runtime_global_set(log->rt, 0x40AE, 42);               /* callee return */
 }
 
@@ -244,8 +250,9 @@ static int test_script_call(void) {
     buf_t b; memset(&b, 0, sizeof b);
     e_imm(&b, 0x62);              /* fn handle */
     e_imm(&b, 777);               /* arg 0 */
+    e_imm(&b, 888);               /* arg 1 */
     put8(&b, 0x0D);               /* call.extern */
-    put16(&b, 2); put16(&b, 1);   /* frame_size=2, argc=1 */
+    put16(&b, 4); put16(&b, 2);   /* frame_size=4, argc=2 */
     e_end(&b);
 
     call_log log;
@@ -263,9 +270,108 @@ static int test_script_call(void) {
     int32_t out = 0;
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     CHECK(out == 42);
-    CHECK(log.fn == 0x62 && log.argc == 1 && log.arg0 == 777);
-    CHECK(log.local0 == 777);                    /* arg copied into uid 0x159E */
-    CHECK(jg_runtime_var_get(rt, 0x159E) == 0); /* frame popped afterwards */
+    CHECK(log.fn == 0x62 && log.argc == 2 && log.arg0 == 777 && log.arg1 == 888);
+    /* Argument k is parked at local k of the callee's frame, i.e. uid 0x13FE+k
+       (FUN_1008_1b5e: the last argument popped lands on the frame base). */
+    CHECK(log.local0 == 777);
+    CHECK(log.local1 == 888);
+    CHECK(jg_runtime_var_get(rt, 0x13FE) == 0); /* frame popped afterwards */
+    CHECK(jg_runtime_var_get(rt, 0x13FF) == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Nested call: the mock callee runs a second stream, which calls a
+   grandchild with its own frame. Pins the fp arithmetic -- the callee's own
+   locals survive the inner call, the grandchild sees its own arguments, and
+   the grandchild's frame really is frame_size words (slot frame_size maps
+   back onto the caller's frame base, as the original's overlapping windows
+   do). Also covers frame=0,argc=1: the arguments are copied even when the
+   callee reserves no locals (JUNGBURP res1130 -> res1131 depends on it). */
+typedef struct {
+    jg_runtime *rt;
+    const uint8_t *inner;
+    size_t inner_len;
+    int calls;
+    int failed;
+    int outer_arg0, outer_scratch;   /* callee's uid 0x13FE / 0x1401 */
+    int outer_after;                 /* callee's uid 0x13FE after the inner run */
+    int grand_arg0, grand_arg1;
+    int grand_alias;                 /* grandchild's uid 0x1400 = caller frame */
+} nest_log;
+
+/* Checks inside a call_script hook (which returns void). */
+#define CHECK_LOG(l, cond) do { if (!(cond)) (l)->failed++; } while (0)
+
+static void nest_script(void *ctx, uint16_t fn, const int32_t *args,
+                        uint16_t argc) {
+    nest_log *l = ctx;
+    int32_t out = 0;
+    (void)args;
+    l->calls++;
+    if (fn == 0x50) {                       /* callee */
+        l->outer_arg0 = (int)jg_runtime_var_get(l->rt, 0x13FE);
+        l->outer_scratch = (int)jg_runtime_var_get(l->rt, 0x1401);
+        CHECK_LOG(l, expr_eval(l->rt, l->inner, l->inner_len, &out) == 0);
+        l->outer_after = (int)jg_runtime_var_get(l->rt, 0x13FE);
+        jg_runtime_global_set(l->rt, 0x40AE, 7);
+        return;
+    }
+    /* grandchild (fn 0x51) */
+    CHECK_LOG(l, argc == 2);
+    l->grand_arg0 = (int)jg_runtime_var_get(l->rt, 0x13FE);
+    l->grand_arg1 = (int)jg_runtime_var_get(l->rt, 0x13FF);
+    l->grand_alias = (int)jg_runtime_var_get(l->rt, 0x1400);
+    jg_runtime_global_set(l->rt, 0x40AE, 3);
+}
+
+static int test_script_call_nested(void) {
+    /* grandchild call: fn 0x51, args 11 and 22, a 2-word frame. */
+    buf_t inner; memset(&inner, 0, sizeof inner);
+    e_imm(&inner, 0x51);
+    e_imm(&inner, 11);
+    e_imm(&inner, 22);
+    put8(&inner, 0x0D);
+    put16(&inner, 2); put16(&inner, 2);   /* frame_size=2, argc=2 */
+    e_end(&inner);
+
+    /* callee call: fn 0x50, one argument, no frame (frame_size=0). */
+    buf_t outer; memset(&outer, 0, sizeof outer);
+    e_imm(&outer, 0x50);
+    e_imm(&outer, 555);
+    put8(&outer, 0x0D);
+    put16(&outer, 0); put16(&outer, 1);   /* frame_size=0, argc=1 */
+    e_end(&outer);
+
+    nest_log log;
+    memset(&log, 0, sizeof log);
+    log.inner = inner.b;
+    log.inner_len = inner.n;
+
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.call_script = nest_script;
+    ops.ctx = &log;
+
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    log.rt = rt;
+
+    int32_t rv = 0;
+    CHECK(expr_eval(rt, outer.b, outer.n, &rv) == 0);
+    CHECK(rv == 7);                     /* the callee's return register */
+    CHECK(log.failed == 0);
+    CHECK(log.calls == 2);
+    CHECK(log.outer_arg0 == 555);       /* frame=0 still delivers the argument */
+    CHECK(log.grand_arg0 == 11);        /* the grandchild sees its own args */
+    CHECK(log.grand_arg1 == 22);
+    CHECK(log.outer_after == 555);      /* the inner call did not clobber it */
+    CHECK(log.grand_alias == 555);      /* grandchild slot 2 aliases the caller's
+                                           slot 0: frames overlap by design */
+    /* A slot beyond the callee's 1-argument frame (uid 0x1401) was never
+       written: the frame is exactly as wide as the call says. */
+    CHECK(log.outer_scratch == 0);
 
     jg_runtime_destroy(rt);
     return 0;
@@ -972,6 +1078,220 @@ static int test_iskeydown(void) {
     return 0;
 }
 
+/* Builtin 111 (FUN_1008_3604): the mouse-over handler. It registers a type-14
+   command stream (by handle; 0 detaches), pushes back the previously
+   registered handle, and turns pointer motion into enter/leave notifications
+   for that stream. Nothing is drawn. */
+typedef struct {
+    uint16_t handler, second;       /* handles whose resource is type 14 */
+    uint16_t hit;                   /* object handle under the pointer */
+    int calls;
+    uint16_t fn[8];
+    int32_t arg0[8], arg1[8];
+    int32_t slot0[8], slot1[8];     /* uid 0x13FE / 0x13FF as the callee sees it */
+    jg_runtime *rt;
+    /* re-entrancy probe: on dispatched call number `reenter_at`, the handler
+       itself installs `reenter_handle` (what a real hover handler can do) */
+    int      reenter_at;
+    uint16_t reenter_handle;
+    int      reenter_done;
+} cursor_log;
+
+static int32_t builtin1(jg_runtime *rt, int32_t fn, int32_t a0);
+
+static int16_t cursor_res_type(void *ctx, uint16_t uid) {
+    cursor_log *c = ctx;
+    uint16_t handle = (uint16_t)(uid + 0x7531);   /* id2handle */
+    return (handle == c->handler || handle == c->second) ? 14 : 1;
+}
+
+/* Only the box x 10..19, y 10..19 is over an object. */
+static uint16_t cursor_hit_test(void *ctx, int32_t x, int32_t y) {
+    cursor_log *c = ctx;
+    return (x >= 10 && x < 20 && y >= 10 && y < 20) ? c->hit : 0;
+}
+
+static void cursor_script(void *ctx, uint16_t fn, const int32_t *args,
+                          uint16_t argc) {
+    cursor_log *c = ctx;
+    if (c->calls < 8) {
+        c->fn[c->calls] = fn;
+        c->arg0[c->calls] = argc > 0 ? args[0] : -1;
+        c->arg1[c->calls] = argc > 1 ? args[1] : -1;
+        c->slot0[c->calls] = (int32_t)jg_runtime_var_get(c->rt, 0x13FE);
+        c->slot1[c->calls] = (int32_t)jg_runtime_var_get(c->rt, 0x13FF);
+    }
+    c->calls++;
+    if (!c->reenter_done && c->reenter_at >= 0 &&
+        c->calls == c->reenter_at + 1) {
+        c->reenter_done = 1;
+        (void)builtin1(c->rt, 111, c->reenter_handle);
+    }
+}
+
+/* Call builtin `fn` with one immediate argument; returns its result. */
+static int32_t builtin1(jg_runtime *rt, int32_t fn, int32_t a0) {
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, fn); e_imm(&b, a0); e_call(&b, 1); e_end(&b);
+    int32_t out = -1;
+    if (expr_eval(rt, b.b, b.n, &out) != 0) return -1;
+    return out;
+}
+
+static int test_builtin_cursor(void) {
+    cursor_log c;
+    memset(&c, 0, sizeof c);
+    c.reenter_at = -1;
+    c.handler = 0x40;      /* JUNGMAIN's shipped handler is resource 64 */
+    c.second  = 0x48;
+    c.hit     = 0x47;      /* object handle under the pointer */
+
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.res_type    = cursor_res_type;
+    ops.hit_test    = cursor_hit_test;
+    ops.call_script = cursor_script;
+    ops.ctx = &c;
+
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    c.rt = rt;
+
+    /* Attach: nothing was registered, so the pushed result is 0. */
+    CHECK(builtin1(rt, 111, c.handler) == 0);
+    CHECK(jg_runtime_cursor_script(rt) == c.handler);
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 0);   /* no position reported yet */
+
+    /* Re-attach another type-14 handle: the previous one comes back. */
+    CHECK(builtin1(rt, 111, c.second) == c.handler);
+    CHECK(jg_runtime_cursor_script(rt) == c.second);
+
+    /* A handle whose resource is not type 14 is ignored: the result and the
+       registration are unchanged (1008:3604 returns early). */
+    CHECK(builtin1(rt, 111, 0x50) == c.second);
+    CHECK(jg_runtime_cursor_script(rt) == c.second);
+
+    /* Detach (0) pushes the previous handle too and clears the state. */
+    CHECK(builtin1(rt, 111, 0) == c.second);
+    CHECK(jg_runtime_cursor_script(rt) == 0);
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 0);
+
+    /* With no handler registered pointer motion is ignored (30ae gates it). */
+    jg_runtime_set_mouse(rt, 15, 15);
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 0);
+
+    /* Attach again: the registration re-tests the last reported position (the
+       original primes from GetCursorPos), so the enter is reported before any
+       further move, with the object in uid 0x13FE and the flag in 0x13FF. */
+    CHECK(builtin1(rt, 111, c.handler) == 0);
+    CHECK(jg_runtime_cursor_hover(rt) == c.hit);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 1);
+    CHECK(c.calls == 1);
+    CHECK(c.fn[0] == c.handler && c.arg0[0] == c.hit && c.arg1[0] == 1);
+    CHECK(c.slot0[0] == c.hit && c.slot1[0] == 1);
+
+    /* Moving within the same object reports nothing. */
+    jg_runtime_set_mouse(rt, 16, 16);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 0);
+    CHECK(c.calls == 1);
+
+    /* Moving off reports the leave, naming the object that left. */
+    jg_runtime_set_mouse(rt, 100, 100);
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 1);
+    CHECK(c.calls == 2);
+    CHECK(c.fn[1] == c.handler && c.arg0[1] == c.hit && c.arg1[1] == 0);
+
+    /* Two moves before a dispatch queue two records, in move order. */
+    jg_runtime_set_mouse(rt, 15, 15);         /* enter */
+    jg_runtime_set_mouse(rt, 100, 100);       /* leave */
+    CHECK(jg_runtime_cursor_dispatch(rt) == 2);
+    CHECK(c.calls == 4);
+    CHECK(c.arg1[2] == 1 && c.arg0[2] == c.hit);
+    CHECK(c.arg1[3] == 0 && c.arg0[3] == c.hit);
+    CHECK(c.slot0[2] == c.hit && c.slot1[2] == 1);
+
+    /* Re-attaching while an object is hovered reports it leaving the OLD
+       handler, then re-tests the position for the new one. */
+    jg_runtime_set_mouse(rt, 15, 15);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 1);
+    int base = c.calls;                        /* 4 */
+    CHECK(builtin1(rt, 111, c.second) == c.handler);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 2);
+    CHECK(c.fn[base] == c.handler && c.arg0[base] == c.hit &&
+          c.arg1[base] == 0);
+    CHECK(c.fn[base + 1] == c.second && c.arg0[base + 1] == c.hit &&
+          c.arg1[base + 1] == 1);
+    CHECK(jg_runtime_cursor_hover(rt) == c.hit);
+
+    /* Detaching with an object hovered reports the leave, then stops. */
+    CHECK(builtin1(rt, 111, 0) == c.second);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 1);
+    CHECK(c.fn[base + 2] == c.second && c.arg1[base + 2] == 0);
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+    jg_runtime_set_mouse(rt, 15, 15);
+    CHECK(jg_runtime_cursor_hover(rt) == 0);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* A dispatched hover handler may itself call builtin 111. The original's
+   drain (1008:35de) iterates the LIVE count and clears it only afterwards, so a
+   post made during the drain is appended and runs in the same drain; a
+   clear-first loop would let that post overwrite a pending record and run it
+   twice. This pins the ordering: pending leave+enter first, then the records
+   the handler's own re-attach posts. */
+static int test_builtin_cursor_reentrant(void) {
+    cursor_log c;
+    memset(&c, 0, sizeof c);
+    c.reenter_at = -1;
+    c.handler = 0x40;
+    c.second  = 0x48;
+    c.hit     = 0x47;
+
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.res_type    = cursor_res_type;
+    ops.hit_test    = cursor_hit_test;
+    ops.call_script = cursor_script;
+    ops.ctx = &c;
+
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    c.rt = rt;
+
+    CHECK(builtin1(rt, 111, c.handler) == 0);
+    jg_runtime_set_mouse(rt, 100, 100);        /* off: nothing hovered */
+    CHECK(jg_runtime_cursor_dispatch(rt) == 0);
+
+    /* Queue leave + enter, then re-attach from inside the first dispatch. */
+    jg_runtime_set_mouse(rt, 15, 15);          /* enter  (record 0) */
+    jg_runtime_set_mouse(rt, 100, 100);        /* leave  (record 1) */
+    jg_runtime_set_mouse(rt, 15, 15);          /* enter  (record 2) */
+    c.reenter_at = 0;                          /* first dispatched call */
+    c.reenter_handle = c.second;
+
+    /* 3 pending + the 2 the handler's re-attach posts (leave old, enter new). */
+    CHECK(jg_runtime_cursor_dispatch(rt) == 5);
+    CHECK(c.calls == 5);
+    CHECK(c.fn[0] == c.handler && c.arg1[0] == 1);   /* pending enter  */
+    CHECK(c.fn[1] == c.handler && c.arg1[1] == 0);   /* pending leave  */
+    CHECK(c.fn[2] == c.handler && c.arg1[2] == 1);   /* pending enter  */
+    CHECK(c.fn[3] == c.handler && c.arg1[3] == 0);   /* leave, old     */
+    CHECK(c.fn[4] == c.second  && c.arg1[4] == 1);   /* enter, new     */
+    CHECK(jg_runtime_cursor_script(rt) == c.second);
+    CHECK(jg_runtime_cursor_hover(rt) == c.hit);
+    CHECK(jg_runtime_cursor_dispatch(rt) == 0);      /* nothing left */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Builtins through the runtime's expression environment. */
 static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out) {
     jg_error e;
@@ -1456,6 +1776,7 @@ int main(void) {
     if (test_switch_default()) return 1;
     if (test_if_compare()) return 1;
     if (test_script_call()) return 1;
+    if (test_script_call_nested()) return 1;
     if (test_objects()) return 1;
     if (test_create_and_bind()) return 1;
     if (test_behaviour_delay_then_move()) return 1;
@@ -1482,6 +1803,8 @@ int main(void) {
     if (test_builtin_math()) return 1;
     if (test_builtin_fixed_point()) return 1;
     if (test_iskeydown()) return 1;
+    if (test_builtin_cursor()) return 1;
+    if (test_builtin_cursor_reentrant()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");
     return 0;

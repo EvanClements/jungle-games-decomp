@@ -111,7 +111,7 @@ reads `argc`, pops right-to-left (`args[0]` = leftmost).
 | 132 | `1008:18e8` | `(handle, value)` | gate(15) then `S_079(obj,value)` = **write `obj+0x3E`** | ported |
 | 134 | `1008:1946` | `(hA, hB, allowA, allowB, group)` | gate both, then `S_048`: group check, visibility override, `IntersectRect`, then a **pixel** overlap test (composite-aware). Returns 1/0 | ported 2026-12-09 (scene override) |
 | 138 | `1008:1a5e` | `(handle, x, y)` | gate(15), then `S_080`: rect test + per-pixel transparency test (or `+0x5E` rect-only). Returns 1/0 | ported 2026-12-09 (scene override) |
-| 111 | `1008:127e` | `(uid)` | attach a **type-14 cursor object** to the mouse (`FUN_1008_3604`); returns the previous one; uid 0 detaches | open |
+| 111 | `1008:127e` | `(handle)` | **install the mouse-over handler**: gate(14), returns the previous handler's handle; handle 0 detaches. Walks `3604` -> `23c8` (S_029 hit test) -> `ea92`/`35de` (deferred enter/leave events). **Nothing is drawn** | ported 2026-12-10 |
 | 107 | `1008:11b6` | `(slot, field, vk)` | `FUN_1008_5066` = **write one of the 6 VK codes of an action chord** (`DS:0x3C + slot*12`); not a bank access at all | open (input model) |
 | 114 | `1008:12de` | 8 | `S_074` lerp; writes two near-pointer results | dead code: **0 call sites** |
 | 115 | `1008:138c` | 10 | `S_075` non-Bezier quadratic path point (see sprite_object_struct.md) | open, 3 sites |
@@ -122,8 +122,15 @@ script-visible scratch word: no JUNGS01 render/collision code reads it.
 
 ### Related helper bodies
 
-- `FUN_1008_3604` (`1008:3604`): cursor follower attach/detach (`DS:0x1518`
-  handle, `DS:0x151A` uid, `GetCursorPos`/`ScreenToClient` re-position).
+- `FUN_1008_3604` (`1008:3604`): **mouse-over handler install/detach** (not a
+  cursor follower, and nothing is drawn). `DS:0x1518` holds the handler as a
+  uid (`handle - 0x7531`), `DS:0x151A` the handle of the object last reported
+  under the pointer; a non-type-14 handle is ignored, and a non-zero handle is
+  primed with `GetCursorPos`/`ScreenToClient`/`26e2`/`23c8`. The enter/leave
+  events are queued by `ea92` (record `{target @+2, arg1 @+6, arg2 @+8}`, cap
+  0x28), drained by `35de` once per main-loop iteration and run by
+  `c63e`/`cfe2`/`c418` with the object handle and the flag parked in frame
+  slots 0/1 (uid 0x13FE/0x13FF). See `builtin_port_status.md`.
 - `FUN_1008_5066` (`1008:5066`): VK-chord setter, fields 1..7 -> record words
   {3,5,7,6,1,2} -> {+0,+2,+4,+6,+8,+10}; consumed by `FUN_1008_4fde`, which
   registers keys into the 4-byte key-state table `DS:0x40BA..0x44BA`.

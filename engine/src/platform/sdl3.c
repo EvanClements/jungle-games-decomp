@@ -70,6 +70,16 @@ bool plat_poll(jg_event *out) {
             return true;
         }
     }
+    if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+        /* The window is created 1:1 at plat_init (no logical scaling), so the
+           window coordinate is already a frame-buffer coordinate. A drag
+           outside the window yields coordinates off the frame; the hover hit
+           test simply misses there, which is the intended behaviour. */
+        out->kind = JG_EVENT_MOUSE;
+        out->x = (int16_t)SDL_lroundf(ev.motion.x);
+        out->y = (int16_t)SDL_lroundf(ev.motion.y);
+        return true;
+    }
     out->kind = JG_EVENT_NONE;
     return true;
 }
