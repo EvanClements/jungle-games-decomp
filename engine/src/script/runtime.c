@@ -314,6 +314,40 @@ static int32_t jg_isqrt(int32_t x) {
     return (int32_t)llround(sqrt((double)x));
 }
 
+/* ---- fixed-point x10000 pair builtins (121/122/123) ------------------ */
+
+/* All three take (a, b, &pi, &pf): a/b are the two halves of one operand
+   (`A = a*10000 + b`), and pi/pf point at the base-10000 number
+   `Q = *pi*10000 + *pf`, which is both the other operand and the
+   destination. Arithmetic is 32-bit signed and wraps (the original's `long`
+   math), and the result is split back with quotient/remainder by 10000.
+   Decoded from JUNGLE.EXE 1008:1584 (121), 1008:161e (122), 1008:1696
+   (123), which share the split tail at 1008:1600 and call 1018:05e6 (long
+   multiply), 1018:054c (quotient) and 1018:0618 (remainder) -- both
+   truncate toward zero. Note `A` is not encoded at the same scale as `Q`
+   (every shipped site passes a == 0); reproduce the machine, see
+   findings/builtin_port_status.md.
+
+   Pointers reach the engine as uid-space words: the expression VM's
+   push.addr pushes the uid and idx.addr scales by the element size, so the
+   uid store is exactly the address space the original dereferences. */
+static uint32_t pair_at(jg_runtime *rt, const int32_t *args) {
+    return (uint32_t)(int32_t)(int16_t)jg_runtime_var_get(rt, (uint16_t)args[2])
+             * 10000u
+         + (uint32_t)(int32_t)(int16_t)jg_runtime_var_get(rt, (uint16_t)args[3]);
+}
+
+static uint32_t pair_arg(const int32_t *args) {
+    return (uint32_t)(int32_t)(int16_t)args[0] * 10000u
+         + (uint32_t)(int32_t)(int16_t)args[1];
+}
+
+static void pair_split(jg_runtime *rt, const int32_t *args, uint32_t t) {
+    int32_t s = (int32_t)t;
+    jg_runtime_var_set(rt, (uint16_t)args[2], (int16_t)(s / 10000));
+    jg_runtime_var_set(rt, (uint16_t)args[3], (int16_t)(s % 10000));
+}
+
 static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                           uint16_t argc) {
     jg_runtime *rt = ctx;
@@ -367,6 +401,34 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
     }
     case 98:                          /* abs(x) */
         return argc ? (args[0] < 0 ? -args[0] : args[0]) : 0;
+    case 121: {                       /* fixed add: {int,frac} += (a, b) */
+        if (argc < 4) return 0;
+        uint32_t t = ((uint32_t)(int32_t)(int16_t)args[0]
+                      + (uint32_t)(int32_t)(int16_t)
+                            jg_runtime_var_get(rt, (uint16_t)args[2]))
+                         * 10000u
+                   + (uint32_t)(int32_t)(int16_t)
+                         jg_runtime_var_get(rt, (uint16_t)args[3])
+                   + (uint32_t)(int32_t)(int16_t)args[1];
+        pair_split(rt, args, t);
+        return 0;
+    }
+    case 122:                         /* fixed multiply: {int,frac} *= (a, b) */
+        if (argc < 4) return 0;
+        pair_split(rt, args, pair_arg(args) * pair_at(rt, args));
+        return 0;
+    case 123: {                       /* fixed divide: {int,frac} /= (a, b) */
+        if (argc < 4) return 0;
+        int32_t den = (int32_t)pair_arg(args);
+        int32_t num = (int32_t)pair_at(rt, args);
+        if (den == 0) return 0;       /* the original traps on DIV by zero */
+        if (den == -1) {              /* negation, wraps like the original */
+            pair_split(rt, args, 0u - (uint32_t)num);
+            return 0;
+        }
+        pair_split(rt, args, (uint32_t)(int32_t)(num / den));
+        return 0;
+    }
     case 135:                         /* min(a,b) */
         return argc >= 2 ? (args[0] < args[1] ? args[0] : args[1]) : 0;
     case 136:                         /* max(a,b) */

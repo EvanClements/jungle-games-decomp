@@ -817,7 +817,115 @@ static int test_builtin_math(void) {
     return 0;
 }
 
-/* Effect records are forwarded to the hook; NOP (0x2D) is not. */
+/* Fixed-point x10000 pair builtins 121/122/123 (JUNGLE.EXE 1008:1584 /
+   1008:161e / 1008:1696). Args are (a, b, &pi, &pf); pi/pf point at the
+   word pair holding the 10000-scaled {int, frac} value, addressed in uid
+   space exactly as the expression VM's push.addr/idx.addr produce it. */
+static int fixed_call(jg_runtime *rt, int32_t fn, int32_t a, int32_t b,
+                      uint16_t pi, uint16_t pf) {
+    buf_t bb; memset(&bb, 0, sizeof bb);
+    e_imm(&bb, fn);
+    e_imm(&bb, a);
+    e_imm(&bb, b);
+    e_addr(&bb, pi);
+    e_addr(&bb, pf);
+    put8(&bb, 0x0C); put16(&bb, 0); put16(&bb, 4);
+    e_end(&bb);
+    int32_t out = 0;
+    return expr_eval(rt, bb.b, bb.n, &out);
+}
+
+static int test_builtin_fixed_point(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+
+    /* 121 ADD: 1.5 + 0.7500 = 2.2500. */
+    jg_runtime_var_set(rt, 0x200, 1);
+    jg_runtime_var_set(rt, 0x201, 5000);
+    CHECK(fixed_call(rt, 121, 0, 7500, 0x200, 0x201) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x200) == 2);
+    CHECK(jg_runtime_var_get(rt, 0x201) == 2500);
+
+    /* 121: -0.5000 + 0.7500 = 0.2500 (fraction carry across the sign). */
+    jg_runtime_var_set(rt, 0x202, -1);
+    jg_runtime_var_set(rt, 0x203, 5000);
+    CHECK(fixed_call(rt, 121, 0, 7500, 0x202, 0x203) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x202) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x203) == 2500);
+
+    /* 121: the a operand is an integer addend: 1.0 + 1 = 2.0. */
+    jg_runtime_var_set(rt, 0x204, 1);
+    jg_runtime_var_set(rt, 0x205, 0);
+    CHECK(fixed_call(rt, 121, 1, 0, 0x204, 0x205) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x204) == 2);
+    CHECK(jg_runtime_var_get(rt, 0x205) == 0);
+
+    /* 122 MUL: Q *= (a*10000 + b). The b half is an integer multiplier in
+       1/10000 units, so 1.5 (Q = 15000) * 0.5000 (A = 5000) gives
+       t = 75,000,000 -> {7500, 0} (Q' = 7,500*10000). */
+    jg_runtime_var_set(rt, 0x206, 1);
+    jg_runtime_var_set(rt, 0x207, 5000);
+    CHECK(fixed_call(rt, 122, 0, 5000, 0x206, 0x207) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x206) == 7500);
+    CHECK(jg_runtime_var_get(rt, 0x207) == 0);
+
+    /* 122: 2.0 * -0.5 (A = -5000) = -100,000,000 -> {-10000, 0}. */
+    jg_runtime_var_set(rt, 0x208, 2);
+    jg_runtime_var_set(rt, 0x209, 0);
+    CHECK(fixed_call(rt, 122, -1, 5000, 0x208, 0x209) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x208) == -10000);
+    CHECK(jg_runtime_var_get(rt, 0x209) == 0);
+
+    /* 123 DIV: 3.0 / 10 = 0.3000 -- the shape every shipped call site uses
+       (all 16 pass a == 0). */
+    jg_runtime_var_set(rt, 0x20a, 3);
+    jg_runtime_var_set(rt, 0x20b, 0);
+    CHECK(fixed_call(rt, 123, 0, 10, 0x20a, 0x20b) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x20a) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x20b) == 3000);
+
+    /* 123: a divisor of (1, 0) is the raw value 10000, i.e. divide by
+       10000 -- faithful to the wrapper, which scales a by 10000. */
+    jg_runtime_var_set(rt, 0x20c, 5);
+    jg_runtime_var_set(rt, 0x20d, 0);
+    CHECK(fixed_call(rt, 123, 1, 0, 0x20c, 0x20d) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x20c) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x20d) == 5);
+
+    /* 123: -0.5000 / 10 truncates toward zero: 0, -500. */
+    jg_runtime_var_set(rt, 0x20e, -1);
+    jg_runtime_var_set(rt, 0x20f, 5000);
+    CHECK(fixed_call(rt, 123, 0, 10, 0x20e, 0x20f) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x20e) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x20f) == -500);
+
+    /* 123: divide by zero leaves the pair untouched (the original would
+       trap on DIV; the engine must not crash). */
+    jg_runtime_var_set(rt, 0x210, 7);
+    jg_runtime_var_set(rt, 0x211, 25);
+    CHECK(fixed_call(rt, 123, 0, 0, 0x210, 0x211) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x210) == 7);
+    CHECK(jg_runtime_var_get(rt, 0x211) == 25);
+
+    /* 123: divisor -1 negates (a == 0, b == -1). */
+    jg_runtime_var_set(rt, 0x212, 2);
+    jg_runtime_var_set(rt, 0x213, 2500);
+    CHECK(fixed_call(rt, 123, 0, -1, 0x212, 0x213) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x212) == -2);
+    CHECK(jg_runtime_var_get(rt, 0x213) == -2500);
+
+    /* Fewer than four args is a no-op (the original pops unconditionally,
+       but no shipped site passes anything else). */
+    {
+        buf_t bb; memset(&bb, 0, sizeof bb);
+        e_imm(&bb, 121); e_imm(&bb, 0); e_call(&bb, 1); e_end(&bb);
+        int32_t out = 0;
+        CHECK(expr_eval(rt, bb.b, bb.n, &out) == 0);
+    }
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
 typedef struct { uint16_t tags[8]; uint16_t lens[8]; int n; } effect_log;
 static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len) {
     (void)rec;
@@ -870,6 +978,7 @@ int main(void) {
     if (test_builtin_behavior_types()) return 1;
     if (test_builtin_type15_lifecycle()) return 1;
     if (test_builtin_math()) return 1;
+    if (test_builtin_fixed_point()) return 1;
     if (test_iskeydown()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");
