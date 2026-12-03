@@ -572,7 +572,27 @@ at the output stage. Decode side is done and byte-exact.
 - [ ] Mouse **button** slots (`0x0C`) and hot-spot semantics for them.
       Mouse *motion* and the builtin-111 mouse-over handler are done.
 
-### P4 — Side-by-side verification harness (biggest unknown)
+### P4 — Side-by-side verification harness (STARTED 2026-12-09)
+- [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1
+      (`setup /H:SETUPVGA.SHH /S:` from merged floppy files) + the S3 256-colour
+      driver (retail SVGA is 16-colour and the game refuses), game files copied
+      from our byte-identical corpus. Recipe and gotchas in
+      `findings/oracle.md`.
+- [x] **Palette model proven by observation:** 100.00% of a captured menu frame
+      is explained by `round((palette[i] >> 2) * 255 / 63)`, i.e. the container
+      palette through a 6-bit DAC — `PALETTE_BASE = 10` confirmed, and the
+      reference frame recovers to palette indices for a like-for-like diff.
+- [x] **First measured gap:** the engine reproduces **10.7%** of the main menu
+      (32,864 of 300,569 non-black pixels; 36 of 48 tiles under 10%), with 95%
+      of its palette entries also used by the original — so palette/sprites are
+      right and *layout* is what's missing.
+- [ ] Build the in-repo harness (`tools/compare_frames.py`): capture →
+      index frame → diff against `jg_scene_render`, per-tile report, and a
+      gated corpus test once the menu is close enough to be a stable target.
+- [ ] Drive the layout work from it: the menu's positions come from move
+      records reached only after the behaviour/host-callback kinds and the
+      intro are ported.
+
 No test currently compares the rewrite against the original binary, which is
 the whole correctness criterion under the behavioral decision.
 

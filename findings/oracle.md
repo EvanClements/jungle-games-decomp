@@ -1,0 +1,126 @@
+# Reference oracle: the original running headless (2026-12-09)
+
+The rewrite's correctness criterion is behavioural, and until now nothing
+compared it to the original. This is the working oracle. The captured frames
+are **copyrighted game content and stay out of the repo** (`.gitignore` covers
+`*.iso`/`*.img`); only the recipe, hashes and numbers live here.
+
+## Why not DOSBox + GDB/QMP
+
+Two different `dosbox-mcp` lineages exist and they are not interchangeable:
+
+| project | engine | transport |
+|---|---|---|
+| `jdmichaud/dosbox-mcp` (README) | `lokkju/dosbox-x-remotedebug` fork | GDB stub + QMP |
+| `dosbox-automation/dosbox-mcp` **0.2.4** (installed here) | **`dosbox-automation`** 0.85.x | HTTP REST `/api/v1/...`, bearer token |
+
+The installed bridge wants the second; building the first is wasted effort
+(verified the hard way). Engine: prebuilt `dosbox-automation-0.85.1-*-linux-x86_64`
+from its releases, unpacked at `~/.local/opt/dosbox-automation/`, and
+`binary = …/dosbox-automation` in `~/.config/dosbox-mcp/config.toml`. The
+bridge reads that file **at startup**, so a running MCP process keeps using the
+old value until restarted — driving the same REST API with `curl` works
+immediately and was used for everything below.
+
+Auth: token in `~/.config/dosbox-automation/webserver/api_token` (or
+`$DOSBOX_API_TOKEN`), headers `Authorization: Bearer <64 hex>` and
+`X-Client: mcp`. Useful endpoints: `/api/v1/status`, `/api/v1/dosbox/info`,
+`/api/v1/video/text`, `/api/v1/video/frame` (+`/frame/info`), `/api/v1/input/type`,
+`/api/v1/input/sequence`, `/api/v1/io/port`, `/api/v1/memory/search`,
+`/api/v1/capture/{audio,video}/*`, `/api/v1/script/*`, `/api/v1/dosbox/shutdown`.
+`/api/v1/hello` 404s on 0.85.1. Conf headless form:
+
+```
+[dosbox]
+machine = svga_s3
+memsize = 16
+[webserver]
+webserver_enabled = true
+webserver_port = 8387
+webserver_token_file = false        ; or true + DOSBOX_API_TOKEN
+[autoexec]
+mount C <drive_c>
+C:
+```
+
+## Installing Windows 3.1 and the game
+
+- Media: 6 x 1.44 MB Win 3.1 floppies + a bootable MS-DOS 6.22 floppy. The
+  **merged-directory route works**: extract every disk's files into one
+  directory, mount it as `C:\W31`, and run
+  `setup /H:SETUPVGA.SHH /S:C:\W31` — no floppy swapping needed.
+- The game CD (`.ISO`) is the *game*, not an OS; its payload is byte-identical
+  to the corpus we already have (`JUNGLE.EXE` md5 `a4befb3f94e9750ac19ce2fb037bb7a0`,
+  `JUNGBUGD.BIN` md5 `bfc75c9f1f226e4a7a6b5c84944d40e0`), so nothing needs
+  installing: copy `JUNGLE.EXE`, `*.DLL`, `*.BIN` into `C:\JUNGLE`.
+- **256-colour driver is required.** Win 3.1 retail's "Super VGA" is
+  800x600x16 and the game aborts with *"This program requires 256 colors or
+  more to run."* The S3 Trio64V+ 1.70.04 Win 3.1 driver (from the
+  DOSBox-targeted `DOSBOX-Win 3xx-s3drivers` archive) in 386-enhanced mode
+  gives 640x480x256 (VESA 0x101), which the game accepts.
+- Launch: `win`, then Program Manager File > Run `c:\jungle\jungle.exe`
+  (or `WIN C:\JUNGLE\JUNGLE.EXE`). Logos then ~80 s of animated intro then the
+  JUNGMAIN menu. No CD prompt, no config screen.
+- `program/state` reports `is_shell: true, segment_name: KRNL386` while the
+  game runs (the DOS shell context stays resident) — do not read it as "the
+  game exited".
+
+## The palette, proven exactly
+
+The captured frame is 640x480 8bpp VESA, delivered as BGRX32. Reconstruction
+that explains **100.00% of 307,200 pixels, 208 distinct indices**:
+
+```
+rgb(i) = round(((palette[i] >> 2) * 255) / 63)      per channel
+```
+
+i.e. the container palette (slot 6, 4-byte entries, 232 entries) truncated to
+a 6-bit DAC and expanded with rounding. Consequences:
+
+- **`PALETTE_BASE = 10` is confirmed by observation**, not just by reading
+  code: every pixel maps back to a container entry with no leftover.
+- The other two candidate expansions are refuted on this content:
+  floor-expand explains 36.87%, bit-replication (`(v<<2)|(v>>4)`) 65.54%,
+  round-up-to-6-bit 54.71%. Keep the rounding rule in any comparison tool.
+- Because the mapping is bijective here (no duplicate colours), the reference
+  frame can be **recovered as palette indices** — that is the form to diff
+  against `jg_scene_render`, which draws indices. No RGB round-trip needed.
+
+Reference artefacts (outside the repo): `JUNGMAIN_menu.png` (640x480 RGB,
+md5 `6cc554ccdec59fe459650fe76718f90f`), `JUNGMAIN_menu.raw.bin` (BGRX32,
+pitch 2560), `…info.json` (`bios_mode 257`, VESA, 256-colour),
+`…text.json` (`is_text_mode: false`).
+
+## First diff: the engine reproduces 10.7% of the menu
+
+Same container, same 640x480, `jg_scene_run_main` + render, indices vs
+reference indices:
+
+| metric | engine | original |
+|---|---|---|
+| non-black pixels | 32,864 (10.7%) | 300,569 |
+| distinct palette entries | 129 | 208 |
+| entries also used by the original | 122 / 128 (95%) | — |
+| 80x80 tiles with <10% of the original's coverage | **36 of 48** | — |
+
+The 95% index overlap says the *palette and the sprites are right*; the
+coverage says the *layout* is not. Visually the engine paints a corner
+fragment: part of the Options/Score panel and the Bug Drop sign, plus foliage,
+everything else black. Expected at this stage: object creation works (tags
+0x02/0x05) but object *positions* come from move records we reach only after
+the behaviour/host-callback paths are ported, and the intro that arranges the
+menu is not run.
+
+So the menu is now a concrete, measurable target rather than a guess, and the
+next layout work can be driven by "which tile still differs".
+
+## Reproducing
+
+```
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+  ~/.local/opt/dosbox-automation/dosbox-automation -conf <conf> &
+# read $token, then:
+curl -H "Authorization: Bearer $token" -H "X-Client: mcp" \
+     http://127.0.0.1:8387/api/v1/video/frame > frame.bin
+curl … /api/v1/video/frame/info        # width/height/pitch/format
+```
