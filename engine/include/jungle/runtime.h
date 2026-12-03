@@ -65,6 +65,18 @@ typedef struct {
     int16_t pr_left, pr_top, pr_right, pr_bottom;
     bool     visual_dirty;  /* position/frame changed since last dirty render */
     bool     mirror;        /* horizontal mirror (tag 0x19 / S_004, obj+0x5A) */
+    bool     flip_v;        /* vertical mirror (JUNGS01 obj+0x3B; no tag sets it yet) */
+    /* JUNGS01 object fields the script builtins reach (see
+       findings/sprite_object_struct.md and builtin_port_status.md):
+       +0x3E is a script scratch/flag word read only by S_078/S_079 (builtins
+       131/132); +0x5C is the hide flag S_072 sets (builtin 108 passes its
+       operand straight through, so 108(uid, 1) HIDES); +0x5D/+0x5E are the
+       two hit-test overrides S_080 (builtin 138) honours. */
+    uint16_t attr3e;        /* +0x3E */
+    uint16_t group;         /* +0x38 collision / z-order domain */
+    bool     hidden;        /* +0x5C: 1 = hidden */
+    bool     hit_when_hidden; /* +0x5D: hit-test even when status is 0 */
+    bool     hit_rect_only;   /* +0x5E: always hit inside the rect */
 } jg_object;
 
 typedef struct {
@@ -139,6 +151,14 @@ void              jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms);
    periodic timers are re-armed for their delay. Returns the count collected. */
 size_t            jg_runtime_poll_timers(jg_runtime *rt, uint32_t now,
                                           uint16_t *fns, size_t max);
+
+/* Builtin 109: pause / resume the script clock (JUNGLE.EXE 1008:e04a). While
+   paused the frame clock keeps running but no timer deadline is compared;
+   resuming shifts every deadline (timer table and object timers) forward by
+   the paused duration, which is the original's compensation pass. Returns
+   nothing. */
+void              jg_runtime_set_paused(jg_runtime *rt, bool paused);
+bool              jg_runtime_paused(const jg_runtime *rt);
 
 /* RT_035 equivalent: resolve uid to its type-15 behavior object and arm both
    object timers -- S_041(interval_b) then S_036(interval_a) -- at `now_ms`.

@@ -23,6 +23,8 @@ struct jg_runtime {
     int32_t       *globals;   /* GLOBAL_COUNT entries, address-indexed */
     uint32_t       rng;
     uint32_t       now;
+    uint32_t       pause_base;  /* now at the moment the clock was paused */
+    bool           paused;
     jg_runtime_ops ops;
     jg_expr_env    env;
     jg_object      objects[MAX_OBJECTS];
@@ -214,9 +216,30 @@ const jg_timer *jg_runtime_timers(const jg_runtime *rt) { return rt->timers; }
 const jg_event_slot *jg_runtime_events(const jg_runtime *rt) { return rt->events; }
 void jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms) { rt->now = now_ms; }
 
+void jg_runtime_set_paused(jg_runtime *rt, bool paused) {
+    if (paused == rt->paused) return;
+    if (paused) {
+        rt->paused = true;
+        rt->pause_base = rt->now;
+        return;
+    }
+    /* Resume: shift every deadline by the paused duration, matching the
+       original's compensation pass over its pending-timer tables. */
+    uint32_t delta = rt->now - rt->pause_base;
+    for (size_t i = 0; i < rt->timer_count; i++) rt->timers[i].deadline += delta;
+    for (size_t i = 0; i < rt->object_count; i++) {
+        if (rt->objects[i].due_a) rt->objects[i].due_a += delta;
+        if (rt->objects[i].due_b) rt->objects[i].due_b += delta;
+    }
+    rt->paused = false;
+}
+
+bool jg_runtime_paused(const jg_runtime *rt) { return rt->paused; }
+
 size_t jg_runtime_poll_timers(jg_runtime *rt, uint32_t now, uint16_t *fns,
                               size_t max) {
     rt->now = now;
+    if (rt->paused) return 0;                             /* builtin 109 */
     size_t out = 0;
     size_t n = rt->timer_count;
     for (size_t i = 0; i < n; i++) {
@@ -429,6 +452,19 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         pair_split(rt, args, (uint32_t)(int32_t)(num / den));
         return 0;
     }
+    case 131: {                       /* S_078: get object scratch word +0x3E */
+        if (argc < 1) return 0;
+        jg_object *o = object_by_handle(rt, (uint16_t)args[0]);
+        if (!o || o->res1_type != 15) return 0;   /* 6782(0xF, ...) gate */
+        return (int16_t)o->attr3e;
+    }
+    case 132: {                       /* S_079: set object scratch word +0x3E */
+        if (argc < 2) return 0;
+        jg_object *o = object_by_handle(rt, (uint16_t)args[0]);
+        if (!o || o->res1_type != 15) return 0;
+        o->attr3e = (uint16_t)args[1];
+        return 0;
+    }
     case 135:                         /* min(a,b) */
         return argc >= 2 ? (args[0] < args[1] ? args[0] : args[1]) : 0;
     case 136:                         /* max(a,b) */
@@ -455,24 +491,23 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         jg_object *o = object_by_handle(rt, (uint16_t)args[0]);
         return o ? (o->visible ? 1 : 0) : 0;
     }
-    case 108: {                       /* S_072: show/hide (uid, flag); 0 = all */
-        uint16_t uid = (argc >= 1) ? (uint16_t)args[0] : 0;
-        bool vis = (argc >= 2) ? args[1] != 0 : false;
-        if (uid == 0) {
+    case 108: {                       /* S_072: hide/show (handle, hide); 0 = all */
+        uint16_t handle = (argc >= 1) ? (uint16_t)args[0] : 0;
+        /* S_072's operand is the HIDE flag: +0x5C == 1 makes the per-frame
+           loop skip the object (FUN_1000_60f0). 108(uid, 1) hides. */
+        bool hide = (argc >= 2) ? args[1] != 0 : false;
+        if (handle == 0) {
             for (size_t i = 0; i < rt->object_count; i++)
-                rt->objects[i].visible = vis;
+                rt->objects[i].hidden = hide;
         } else {
-            jg_object *o = object_by_handle(rt, uid);
-            if (o) o->visible = vis;
+            jg_object *o = object_by_handle(rt, handle);
+            if (o) o->hidden = hide;
         }
         return 0;
     }
-    case 109: {                       /* paired with 108; v1: all objects */
-        bool vis = (argc >= 1) ? args[0] != 0 : false;
-        for (size_t i = 0; i < rt->object_count; i++)
-            rt->objects[i].visible = vis;
+    case 109:                         /* pause/resume the clock (0xE04A) */
+        jg_runtime_set_paused(rt, argc >= 1 && args[0] != 0);
         return 0;
-    }
     case 90:
     case 91: {                       /* S_067/S_069: create a type-15 behavior
                                          object from a variadic param block. */

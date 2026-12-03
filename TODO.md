@@ -12,7 +12,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
 | Script VM (records + RPN + uid store + timers/events) | running |
-| Builtin library | **93/114 accounted** (30 ported + 63 verified return-0 stubs); **21 open**, and 10 of those are never called by shipped scripts |
+| Builtin library | **95/114 accounted** (32 ported + 63 verified return-0 stubs); **19 open**, and 10 of those are never called by shipped scripts |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode done |
 | Effects (audio mixer, composite sprites, mouse/joystick dispatch) | open |
 | Side-by-side verification vs original | not started |
@@ -81,6 +81,19 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
       `1008:1600`; helpers `1018:05e6/054c/0618` truncate toward zero.
       Argument order proven from the push sequence (the earlier note here
       had 123's dividend and divisor swapped).
+- [x] Sprite subsystem corrected (2026-12-03) from a JUNGS01/JUNGLE headless
+      pass: **every RLE sprite stores `count` rows, not `count-1`** (the last
+      row has no offset-table entry; verified 11,478/11,478); placement is
+      `x ± hot − (dim−1)/2` centred on the object anchor, not `x − hot`; and
+      builtin 108's operand is a **hide** flag (`+0x5C`), not show. All three
+      are fixed in the engine and in `tools/render7l.py`; see
+      `findings/sprite_object_struct.md` §4-§5.
+- [x] Descriptor bank decoded (2026-12-03): it is the per-resource **8-byte
+      entry array** (payload far pointer, type-15 object offset/refcount,
+      flags) indexed by handle, `FUN_1008_666a`/`6782`; tag 0x3B/0x3C is
+      **INI profile load/save**, not a bank writer. 131/132 ported (object
+      scratch word `+0x3E`); 114 proven dead (0 call sites). See
+      `findings/descriptor_bank.md`.
 - [x] **Call-site census of all 114 builtins (2026-12-03)** over the 13
       containers by emulating the RPN operand stack: 1411 call sites, 35
       distinct ids, 0 unresolved. Hottest: 90 (403), 91 (140), 46 (111),
@@ -398,9 +411,26 @@ Do the ones shipped content actually calls first.
 - [ ] **124 COLLIDE, 8 sites.** Needs the DS object-field addresses the
       scripts pass as `ptrA..ptrD` plus the JUNGU01 `0x1726` fixed-point
       multiply.
-- [ ] **Descriptor wrappers 107 (60), 131 (43), 111 (34), 132 (28),
-      134 (27), 138 (8), 115 (3)** (`HandleToDescr` / S_074-080). The
-      hottest remaining cluster after 90/91 — but blocked on P2.
+- [x] **131/132** — the object scratch word `+0x3E` (S_078/S_079) — done
+      2026-12-03 (`test_object_attr`).
+- [ ] **134 (27 sites) and 138 (8 sites).** Both are pixel tests: 134 is
+      `S_048` (group + visibility + rect intersect + "both sprites non-zero
+      at the same pixel", composite-aware), 138 is `S_080` (rect test then a
+      per-pixel transparency test, or `+0x5E` rect-only). Need a
+      pixel-at-(x,y) reader over decoded rows, then the logic lives in the
+      scene override because it needs the container. Semantics are pinned in
+      `findings/descriptor_bank.md` §3 and `sprite_object_struct.md` §2.
+- [ ] **111 (34 sites)** — attach a **type-14 cursor object** to the mouse
+      and return the previous one (`FUN_1008_3604`); needs a cursor object
+      model plus mouse position from the platform layer.
+- [ ] **107 (60 sites)** — NOT a bank access: writes one of 6 VK codes of an
+      action chord (`DS:0x3C + slot*12`, `FUN_1008_5066`) consumed by the
+      key-binding pass `FUN_1008_4fde`. This is the input-model item (P3).
+- [ ] **115 (3 sites)** — 10-arg S_075 wrapper writing one coordinate pair
+      through two near pointers. Formula already in `jg_sprite_path_step`
+      (check it against §2.2 of `sprite_object_struct.md`: the curve is NOT a
+      textbook Bezier).
+- [ ] **114** — dead code (0 call sites). Leave the stub, note the divergence.
 - [ ] **120 (S_076 window), 5 sites; 137 (input-device select), 5 sites.**
       Small, self-contained; port from the decompiled bodies.
 - [ ] **Zero-call-site ids: 27, 58, 99, 100, 104, 114, 116, 117, 118, 125.**
@@ -425,13 +455,24 @@ at the output stage. Decode side is done and byte-exact.
 - [ ] Verify against DOSBox captures (screen/audio capture hooks are available
       in this environment) rather than by ear.
 
-### P2 — Sprite descriptor banks + composite objects
-- [ ] Descriptor-bank model: the DS tables tag 0x3B/0x3C populate, and the
-      24-byte string-descriptor layout shares this machinery.
-- [ ] Composite objects: `obj+0x2E` = 12-byte sub-part array, `obj+0x4C` =
-      count; blit `0x2306` args are decoded but the engine still blits only
-      the top-level sprite.
-- [ ] Unblocks 125 / 107 / 111 / the S_07x wrappers.
+### P2 — Sprite object model + composite objects
+- [x] Descriptor bank / object field model decoded (2026-12-03) —
+      `findings/descriptor_bank.md`. The bank itself is only needed for exact
+      handle semantics; the object *fields* are what the builtins use.
+- [ ] **Bound type-1 object anchor init.** Placement is now the verified
+      `x ± hot − (dim−1)/2` (centre + hot spot), but a bound sprite object's
+      `obj+0x00/+0x02` is still 0, so JUNGMAIN's title sprite lands off screen
+      where the old (wrong) formula used to hide the gap. Find where the
+      original initialises the anchor (the type-1 instantiate at
+      `1008:59d2` only loads the payload; look at the descriptor/ctor path and
+      `S_009`). **This is the visible-regression blocker for the render fix.**
+- [ ] Composite objects: proved runtime-only — the part list is the script's
+      uid arguments to **behaviour type 2** (builtin 90/91), max 4 parts,
+      built at `1000:0d3c`, drawn by `1000:0c48` in index order with the same
+      placement formula. Engine work: resolve the uid list to sprites when a
+      type-2 behaviour is constructed, store 4-entry part arrays, and render
+      parts (and use them for the 134/138 pixel tests).
+- [ ] Then: 125 (composite overlap blit), 107/111 (P3 input).
 
 ### P3 — Event-table reader and the rest of the input path
 - [ ] `0x4ADB` reader: the polling side that turns hardware state into the

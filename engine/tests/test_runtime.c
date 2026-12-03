@@ -271,7 +271,10 @@ static int test_script_call(void) {
     return 0;
 }
 
-/* Show/hide builtins (108/109) and status (68) over the object table. */
+/* Builtin 108 (S_072) toggles the HIDE flag (+0x5C), not the status byte
+   (+0x4E) that builtin 68 reports: 108(uid, 1) hides, 108(uid, 0) shows.
+   Builtin 109 is not show/hide either -- it is pause/resume (see
+   test_pause_clock). */
 static int test_showhide(void) {
     jg_runtime *rt = jg_runtime_create(NULL);
     CHECK(rt != NULL);
@@ -284,25 +287,124 @@ static int test_showhide(void) {
     jg_error e;
     CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
     CHECK(jg_runtime_objects(rt)[0].visible == true);
+    CHECK(jg_runtime_objects(rt)[0].hidden == false);
 
     int32_t out = 0;
-    buf_t q; memset(&q, 0, sizeof q);          /* 68(46) */
+    buf_t q; memset(&q, 0, sizeof q);          /* 68(46) status */
     e_imm(&q, 68); e_imm(&q, 46); e_call(&q, 1); e_end(&q);
     CHECK(expr_eval(rt, q.b, q.n, &out) == 0); CHECK(out == 1);
 
-    memset(&q, 0, sizeof q);                   /* 108(0,0) hide all */
-    e_imm(&q, 108); e_imm(&q, 0); e_imm(&q, 0); e_call(&q, 2); e_end(&q);
-    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
-    CHECK(jg_runtime_objects(rt)[0].visible == false);
-
-    memset(&q, 0, sizeof q);                   /* 68(46) -> 0 */
-    e_imm(&q, 68); e_imm(&q, 46); e_call(&q, 1); e_end(&q);
-    CHECK(expr_eval(rt, q.b, q.n, &out) == 0); CHECK(out == 0);
-
-    memset(&q, 0, sizeof q);                   /* 108(0,1) show all */
+    memset(&q, 0, sizeof q);                   /* 108(0,1) hide all */
     e_imm(&q, 108); e_imm(&q, 0); e_imm(&q, 1); e_call(&q, 2); e_end(&q);
     CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
-    CHECK(jg_runtime_objects(rt)[0].visible == true);
+    CHECK(jg_runtime_objects(rt)[0].hidden == true);
+    CHECK(jg_runtime_objects(rt)[0].visible == true);   /* status untouched */
+
+    memset(&q, 0, sizeof q);                   /* 68(46) still 1 */
+    e_imm(&q, 68); e_imm(&q, 46); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0); CHECK(out == 1);
+
+    memset(&q, 0, sizeof q);                   /* 108(0,0) show all */
+    e_imm(&q, 108); e_imm(&q, 0); e_imm(&q, 0); e_call(&q, 2); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(jg_runtime_objects(rt)[0].hidden == false);
+
+    memset(&q, 0, sizeof q);                   /* 108(46,1) hide one */
+    e_imm(&q, 108); e_imm(&q, 46); e_imm(&q, 1); e_call(&q, 2); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(jg_runtime_objects(rt)[0].hidden == true);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Builtin 109 pauses/resumes the clock and shifts deadlines on resume
+   (JUNGLE.EXE 1008:e04a). */
+static int test_pause_clock(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    buf_t q;
+
+    /* timer 0 -> fn 5, 100 ms, one-shot */
+    {
+        buf_t b; memset(&b, 0, sizeof b);
+        tag(&b, 0x13);
+        put16(&b, 0);                  /* idx */
+        put16(&b, 5);                  /* val = script fn */
+        put16(&b, 100); put16(&b, 0);  /* delay = 100, literal */
+        put8(&b, 0); put8(&b, 0);      /* mode literal, flags 0 (one-shot) */
+        end(&b);
+        jg_error e;
+        CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    }
+    CHECK(jg_runtime_timer_count(rt) == 1);
+
+    jg_runtime_set_time(rt, 0);
+    jg_runtime_set_time(rt, 50);
+
+    /* 109(1) pauses at now=50 */
+    memset(&q, 0, sizeof q);
+    e_imm(&q, 109); e_imm(&q, 1); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(jg_runtime_paused(rt) == true);
+
+    /* 500 ms later nothing fires while paused */
+    uint16_t fns[4];
+    CHECK(jg_runtime_poll_timers(rt, 550, fns, 4) == 0);
+
+    /* 109(0) resumes: the deadline shifts by the 500 ms pause */
+    memset(&q, 0, sizeof q);
+    e_imm(&q, 109); e_imm(&q, 0); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(jg_runtime_paused(rt) == false);
+    CHECK(jg_runtime_poll_timers(rt, 550, fns, 4) == 0);   /* was due at 100 */
+    CHECK(jg_runtime_poll_timers(rt, 600, fns, 4) == 1);   /* 100 + 500 */
+    CHECK(fns[0] == 5);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static int16_t res_type_cb(void *ctx, uint16_t uid);
+
+/* Builtins 131/132 (S_078/S_079) read/write the object scratch word +0x3E.
+   Both gate on a live type-15 object. */
+static int test_object_attr(void) {
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = res_type_cb;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    int32_t out = -1;
+    buf_t q; memset(&q, 0, sizeof q);          /* 101(0x8B9F): make type-15 obj */
+    e_imm(&q, 101); e_imm(&q, h16(0x8B9F)); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(jg_runtime_object_count(rt) == 1);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].res1_type == 15);
+
+    /* 131(handle) -> 0 */
+    memset(&q, 0, sizeof q);
+    e_imm(&q, 131); e_imm(&q, h16(0x8B9F)); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(out == 0);
+
+    memset(&q, 0, sizeof q);                   /* 132(handle, -7) */
+    e_imm(&q, 132); e_imm(&q, h16(0x8B9F)); e_imm(&q, -7);
+    e_call(&q, 2); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(o->attr3e == (uint16_t)-7);
+
+    memset(&q, 0, sizeof q);                   /* 131 -> -7 (sign extended) */
+    e_imm(&q, 131); e_imm(&q, h16(0x8B9F)); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(out == -7);
+
+    /* Type gate: a non-type-15 handle leaves the value alone. */
+    memset(&q, 0, sizeof q);
+    e_imm(&q, 132); e_imm(&q, 999); e_imm(&q, 1234); e_call(&q, 2); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(o->attr3e == (uint16_t)-7);
 
     jg_runtime_destroy(rt);
     return 0;
@@ -968,6 +1070,8 @@ int main(void) {
     if (test_objects()) return 1;
     if (test_mirror()) return 1;
     if (test_showhide()) return 1;
+    if (test_pause_clock()) return 1;
+    if (test_object_attr()) return 1;
     if (test_timers_events()) return 1;
     if (test_sprite_move()) return 1;
     if (test_poll_timers()) return 1;

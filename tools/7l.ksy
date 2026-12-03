@@ -159,7 +159,8 @@ types:
       used by the 800x600 / 640x480 backgrounds. RESEXPANDBITMAP's driver
       (JUNGR01 fcn.00000c78) branches on it with `test byte [bx+9], 0x80`.
 
-      In the RLE form, stored row count is num_offsets - 1. The offset table is stored
+      In the RLE form num_offsets is also the row count: entry[0] is the start of the
+row-data area and the last row has no entry (it ends at its own 0x00). The table is stored
       in REVERSE row order: read backwards, offsets[num_offsets-1]
       equals the table size (2*num_offsets) = start of row 0's data
       relative to table start, and each earlier entry is the cumulative

@@ -13,10 +13,12 @@ in JUNGR01.DLL at file offset 0xBC0 (reached via RESEXPANDBITMAP): control
 0 = end of row (second consecutive 0 = end of sprite), c<=0x7F run of next
 byte, else literal run of (c XOR 0xFF) bytes with 0xFF escaping an explicit
 count byte; output advances by (dest_stride - width) per row.
-  count x u16    cumulative offset table, stored reversed: reading backwards,
-                 entry[count-1] == 2*count (table size) and each previous
-                 entry is the end offset of the next row, relative to table
-                 start. Stored row count = count - 1.
+  count x u16    row-start offset table, stored reversed: entry[count-1] ==
+                 2*count (table size) is the start of the row-data area and
+                 each earlier entry is the start of the next row, relative to
+                 table start. There are `count` rows: the last one has no
+                 table entry and is closed by its own 0x00, after which one
+                 more 0x00 ends the sprite.
   row data       RLE, one row per table span. Control bytes:
                    0x00       end of row
                    0x01..0x7F run: c copies of the next byte
@@ -38,7 +40,8 @@ run/literal decision rule. It is byte-exact on 99.13% of shipped rows.
 Sprites with flags `0x0000` are NOT uncompressed: the flag selects a codec,
 and the clear case is a scatter list of LZW records (tools/scatter7l.py).
 Those objects also count `count` differently -- it is the row count itself,
-with no offset table, where the RLE form stores rows+1.
+with no offset table, where the RLE form's count covers the rows plus
+its shared row-data start entry.
 
 Palette indices are offset by PALETTE_BASE: pixel value 10 is palette entry
 0. That is the Windows convention of reserving the first and last 10 system
@@ -114,18 +117,28 @@ def decode_sprite(stream):
         return None
     rows = []
     base = 20  # offsets are relative to table start = stream[20:]
+    # cnt table entries describe cnt rows: entry j is the START of row j, so
+    # rows 0..cnt-2 are bounded by the table and the LAST row has no entry --
+    # it is closed by its own 0x00 terminator, after which exactly one more
+    # 0x00 ends the sprite. (This used to decode cnt-1 rows, dropping a real
+    # bottom row; verified over all 11,478 shipped RLE sprites.)
     for j in range(cnt - 1):
         row = decode_row(stream[base + rev[j]:base + rev[j + 1]], w)
         if row is None:
             return None
         rows.append(row)
+    row = decode_row(stream[base + rev[cnt - 1]:], w)
+    if row is None:
+        return None
+    rows.append(row)
     return w, rows, meta
 
 
 def sprite_extent(stream):
     """Byte length of the sprite object at stream[0:], or 0 if unframeable.
-    The reversed offset table's last entry is the end of the last row; the
-    scatter-list form is bounded by its 0xE000 terminator instead."""
+    The offset table starts the LAST row but does not end it, so scan that row
+    to its 0x00 and add the sprite's single trailing 0x00; the scatter-list
+    form is bounded by its 0xE000 terminator instead."""
     if len(stream) < 20:
         return 0
     cnt, flags = struct.unpack_from("<HH", stream, 6)
@@ -136,7 +149,24 @@ def sprite_extent(stream):
             return 0
     if not (0 < cnt < 8192) or len(stream) < 20 + 2 * cnt:
         return 0
-    return 20 + max(struct.unpack_from("<%dH" % cnt, stream, 20))
+    start = 20 + struct.unpack_from("<H", stream, 20)[0]   # table[0] = last row
+    i = start
+    while i < len(stream):
+        c = stream[i]
+        if c == 0:                 # row terminator
+            return i + 2           # + the sprite's single trailing 0x00
+        if c < 0x80:               # run of c copies
+            i += 2
+        else:
+            n = 0xFF - c           # literal run (0xFF = explicit count)
+            if n == 0:
+                if i + 1 >= len(stream):
+                    return 0
+                n = stream[i + 1]
+                i += 2 + n
+            else:
+                i += 1 + n
+    return 0
 
 
 def encode_row(px):
@@ -211,14 +241,15 @@ def encode_sprite(rows, meta):
                             len(rows), 0x0000, hx, hy, meta["uid"], 0)
                 + encode_scatter(b"".join(bytes(r) for r in rows)))
     enc = [encode_row(r) for r in rows]
-    cnt = len(enc) + 1
+    cnt = len(enc)                  # one table entry per row (last row's start)
     rev = [2 * cnt]
-    for e in enc:
+    for e in enc[:-1]:
         rev.append(rev[-1] + len(e))
     return (struct.pack("<HHHHHhhHI", 0x0014, meta["w"], meta["b"], cnt,
                         0x8000, hx, hy, meta["uid"], 0)
             + struct.pack("<%dH" % cnt, *rev[::-1])
-            + b"".join(enc))
+            + b"".join(enc)
+            + b"\x00")             # end-of-sprite marker
 
 
 def write_png(path, w, rows, pal, scale=1):

@@ -31,13 +31,16 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 | 101 | create type-15 object by uid (RESGETTYPE gate), push handle |
 | 102 | destroy type-15 object (hide + dead) |
 | 105 | swap global `0x14E4`, push old |
-| 108, 109 | S_072 show/hide (uid or all) |
+| 108 | S_072 **hide** flag (`+0x5C`); operand 1 hides, uid 0 = all |
+| 109 | pause/resume the clock (0xE04A); resume shifts timer deadlines |
 | 110 | set bool global `0x5A57` = (arg >= 1) |
 | 112 | A_025 audio play (scene `builtin` override) |
 | 121 | fixed add: `{int,frac} += (a*10000 + b)` |
 | 122 | fixed mul: `{int,frac} *= (a*10000 + b)` |
 | 123 | fixed div: `{int,frac} /= (a*10000 + b)` |
 | 126 | distance(x1,y1,x2,y2) integer |
+| 131 | S_078: read the object scratch word `+0x3E` (type-15 gate) |
+| 132 | S_079: write the object scratch word `+0x3E` |
 | 127 | reflect(angle, normal) = (2*normal - angle) mod 3600 |
 | 128 | sqrt(x) integer |
 | 129 | get global `0x14E2` (current object) |
@@ -55,9 +58,16 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 
 String: 57 (strcmp, 22 call sites), 58 (stricmp), 99/100 (indexOf),
 116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 124 (COLLIDE),
-125 (binary op). Sprite/object wrappers: 107, 111, 114, 115, 131, 132, 134,
-138. Window/GDI/input: 27, 104, 120, 137. See the call-site census below
-before picking one — 10 of these are never called by shipped content.
+125 (binary op). Object field/collision: 134 (S_048), 138 (S_080).
+Sprite/object wrappers: 107, 111, 115. Window/GDI/input: 27, 104, 120, 137.
+See the call-site census below before picking one — 10 of these are never
+called by shipped content.
+
+Perid semantics for this cluster are in `descriptor_bank.md` (2026-12-03):
+107 is **not** a bank access -- it writes one of the 6 VK codes of an action
+chord (`DS:0x3C + slot*12`); 111 attaches a type-14 cursor object to the
+mouse; 114 is a lerp with **zero** call sites (dead code, skip it); 115 is
+the 10-argument S_075 wrapper; 134/138 need a per-pixel transparency test.
 
 ### Fixed-point 121/122/123 (decoded and ported 2026-12-03)
 
@@ -129,12 +139,13 @@ below the args), over the records the disassembler frames (0x4C/0x59/0x4D/
 
 (35 distinct ids; the other 79 of the 114 table entries were never called.)
 
-**Never called by a shipped script** (10 of the remaining 21 open ids):
+**Never called by a shipped script** (10 of the 19 remaining open ids):
 27, 58, 99, 100, 104, 114, 116, 117, 118, 125. The whole string cluster
 *except* 57 is dead code in the shipped content, so the runtime string
 table is only needed for `strcmp`; the rest can stay stubs with a documented
-divergence. The hot open ids are 107 (60), 131 (43), 111 (34), 132 (28),
-134 (27), and 124 (8) — all descriptor-bank dependent.
+divergence. Of the ones that are called, the hot ids are 107 (60, action key
+chords), 111 (34, cursor object), 134 (27) and 138 (8) (pixel hit/collision
+tests), 124 (8) and 115 (3).
 
 Method: `tools/builtin_usage.py` (`python3 tools/builtin_usage.py
 /path/to/JUNGLE/`), which walks the type-14 records like `parse7l.py dis`
@@ -173,7 +184,7 @@ bundle's segment byte applying to all entries.
 ### TODO — sprite/object wrappers (S_xxx JUNGS01)
 
 107 (helper `0x6246`), 111 (current-object getter/setter), 114 (S_074),
-115 (S_075), 131 (S_078), 132 (S_079), 134 (S_048), 138 (S_080).
+115 (S_075), 134 (S_048), 138 (S_080). *(131/132 ported 2026-12-03.)*
 
 ### TODO — window / GDI / input (low priority, mostly unused)
 

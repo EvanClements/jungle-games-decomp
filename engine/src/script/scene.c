@@ -202,7 +202,7 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
     size_t n = jg_runtime_object_count(rt);
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
-        if (!o->visible) continue;
+        if (!o->visible || o->hidden) continue;
 
         /* Type-5 path follow (JUNGS01 FUN_1000_1868 + FUN_1000_1810).
            Timer B (due_b / interval_b) advances one frame per fire. */
@@ -322,9 +322,7 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
 
     jg_sprite_hdr hdr;
     if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) return false;
-    /* RLE sprites store rows+1 in `count` (the offset-table entry count);
-       scatter sprites store the row count directly. */
-    int rows = (hdr.flags == 0x8000) ? (int)hdr.count - 1 : (int)hdr.count;
+    int rows = (int)jg_sprite_rows(&hdr);
     size_t want = (size_t)hdr.stride * (size_t)rows;
     uint8_t *px = malloc(want ? want : 1);
     if (!px) return false;
@@ -333,15 +331,16 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
         return false;
     }
 
-    int dx = x - hdr.hot_x;
-    int dy = y - hdr.hot_y;
+    int16_t box[4];
+    jg_sprite_box(&hdr, x, y, mirror, false, box);
+    int dx = box[0], dy = box[1];
     jg_blit_indexed(frame, w, h, pitch, dx, dy,
                     px, hdr.stride, hdr.width, rows, mirror);
     if (rect) {
-        rect[0] = (int16_t)dx;
-        rect[1] = (int16_t)dy;
-        rect[2] = (int16_t)(dx + hdr.width);
-        rect[3] = (int16_t)(dy + rows);
+        rect[0] = box[0];
+        rect[1] = box[1];
+        rect[2] = box[2];
+        rect[3] = box[3];
     }
     free(px);
     return true;
@@ -375,18 +374,14 @@ static bool resolve_sprite(const jg_scene *s, const jg_object *o,
     if (jg_container_resource(&s->container, *sprite_index, &res, &e) != JG_OK)
         return false;
     if (jg_sprite_parse_header(&res, hdr, &e) != JG_OK) return false;
-    *rows = (hdr->flags == 0x8000) ? (int)hdr->count - 1 : (int)hdr->count;
+    *rows = (int)jg_sprite_rows(hdr);
     return true;
 }
 
 static void sprite_rect(const jg_object *o, const jg_sprite_hdr *hdr,
                         int rows, int16_t rect[4]) {
-    int16_t dx = (int16_t)(o->x - hdr->hot_x);
-    int16_t dy = (int16_t)(o->y - hdr->hot_y);
-    rect[0] = dx;
-    rect[1] = dy;
-    rect[2] = (int16_t)(dx + hdr->width);
-    rect[3] = (int16_t)(dy + rows);
+    (void)rows;                      /* rows == hdr->count for both codecs */
+    jg_sprite_box(hdr, o->x, o->y, o->mirror, o->flip_v, rect);
 }
 
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
@@ -397,7 +392,7 @@ size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
 
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
-        if (!o->visible) continue;
+        if (!o->visible || o->hidden) continue;
         size_t sprite_index;
         jg_sprite_hdr hdr;
         int rows;
@@ -438,7 +433,7 @@ size_t jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
         dirty_rect prev = { o->pr_left, o->pr_top, o->pr_right, o->pr_bottom };
-        if (!o->visible) {
+        if (!o->visible || o->hidden) {
             if (prev.r > prev.l && prev.b > prev.t && ndirty < DIRTY_MAX)
                 dirty[ndirty++] = prev;
             o->pr_left = o->pr_top = o->pr_right = o->pr_bottom = 0;
@@ -484,7 +479,7 @@ size_t jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
     size_t drawn = 0;
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
-        if (!o->visible) continue;
+        if (!o->visible || o->hidden) continue;
         dirty_rect cur = { o->r_left, o->r_top, o->r_right, o->r_bottom };
         bool hit = false;
         for (size_t d = 0; d < ndirty; d++)

@@ -354,3 +354,130 @@ F1-F3, F11, ...). `val` is handle-encoded (`script_idx = (val + 0x7531) &
 effort; the exact C/D semantics are still open). `jg_scene_dispatch_key`
 resolves the bound handler and runs it; verified on JUNGBUGD (F2 fires its
 handler, script-call count 57 -> 61).
+
+---
+
+# Corrections and additions (2026-12-03)
+
+Re-derived with Ghidra headless on copies of the analysed projects
+(`JUNGS01.DLL` at `1000:xxxx`; file offset = `addr + 0x850`). Everything
+below is instruction-level unless marked `[INF]`.
+
+## 1. Export ordinals are off by one
+
+`S_NNN` = NE entry-table ordinal **NNN+1** (ordinal 1 is `WEP` at
+`1000:3e6e`). `findings/dll_export_notes.csv` stores `N`, so e.g.
+`S_079` is ordinal 80 at `1000:6a08`. This matters when resolving imports
+by ordinal.
+
+## 2. Argument order in the "Decompiled bodies" block above is reversed
+
+These exports are `__far __pascal` (`RETF n`, callee pops) with arguments
+pushed **left to right**, so Ghidra's `param_1..param_N` are in reverse
+source order. Correct forms:
+
+- `S_033(obj, right, bottom)`, `S_035(obj, x, y)`, `S_050(obj, x, y)`
+- `S_034(obj, u16)`, `S_004(obj, u8)`, `S_046(obj, bool)`, `S_078(obj)`,
+  `S_079(obj, value)`, `S_063(obj)`
+- `S_060(obj, far u16 *out4)` / `S_054(obj, far u16 *out2)` — the "middle
+  `u16 u`" is the segment half of the far out-pointer, not an argument
+- `S_036(obj, long interval)`, `S_041(obj, long interval)`,
+  `S_040(obj, long due, u16 at450)`
+- `S_051(obj, dx, dy, ctx)`
+- `S_072(ctx, obj, hide)` — `hide != 0` HIDES (`+0x5C = 1` makes the
+  per-frame loop skip the object). **Builtin 108 passes its operand
+  straight through**, so `108(uid, 1)` hides. The engine had this inverted
+  until 2026-12-03.
+- `S_080(ctx, obj, x, y)`; `S_048(A, B, forceA, forceB, sameGroup)`
+
+## 3. Struct-table corrections
+
+- `+0x2E` is a **near pointer** to the sub-part array (count at `+0x4C`),
+  not an inline array. S_080 does `MOV DI,[SI+0x2E]` then `DI += 0xC`.
+- `+0x28 / +0x2A` is the **far pointer to the object's current sprite**
+  (offset/segment) and is what the pixel routines read. S_043 only tests it.
+- `+0x3A` / `+0x3B` are the **flip-x / flip-y bytes**; both the pixel
+  readers and the placement routine test them. `obj+0x5A` (S_004) is a
+  different flag.
+- `+0x38` is the collision/z-order **group**; S_044 and S_048 only *read*
+  it, no studied export writes it.
+- Additions (all confirmed): `+0x24/+0x26` dword "shown at" timestamp
+  (`FUN_1000_60f0`), `+0x3E` script scratch word (only S_078/S_079),
+  `+0x4F` committed byte, `+0x51` redraw request, `+0x52` on-screen flag,
+  `+0x56` drawn-at-least-once, `+0x57` dirty/erase-pending, `+0x5B`
+  participates-in-frame-loop, `+0x5C` **hidden**, `+0x5D` hit-test while
+  status 0, `+0x5E` rect-only hit test, `+0x58` timer-A enable.
+- S_043 is a **frame setter** `S_043(ctx, obj, frame, redraw)` (also used
+  as the type-17 per-frame behaviour with `frame = *(u16*)(behavior+2)`),
+  not a behaviour body: `+0x40` frame count, `+0x44` current frame,
+  `+0x46` pending frame.
+- S_048 is a **collision query**: `FUN_1000_2306` writes no pixels, it
+  returns 1 as soon as both sprites have a non-zero palette index at the
+  same spot over their intersect rect. The screen-compositing pair is
+  `0x1956` (masked) / `0x2848` (plain).
+- S_049 (arm animation clock) has **no caller at all** — dormant export.
+
+## 4. Sprite placement formula (verified, `1000:61de`)
+
+```
+left   = x + (flip_x ? -hot_x : +hot_x) - (width  - 1) / 2
+top    = y + (flip_y ? -hot_y : +hot_y) - (count  - 1) / 2
+right  = left + width
+bottom = top  + count
+```
+
+`(dim - 1) / 2` is arithmetic-shift floor division. The object anchor is
+the **sprite centre** displaced by the hot spot; the engine used
+`x - hot_x` (top-left semantics) until 2026-12-03.
+
+Open: where a *bound* type-1 object's anchor (`obj+0x00/+0x02`) is
+initialised. Type-1 instantiation (`FUN_1008_59d2`) only loads the payload
+into the bank; the engine's binding path leaves x,y at 0, which puts
+JUNGMAIN's title sprite off screen under the corrected formula. The old
+formula hid that gap. Needs the descriptor/ctor decode.
+
+## 5. Sprite row count (verified, all 11,478 RLE sprites)
+
+`header+6` is the **display height and the offset-table entry count**: the
+table has `count` entries, entry j = start of row j (entry[0] = `2*count`),
+so rows `0..count-2` are table-bounded and the **last row has no entry** —
+it ends at its own `0x00`, followed by exactly one more `0x00`. Verified:
+`20 + 2*count + table[0]` is always the last row's start, that row decodes
+to exactly `width` pixels, and the chunk ends with one `0x00`
+(11,478/11,478). The engine and `tools/render7l.py` decoded `count-1` rows
+and dropped a real bottom row of every sprite until 2026-12-03.
+
+Scatter-form sprites (`flags 0x0000`) store the row count directly, as
+already documented.
+
+## 6. Composite (multi-part) objects are runtime-only
+
+There is **no on-disk sub-part table**: every type-1 resource tiles exactly
+(`20 + 2*count + rows + 1`), free space is zero in all 11,506 chunks, and
+`+0x10..+0x13` is zero in all of them. The sub-part array is built at
+runtime from a **script argument list of uids**:
+
+- Producer: `1000:0d3c`, the per-frame function of **behaviour type 2**,
+  reached from builtins 90/91 -> `S_067/S_069` -> `0x57D6` case 2. The
+  type-2 constructor (`1000:53dc`) takes `(flag, argc, far params, obj)`
+  where `params[0] = 2`, then n uid handles, then an interval handle, with
+  `n = argc - 3` in **[2,4]**; it allocates `malloc(0x30)` = **4 entries of
+  12 bytes**.
+- Entry layout: `{u16 sprite_ofs, u16 sprite_seg, i16 left, i16 top,
+  i16 right, i16 bottom}` — a far pointer to an *expanded bitmap* plus the
+  part's absolute box; box = the placement formula above per part.
+- Draw: `1000:0c48` (file `0x1498`), entries in ascending index order,
+  clipped to the dirty rect, colorkey 0, masked blitter when the object is
+  not the primary one; no per-part mirror/flags (the object's `+0x3A`
+  applies to every part). The union of the part boxes becomes the object
+  rect.
+- 28 of 543 shipped builtin-90/91 sites pass type 2 (mostly JUNGPINB).
+
+Earlier note "0x1498 is not a function, it is the copy loop inside 0x1421"
+compared a *file offset* against *segment* offsets; the composite renderer
+does exist at segment `1000:0c48`.
+
+Related: type 10 (`{u16 uid, i16 dx, i16 dy}`, 6 bytes) is a uid->offset
+bank with every uid resolving to a type-1 sprite, but it is **not** read by
+the draw path — nearest thing in the files to a part-placement table, still
+uninvestigated.
