@@ -4,12 +4,25 @@ Working checklist for the Jungle Games reverse-engineering effort.
 Companion to PROJECT.md (which holds the detailed findings); this file is
 the quick status board. Dates are completion dates.
 
+**Reconciled 2026-12-03 against `da90c3f` (branch `dev`, working tree clean,
+CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
+(13/13 containers match the `dis --trace` goldens).
+
+| Area | State |
+|---|---|
+| 7L container/sprite/audio formats | solved; converters round-trip |
+| Script VM (records + RPN + uid store + timers/events) | running |
+| Builtin library | **90/114 accounted** (27 ported + 63 verified return-0 stubs); **24 open** |
+| Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode done |
+| Effects (audio mixer, composite sprites, mouse/joystick dispatch) | open |
+| Side-by-side verification vs original | not started |
+
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
 > DB tables it names, and produce a per-item plan (steps + verification)
 > before coding. Do not attempt multiple sections in one session.
 
-## Done
+## Done — analysis (formats, script system, builtins)
 
 ### Provenance & tooling
 - [x] Toolchain identified: MS VC++ 1.0 Pro, LINK 5.50, medium/large model;
@@ -51,6 +64,31 @@ the quick status board. Dates are completion dates.
       `dll_export_notes` (sprite object system + audio channels);
       hot builtins mapped end-to-end (108 = show/hide, 112 = play, …)
 
+### Builtin library (2026-12-02 → 12-03)
+- [x] Calling convention decoded (`findings/builtin_port_status.md`): value
+      stack `DS:0x070E`, index `DS:0x40AC`; args popped right-to-left so
+      `args[0]` is the *leftmost*; result in `AX` (sign-extended) written to
+      the freed slot; type-15 object refs are handles (`uid + 0x7531`).
+- [x] 27/114 builtins ported and 63 confirmed return-only stubs = **90/114
+      accounted**. Ported: 46, 47, 49, 65, 66, 68, 90, 91, 95, 98, 101, 102,
+      105, 108, 109, 110, 112, 126, 127, 128, 129, 130, 133, 135, 136, 139,
+      140. 24 remain — see `## Next steps`.
+- [x] Math/trig cluster closed: angles are **degrees × 10** (circle = 3600),
+      cos/sin return **fixed-point × 10000**; JUNGU01 ordinals named
+      (COSINE=20, GETANGLE=21, GETQUADRANT=22, SINE=24, COLLIDE=36,
+      DISTANCE=37, REFLECTANGLE=38, SQUAREROOT=39; x87 FSQRT/FPATAN + cosine
+      table at seg1 `0x7C10`). libm is linked for the geometry builtins.
+- [x] String handle resolver decoded (JUNGLE.EXE seg2 `0xe9c0`): 0 = null,
+      bit 15 = resource string, else `index = (handle & 0x7fff) - 1` into
+      128-byte slots of a 24-byte-entry descriptor block at
+      `[0x10A0]:[0x10A2]`. Port still needs a runtime string table plus its
+      populator.
+- [x] 124 (COLLIDE) decoded end-to-end — a two-body collision response over
+      four DS object-field pointers. **Port pending**; needs the DS addresses
+      the scripts pass and the `0x1726` fixed-point multiply.
+- [x] Toolchain/repo hygiene: GPL-3.0-or-later, linux/amd64 devcontainer,
+      MSVC `/W4 /WX` cleanups, libm link, build docs.
+
 ### Script layer — loose ends (all 2026-07-17)
 - [x] All 114 builtin ids covered in `stream_builtins` (63 = return-only
       stubs): 99/100 = indexOf, 116/117 = get/setchar, 57/58 = str(i)cmp,
@@ -65,7 +103,10 @@ the quick status board. Dates are completion dates.
       now have `stream_tag_ops` rows. Bonus: tag 0x26 = IF-compare on two
       uid vars (handler 0xA45C), now followed by `dis`
 
-## Next steps
+## Done — engine libraries, content pipeline, rewrite
+
+Detailed history below. Open work is in the `## Next steps` section at the
+end of this file.
 
 ### Engine libraries (feeds the rewrite directly)
 - [x] Sprite object struct: settled +0x08/+0x0C/+0x10/+0x14/+0x44C
@@ -289,8 +330,12 @@ the quick status board. Dates are completion dates.
       0x43 C, 0x31/0x32 1/2, 0xBC/0xBE ,/., 0xBF /, plus mouse 1/2/4 and
       joystick codes). SDL key events are now mapped to VK and fed into the
       runtime, and the player main loop polls input + ticks timers + renders
-      each frame. Still open: the event-table (0x4ADB) reader, real sprite
-      positions, descriptor banks, and the audio mixer. Type-7 IMA/DVI ADPCM
+      each frame. Sprite positions are wired since: tag 0x24/0x3F move
+      (relative vs absolute) and blits are now hot-spot aligned, plus tag
+      0x19 mirror. Still open: the 24 builtins above, the event-table (0x4ADB)
+      reader (mouse/joystick slots are populated but never dispatched),
+      descriptor banks / composite sub-part blits, and the audio mixer
+      (single-resource playback only). Type-7 IMA/DVI ADPCM
       decoder landed in engine/src/res/audio.c (byte-exact vs audio7l.py;
       verified on JUNGBUGD res 203, 136,960 B PCM). SDL audio playback device
       landed (plat_audio_init/play/quit via SDL_OpenAudioDeviceStream; smoke
@@ -318,3 +363,100 @@ the quick status board. Dates are completion dates.
       **Re-run `3_review.py --export-findings findings/` at the end of any
       session that adds rows to those tables**, or the new work stays
       trapped in the untracked DB again.
+
+## Next steps
+
+Open work, priority order. Each item names the evidence it needs and how to
+verify it; nothing here has started unless it says so.
+
+### P0 — Finish the builtin library (24 of 114 left)
+Per-id status: `findings/builtin_port_status.md`. Cheapest first:
+
+- [ ] **Fixed-point cluster 121/122/123** (add/mul/div x10000). Wrapper arg
+      layout for 123 is decoded; only the shared tail `0x15ff` (split the
+      quotient back into `{int, frac}` by `/10000` and `%10000`) is missing.
+      Self-contained — good first item.
+- [ ] **String cluster 57 (strcmp), 58 (stricmp), 99/100 (indexOf),
+      116 (getchar), 117 (setchar), 118 (strcpy).** Resolver is decoded
+      (above); needs (a) a runtime string table exposed through
+      `jg_runtime_ops`, (b) whoever populates it (a startup tag or a
+      container resource — not yet found). Ops themselves are plain C.
+- [ ] **124 COLLIDE port.** Needs the DS object-field addresses the scripts
+      pass as `ptrA..ptrD` plus the `0x1726` fixed-point multiply.
+- [ ] **Descriptor wrappers 107, 111, 114, 115, 131, 132, 134, 138**
+      (S_074/075/078/079/048/080 …, `HandleToDescr`). Blocked on P2.
+- [ ] **125 (binary/compose).** Resolves arg0 to a type-1 object, arg1 to a
+      type-1/16 resource, then runs sprite composition. Blocked on P2.
+- [ ] **Low-value four: 27 (debug out), 104 (print), 120 (S_076 window),
+      137 (input-device select).** Barely used by shipped scripts — either
+      port from the decompiled bodies or stub with a documented divergence.
+
+Verify per id with a unit test in `engine/tests/test_runtime.c` using
+hand-computed values, and update `findings/builtin_port_status.md` in the
+same commit (it is committed, unlike the DB).
+
+### P1 — Audio mixer
+Today: one decoded resource at a time through a single SDL stream
+(`plat_audio_play`), no channels, no priority, no stop/rewind, 16-bit only
+at the output stage. Decode side is done and byte-exact.
+
+- [ ] `jg_audio` mixer: N channels summed into one 22050 Hz/mono/16-bit
+      output; 8- and 16-bit source widths (JUNGA01 handles exactly those two).
+- [ ] Priority gating: `hdr+8` -> `chan+0x72` -> `device+0x40`, gate
+      `device+0x40 <= chan+0x72`, negatives (-1, -5) = always yield.
+- [ ] Wire A_011 (14-byte callback descriptor constructor), A_025 play,
+      stop/rewind, and rewind-resets-`chan+0x5C` behavior.
+- [ ] Verify against DOSBox captures (screen/audio capture hooks are available
+      in this environment) rather than by ear.
+
+### P2 — Sprite descriptor banks + composite objects
+- [ ] Descriptor-bank model: the DS tables tag 0x3B/0x3C populate, and the
+      24-byte string-descriptor layout shares this machinery.
+- [ ] Composite objects: `obj+0x2E` = 12-byte sub-part array, `obj+0x4C` =
+      count; blit `0x2306` args are decoded but the engine still blits only
+      the top-level sprite.
+- [ ] Unblocks 125 / 107 / 111 / the S_07x wrappers.
+
+### P3 — Event-table reader and the rest of the input path
+- [ ] `0x4ADB` reader: the polling side that turns hardware state into the
+      4-slot event entries. Key down/up works (SDL -> VK -> 0x0C table);
+      mouse buttons (1/2/4) and joystick slots are stored but never dispatched.
+- [ ] Mouse cursor/hot-spot semantics for the 0x0C mouse slots.
+
+### P4 — Side-by-side verification harness (biggest unknown)
+No test currently compares the rewrite against the original binary, which is
+the whole correctness criterion under the behavioral decision.
+
+- [ ] Pick the oracle: DOSBox-X + Win3.1 vs 86Box, driven headlessly; capture
+      screen/audio and replay scripted input.
+- [ ] Per-frame diff on **palette indices**, not RGB (palette fades remap
+      indices).
+- [ ] Start with JUNGBUGD, which already enters its game loop and spins.
+- [ ] Expected divergences (documented list) kept in the repo so drift is
+      visible.
+
+### P5 — Milestone: JUNGMAIN.BIN to the main menu
+- [ ] Export assets with `tools/assets7l.py export`, load them through the
+      converted manifest, and present the menu screen with real hot spots.
+- [ ] Menu hover/click handlers firing (needs P3 mouse slots).
+- [ ] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
+      Pinball, Slingshooter; then intro/credits/options/score screens.
+
+### Loose analysis ends (low priority; nothing depends on them)
+- [ ] Type-1 sprite header field B meaning.
+- [ ] Media types 2/4/8 have no converter and no round-trip test.
+- [ ] Semantics (not framing) of the 17 type-13 record kinds.
+- [ ] `S_017` (2964) real role; how clip helper `0x2f1e` flags reach the RLE
+      loop; the unresolved allocator call inside `0x3d5e`.
+- [ ] Which resource type (if any) carries MIDI (JUNGA01 has `midiOut*`).
+- [ ] Phase 1 leftover: name the ordinal-only S_/A_/U_ export surface from
+      relocation/call-site data.
+
+### Conventions
+- Run the suite with `JUNGLE_DATA=/path/to/originals`; corpus tests self-skip
+  (77) otherwise, so a green CI run alone does **not** prove corpus parity.
+- Re-run `tools/roundtrip7l.py` after touching any converter (sprite leg is
+  fast, audio leg ~37 min).
+- New findings rows -> `python3 3_review.py --export-findings findings/`.
+- Keep copyrighted binaries/assets out of the repo; the player only ever
+  reads user-supplied originals.
