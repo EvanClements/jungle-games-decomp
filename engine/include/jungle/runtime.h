@@ -20,10 +20,14 @@
 
 typedef struct jg_runtime jg_runtime;
 
-/* v1 object model: what tag 0x3B/0x3C (bind) and 0x02/0x03 (create/destroy)
-   maintain. A real sprite/audio object system will grow out of this; for now
-   it records the uid -> resource binding and liveness so scripts can be
-   stepped and observed. */
+/* Object table. Objects are created by tag 0x02 {tag, uid} and tag 0x05
+   {tag, obj_uid, behaviour_uid, flags} -- NOT by tag 0x3B/0x3C, which is WIN.INI
+   profile slot load/save (JUNGLE.EXE FUN_1008_aa68; verified 2026-12-03). A
+   script word naming a resource resolves through the uid rule to its handle,
+   which IS the resource index: literal uid = index + 0x8ACF, and
+   jg_runtime_var_get() performs the resolve. Only type 15 has a real create
+   case; type-1 resources are animation frames of a type-15, never objects.
+   See findings/descriptor_bank.md. */
 typedef struct {
     uint16_t uid;
     uint16_t res1;      /* resource index (0x8000 flag cleared) */
@@ -74,6 +78,7 @@ typedef struct {
        two hit-test overrides S_080 (builtin 138) honours. */
     uint16_t attr3e;        /* +0x3E */
     uint16_t group;         /* +0x38 collision / z-order domain */
+    uint16_t behaviour_res; /* type-13 behaviour resource bound by tag 0x05 */
     bool     hidden;        /* +0x5C: 1 = hidden */
     bool     hit_when_hidden; /* +0x5D: hit-test even when status is 0 */
     bool     hit_rect_only;   /* +0x5E: always hit inside the rect */
@@ -101,9 +106,10 @@ typedef struct {
     void (*call_script)(void *ctx, uint16_t fn, const int32_t *args,
                         uint16_t argc);
 
-    /* Resolve a uid to its container resource type (builtins 95/101/102 need
-       RESGETTYPE). Returns the resource type, or -1 if uid is unmapped. May
-       be NULL (then those builtins conservatively fail). */
+    /* Resolve a script uid word to its container resource type: the tags
+       0x02/0x05 creation path and builtins 95/101/102 all need RESGETTYPE.
+       The scene implements it as resolve(word) -> container index -> type.
+       Returns -1 when unmapped or when NULL (creation then does nothing). */
     int16_t (*res_type)(void *ctx, uint16_t uid);
 
     void *ctx;
@@ -163,6 +169,15 @@ bool              jg_runtime_paused(const jg_runtime *rt);
 /* RT_035 equivalent: resolve uid to its type-15 behavior object and arm both
    object timers -- S_041(interval_b) then S_036(interval_a) -- at `now_ms`.
    Returns the object, or NULL if no such object exists. */
+/* Create (or fetch) the object whose handle is `handle` (a resource index) and
+   bind the sprite/script resource `res_index` of type `res_type` to it. This
+   is the primitive tags 0x02/0x05 use (with res_index == handle, type 15) and
+   what tests use to attach an arbitrary resource. Returns NULL when the table
+   is full. */
+jg_object         *jg_runtime_object_create(jg_runtime *rt, uint16_t handle,
+                                            uint16_t res_index,
+                                            int16_t res_type);
+
 jg_object         *jg_runtime_arm_timers(jg_runtime *rt, uint16_t uid,
                                           uint16_t interval_a, uint16_t interval_b,
                                           uint32_t now_ms);

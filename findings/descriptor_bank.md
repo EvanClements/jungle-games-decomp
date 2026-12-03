@@ -248,3 +248,39 @@ the earlier "anchor init" puzzle was an artefact of the wrong object model.
 1008:a312  tag 0x05 handler    1008:5a66  type-10 hot override
 1008:9a2c  tag 0x3F            1008:9444  tag 0x24
 ```
+
+## 7. Ported into the engine (2026-12-03)
+
+`engine/src/script/runtime.c` now implements the model above:
+
+- **`jg_runtime_object_create(rt, handle, res_index, res_type)`** — the object
+  table is keyed by **handle = resource index**; `uid = handle − 0x7531`
+  (≡ `handle + 0x8ACF`). Objects start `alive`, `visible`, position `(0,0)`,
+  zero rect, exactly like the zeroed `LocalAlloc` in the original.
+- **tag 0x02** `{tag, uid}` → `object_create_from_word()`: `res_type(word)` via
+  the scene's container lookup, `resolve(word)` for the handle, create only
+  when the type is 15 (type 1's dispatcher slot is dead code).
+- **tag 0x05** `{tag, obj_uid, behaviour_uid, flags}` → creates the type-15
+  object and records `behaviour_res` (the type-13 resource) and the flags
+  byte. The type-13 payload is not executed yet (open item).
+- **tag 0x03** destroys through `resolve()`; **tags 0x24/0x3F** resolve the
+  object and both coordinates, and force-instantiate the object when the move
+  is its first reference (the original's `1008:9a2c → 669c(15,uid)`).
+- **tag 0x3B/0x3C** are profile slot load/save: they no longer create objects
+  and leave the slot at its script-set value (documented divergence — the
+  shipped data always presets the slot with a preceding `0x4C` statement).
+- `resolve_sprite()` was already frame-aware for `res1_type == 15`, so a
+  created object renders its type-15 animation frames.
+
+Measured effect on the shipped containers (first frame, 640×480):
+
+| scene | objects before → after | painted pixels before → after |
+|---|---|---|
+| JUNGMAIN | 6 → 50 | 0 → 31,460 |
+| JUNGHIPP | 14 → 17 | 515 → 56,909 |
+| JUNGSHOT | 11 → 37 | 515 → 82,750 |
+| JUNGBUGD | 12 → 22 | 77,361 → 31,646 |
+
+Tests: `test_objects`, `test_create_and_bind`, `test_profile_ops` (runtime) and
+`test_created_objects` (corpus — asserts JUNGMAIN's `05 00 16 8B 17 8B 00 00`
+record produces handle 0x47 bound to type-15 resource 71 with behaviour 72).

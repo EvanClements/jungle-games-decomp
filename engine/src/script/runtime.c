@@ -71,30 +71,24 @@ int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid) {
 
 /* ---- object table ---------------------------------------------------- */
 
-static void jg_runtime_bind(jg_runtime *rt, uint16_t uid, uint16_t res1,
-                            uint16_t res2, uint8_t flags) {
-    jg_object *o = NULL;
-    for (size_t i = 0; i < rt->object_count; i++) {
-        if (rt->objects[i].uid == uid) { o = &rt->objects[i]; break; }
-    }
+static jg_object *object_by_handle(jg_runtime *rt, uint16_t handle);
+
+jg_object *jg_runtime_object_create(jg_runtime *rt, uint16_t handle,
+                                        uint16_t res_index, int16_t res_type) {
+    jg_object *o = object_by_handle(rt, handle);
     if (!o) {
-        if (rt->object_count >= MAX_OBJECTS) return;
+        if (rt->object_count >= MAX_OBJECTS) return NULL;
         o = &rt->objects[rt->object_count++];
+        memset(o, 0, sizeof *o);
     }
-    o->uid = uid;
-    o->res1 = res1;
-    o->handle = res1;
-    o->res2 = res2;
-    o->res1_type = -1;
-    o->x = 0;
-    o->y = 0;
-    o->flags = flags;
-    o->alive = false;
+    o->uid = (uint16_t)(handle - 0x7531);   /* script-visible uid literal */
+    o->handle = handle;
+    o->res1 = res_index;
+    o->res1_type = res_type;
+    o->alive = true;
     o->visible = true;
     o->visual_dirty = true;
-    /* v1: the object handle is the resource index; a real sprite/audio object
-       system will replace this with a proper handle allocation. */
-    jg_runtime_var_set(rt, uid, (int16_t)res1);
+    return o;
 }
 
 static jg_object *object_by_handle(jg_runtime *rt, uint16_t handle) {
@@ -111,16 +105,9 @@ static jg_object *object_find_or_create_behavior(jg_runtime *rt,
                                                  uint16_t handle) {
     jg_object *o = object_by_handle(rt, handle);
     if (o) return o;
-    if (rt->object_count >= MAX_OBJECTS) return NULL;
-    o = &rt->objects[rt->object_count++];
-    memset(o, 0, sizeof *o);
-    o->uid = (uint16_t)(handle - 0x7531);
-    o->handle = handle;
-    o->res1 = (uint16_t)jg_runtime_var_get(rt, o->uid); /* type-15 resource index */
-    o->res1_type = 15;
-    o->visible = true;
-    o->visual_dirty = true;
-    return o;
+    /* The handle is the type-15 resource index; binding that resource lets
+       resolve_sprite walk its frame list. */
+    return jg_runtime_object_create(rt, handle, handle, 15);
 }
 
 static jg_object *object_by_uid(jg_runtime *rt, uint16_t uid) {
@@ -158,10 +145,26 @@ jg_object *jg_runtime_arm_timers(jg_runtime *rt, uint16_t uid,
     return o;
 }
 
-static void jg_runtime_set_alive(jg_runtime *rt, uint16_t uid, bool alive) {
-    for (size_t i = 0; i < rt->object_count; i++) {
-        if (rt->objects[i].uid == uid) { rt->objects[i].alive = alive; return; }
-    }
+/* Resolve a script word to its handle (resource index), mirroring the VM's
+   resolve(): <0x13FE static slot, 0x13FE..0x159E frame local, else word+0x7531.
+   jg_runtime_var_get implements exactly that. */
+static uint16_t resolve_word(jg_runtime *rt, uint16_t word) {
+    return (uint16_t)jg_runtime_var_get(rt, word);
+}
+
+static jg_object *object_by_arg(jg_runtime *rt, uint16_t word) {
+    return object_by_handle(rt, resolve_word(rt, word));
+}
+
+/* Tag 0x02 / 0x05 creation: resolve the word, ask the container for the
+   resource type, and only type 15 has a real create case (the type-1 slot in
+   the dispatcher is leftover DOS-stub code). The handle is the resource
+   index, so the object binds to that resource directly. */
+static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
+    int16_t type = rt->ops.res_type ? rt->ops.res_type(rt->ops.ctx, word) : -1;
+    uint16_t handle = resolve_word(rt, word);
+    if (type != 15) return NULL;
+    return jg_runtime_object_create(rt, handle, handle, 15);
 }
 
 size_t jg_runtime_object_count(const jg_runtime *rt) { return rt->object_count; }
@@ -766,24 +769,47 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
         if (tag == 0x2C) break;                          /* END */
         if (tag == 0x00) break;                          /* end-of-block (v1) */
 
-        if (tag == 0x3B || tag == 0x3C) {                 /* bind-res: 10 bytes */
+        if (tag == 0x3B || tag == 0x3C) {   /* profile slot load/save: 10 bytes */
             if (pos + 10 > len)
-                return fail(e, "script: bind truncated at %zu", pos);
-            uint16_t uid  = rd16(buf, pos + 2);
-            uint16_t res1 = rd16(buf, pos + 4) & 0x7FFF;
-            uint16_t res2 = rd16(buf, pos + 6) & 0x7FFF;
-            uint8_t  flags = buf[pos + 8];
-            jg_runtime_bind(rt, uid, res1, res2, flags);
+                return fail(e, "script: profile op truncated at %zu", pos);
+            /* 0x3B = slot <- atoi(GetPrivateProfileString(key,file)); 0x3C =
+               WritePrivateProfileString(key, itoa(slot)). Record layout is
+               {tag, slot, key-string, file-string, cipher, kind}; it never
+               touches the object table (JUNGLE.EXE FUN_1008_aa68). With no
+               profile store the slot keeps its script-set value -- the shipped
+               data always presets it with a preceding 0x4C statement. */
             if (rt->ops.effect)
                 rt->ops.effect(rt->ops.ctx, tag, buf + pos, 10);
             pos += 10;
             continue;
         }
+        if (tag == 0x05) {                 /* create + bind behaviour: 8 bytes */
+            if (pos + 8 > len)
+                return fail(e, "script: create/bind truncated at %zu", pos);
+            jg_object *o = object_create_from_word(rt, rd16(buf, pos + 2));
+            if (o) {
+                o->behaviour_res = resolve_word(rt, rd16(buf, pos + 4));
+                o->flags = buf[pos + 6];
+            }
+            if (rt->ops.effect)
+                rt->ops.effect(rt->ops.ctx, tag, buf + pos, 8);
+            pos += 8;
+            continue;
+        }
         if (tag == 0x02 || tag == 0x03) {                 /* create/destroy: 4 bytes */
             if (pos + 4 > len)
                 return fail(e, "script: create/destroy truncated at %zu", pos);
-            uint16_t uid = rd16(buf, pos + 2);
-            jg_runtime_set_alive(rt, uid, tag == 0x02);
+            uint16_t word = rd16(buf, pos + 2);
+            if (tag == 0x02) {
+                object_create_from_word(rt, word);
+            } else {
+                jg_object *o = object_by_arg(rt, word);
+                if (o) {
+                    o->alive = false;
+                    o->visible = false;
+                    o->visual_dirty = true;
+                }
+            }
             if (rt->ops.effect)
                 rt->ops.effect(rt->ops.ctx, tag, buf + pos, 4);
             pos += 4;
@@ -792,13 +818,13 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
         if (tag == 0x24 || tag == 0x3F) {                 /* sprite move: 8 bytes */
             if (pos + 8 > len)
                 return fail(e, "script: sprite move truncated at %zu", pos);
-            int32_t handle = jg_runtime_var_get(rt, rd16(buf, pos + 2));
+            uint16_t word = rd16(buf, pos + 2);
             int32_t x = jg_runtime_var_get(rt, rd16(buf, pos + 4));
             int32_t y = jg_runtime_var_get(rt, rd16(buf, pos + 6));
-            jg_object *obj = NULL;
-            for (size_t i = 0; i < rt->object_count; i++) {
-                if (rt->objects[i].res1 == (uint16_t)handle) { obj = &rt->objects[i]; break; }
-            }
+            /* A move record can be an object's first reference: the original
+               force-instantiates it (JUNGLE.EXE 1008:9a2c -> 669c(15, uid)). */
+            jg_object *obj = object_by_arg(rt, word);
+            if (!obj) obj = object_create_from_word(rt, word);
             if (obj) {
                 if (tag == 0x24) { obj->x += (int16_t)x; obj->y += (int16_t)y; } /* relative */
                 else             { obj->x  = (int16_t)x; obj->y  = (int16_t)y; } /* absolute */
@@ -810,8 +836,7 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
         if (tag == 0x19) {                                /* S_004: mirror (6 bytes) */
             if (pos + 6 > len)
                 return fail(e, "script: mirror truncated at %zu", pos);
-            int32_t handle = jg_runtime_var_get(rt, rd16(buf, pos + 2));
-            jg_object *obj = object_by_handle(rt, (uint16_t)handle);
+            jg_object *obj = object_by_arg(rt, rd16(buf, pos + 2));
             if (obj) {
                 obj->mirror = (buf[pos + 4] != 0);
                 obj->visual_dirty = true;

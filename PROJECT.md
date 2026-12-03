@@ -2094,9 +2094,13 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       hide-flag and pause). 12/13 scenes boot their main script. Still open:
       19 builtins (**10 of them never called by shipped scripts** — see the
       call-site census in `findings/builtin_port_status.md`), the pixel
-      hit/collision pair 134/138, bound type-1 anchor initialisation,
+      hit/collision pair 134/138, the type-13 behaviour bodies behind tag 0x05,
       composite sub-parts (runtime-only, from behaviour type 2), the
-      event-table reader (`0x4ADB`), and the audio mixer. The 2026-12-03
+      event-table reader (`0x4ADB`), and the audio mixer. **Object creation was
+      re-ported 2026-12-03** (tags 0x02/0x05, handle = resource index,
+      type-15 frame objects; 0x3B/0x3C demoted to profile I/O), which took
+      JUNGMAIN from 0 to 31,460 painted pixels and JUNGHIPP/JUNGSHOT from 515
+      to ~57k/83k. The 2026-12-03
       sprite pass also fixed two data bugs: RLE sprites store `count` rows
       (not `count-1`) and the engine's old `x - hot` placement. See `TODO.md`
       and `findings/descriptor_bank.md`.

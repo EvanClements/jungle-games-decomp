@@ -55,7 +55,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 - [x] Call system: 114 engine builtins (0x1E32, DB `stream_builtins`),
       script functions with locals frames (uids 0x13FE–0x159E) and return
       via 0x40AE (tag 0x59); external-DLL bridge confirmed UNUSED in title
-- [x] uid→handle binding: 0x3B/0x3C records = object-variable definitions
+- [x] ~~uid→handle binding: 0x3B/0x3C records = object-variable definitions~~
       (writer quartet 0xB9FA/0xBA7A/0xBAF2/0xBB7A)
 - [x] Branch-following disassembler: `parse7l.py dis` — labeled listings
       with inline expression source (64–99% then; 100% since the
@@ -206,8 +206,10 @@ end of this file.
       create @ 0x670a, 0x7698 destroy @ 0x64d0, 0x79D3 third @ 0x67f8 (all
       JUNGLE.EXE). Surprise finding: **type 1 (sprite) has no real
       create/destroy case** — both table entries point into the file's
-      leftover DOS stub, dead code; sprites are created via tag 0x3B/0x3C
-      binding instead, never via tag 0x02/0x787C. Type 14 (largest
+      leftover DOS stub, dead code. (The 2026-07-26 reading "sprites are
+      created via tag 0x3B/0x3C binding instead" was RETRACTED 2026-12-03:
+      0x3B/0x3C is INI profile I/O and objects come from tags 0x02/0x05.)
+      Type 14 (largest
       on-disk category in several .BINs) has a near-no-op create case and
       no 0x79D3 predicate at all. 0x79D3 inferred (not proven) to be a
       per-type "is this resource ready/valid" boolean predicate. DB:
@@ -337,7 +339,8 @@ end of this file.
       engine: JUNGMAIN's main script now executes its call tree (26 calls;
       resource 62 sets v0001=63). 12/13 scenes boot their main script
       end-to-end; JUNGBURP enters its game loop and spins (expected — the
-      event/timer handlers are still no-ops. Object binding (0x3B/0x3C) and
+      event/timer handlers are still no-ops. (Object creation later moved off
+      0x3B/0x3C — see the 2026-12-03 entries.) Object binding (0x3B/0x3C) and
       create/destroy (0x02/0x03) now maintain a v1 object table (uid ->
       res1/res2/liveness; handle = res1 for now); JUNGMAIN builds 6 objects
       across its call tree. Hot effect builtins 108/109 (show/hide, S_072)
@@ -466,22 +469,19 @@ at the output stage. Decode side is done and byte-exact.
       copy `S_045`. `S_009` receives `(0,0)` at the only call site. JUNGMAIN
       has zero move records, so its menu object's box really is
       `(-130,-105)-(-29,54)` — negative placements are normal here.
-- [ ] **RE-SCOPED: the object-creation model is wrong.** The engine builds
-      objects from tag 0x3B/0x3C records, but those are **INI profile
-      load/save** (`FUN_1008_aa68`), not binding — and it renders type-1
-      resources directly, which the original never does (type-1 is only an
-      animation *frame*). The faithful model, fully specified with addresses
-      in `findings/descriptor_bank.md` §6: create objects from tag **0x02**
-      (`{tag,uid}` → `RESGETTYPE` → `669c` → type-15 `5e9a` → `S_009`) and
-      tag **0x05** (`{tag,obj_uid,behaviour_uid,flags}` → `a312` → bind the
-      type-13 behaviour), plus builtin 101; resolve `uid = resource_index +
-      0x8ACF` (script literal → handle via `resolve()`); build the type-15
-      frame list; position only via 0x24/0x3F (which force-instantiate).
-      **This is the real visible-content blocker** — JUNGBUGD/HIPP/SHOT
-      currently paint only backdrops because their objects come from the
-      wrong records. Needs: a uid→resource lookup callback in
-      `jg_runtime_ops`, tag 0x02/0x05 handlers, retire the 0x3B/0x3C
-      object path (keep the slot semantics), and update the object tests.
+- [x] **Object-creation model ported (2026-12-03).** Tags 0x02/0x05 create
+      objects (`jg_runtime_object_create`, handle = resource index), 0x3B/0x3C
+      are now profile no-ops that keep the slot, moves force-instantiate, and
+      objects are type-15 frame animations rather than raw type-1 sprites.
+      `test_create_and_bind` / `test_profile_ops` (runtime) and
+      `test_created_objects` (corpus, pins JUNGMAIN's `05 00 16 8B …` record)
+      cover it. Effect on real content: JUNGMAIN 6→50 objects and 0→31,460
+      rendered pixels, JUNGHIPP 515→56,909, JUNGSHOT 515→82,750.
+- [ ] **Behaviour binding (tag 0x05's type-13 block).** The object now records
+      `behaviour_res`, but the type-13 payload is not executed, so behaviours
+      never run their per-frame bodies (the type-5/9/17 paths only run when a
+      builtin-90/91 behaviour is constructed). Port `S_039`/`FUN_1000_45b2`
+      (17-case dispatcher) next.
 - [ ] Type-10 is a **hot-spot override** (`{uid,dx,dy}` → header copy with
       `+0x0A/+0x0C` replaced), not a placement table — implement it with the
       frame-model item above.

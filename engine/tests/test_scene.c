@@ -62,6 +62,54 @@ static int test_render(const char *dir) {
 
 /* The one corpus scene whose render is pixel-checked: its scatter backdrop
    fills the frame regardless of object anchors. */
+/* The real creation path: JUNGMAIN's script creates the menu object with a
+   tag-0x05 record `05 00 16 8B 17 8B 00 00` in resource 62 --
+   {obj_uid 0x8B16 -> handle 0x47 = type-15 resource 71,
+    behaviour_uid 0x8B17 -> 0x48 = type-13 resource 72}. This pins the object
+   model end-to-end against real container data. */
+static int test_created_objects(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_container *c = jg_scene_container(s);
+    const jg_object *objs = jg_runtime_objects(rt);
+    size_t n = jg_runtime_object_count(rt);
+
+    size_t type15 = 0, with_behaviour = 0;
+    bool found_menu_object = false;
+    for (size_t i = 0; i < n; i++) {
+        if (objs[i].res1_type == 15) {
+            type15++;
+            CHECK(objs[i].res1 < c->index_count);
+            CHECK(c->index[objs[i].res1].type == 15);
+        }
+        if (objs[i].behaviour_res) {
+            with_behaviour++;
+            CHECK(objs[i].behaviour_res < c->index_count);
+            CHECK(c->index[objs[i].behaviour_res].type == 13);
+        }
+        if (objs[i].handle == 0x47) {
+            found_menu_object = true;
+            CHECK(objs[i].uid == 0x8B16);
+            CHECK(objs[i].res1_type == 15 && objs[i].res1 == 71);
+            CHECK(objs[i].behaviour_res == 72);
+        }
+    }
+    CHECK(n > 0);
+    CHECK(type15 > 0);              /* objects are type-15 resources */
+    CHECK(with_behaviour > 0);      /* tag 0x05 bound a type-13 behaviour */
+    CHECK(found_menu_object);       /* the concrete record decoded by hand */
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_render_pixels(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -141,13 +189,8 @@ static int test_animate(const char *dir) {
     CHECK(s != NULL);
 
     jg_object *objs = jg_runtime_objects_mut(jg_scene_runtime(s));
-    /* bind one object directly */
-    jg_runtime_var_set(jg_scene_runtime(s), 0x10, 46);
-    uint8_t b[64]; size_t n = 0;
-    put16(b, &n, 0x3B); put16(b, &n, 0x10); put16(b, &n, 0x802E);
-    put16(b, &n, 0x8008); put16(b, &n, 0);
-    put16(b, &n, 0x2C);
-    CHECK(jg_script_exec(jg_scene_runtime(s), b, n, NULL, &e) == JG_OK);
+    /* one object bound to resource 46 (a type-1 sprite in this container) */
+    CHECK(jg_runtime_object_create(jg_scene_runtime(s), 0x10, 46, 1) != NULL);
     CHECK(jg_runtime_object_count(jg_scene_runtime(s)) >= 1);
     objs = jg_runtime_objects_mut(jg_scene_runtime(s));
     objs[0].due_a = 500;
@@ -431,16 +474,12 @@ static int test_type15_frames(const char *dir) {
     }
     CHECK(t15 != SIZE_MAX);
 
-    /* bind uid 0x40 -> the type-15 resource */
-    uint8_t b[64]; size_t n = 0;
-    put16(b, &n, 0x3B); put16(b, &n, 0x40);
-    put16(b, &n, (uint16_t)t15); put16(b, &n, 0);
-    put16(b, &n, 0);
-    put16(b, &n, 0x2C);
-    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+    /* Object creation primitive: handle 0x40 bound to the type-15 resource
+       (what tag 0x02 does for a type-15 uid). */
+    CHECK(jg_runtime_object_create(rt, 0x40, (uint16_t)t15, 15) != NULL);
 
     jg_object *o = jg_runtime_objects_mut(rt);
-    CHECK(o[0].uid == 0x40 && o[0].res1_type == 15);
+    CHECK(o[0].handle == 0x40 && o[0].res1 == (uint16_t)t15 && o[0].res1_type == 15);
     o[0].x = 100; o[0].y = 100; o[0].visible = true;
 
     int w = 320, h = 240;
@@ -482,12 +521,7 @@ static int test_rect_tracking(const char *dir) {
         if (c->index[i].type == 1) { sprite = i; break; }
     CHECK(sprite != SIZE_MAX);
 
-    uint8_t b[64]; size_t n = 0;
-    put16(b, &n, 0x3B); put16(b, &n, 0x40);
-    put16(b, &n, (uint16_t)sprite); put16(b, &n, 0);
-    put16(b, &n, 0);
-    put16(b, &n, 0x2C);
-    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_object_create(rt, 0x40, (uint16_t)sprite, 1) != NULL);
 
     jg_object *o = jg_runtime_objects_mut(rt);
     o[0].x = 100; o[0].y = 60; o[0].visible = true;
@@ -532,13 +566,8 @@ static int test_dirty_render(const char *dir) {
     }
     CHECK(s0 != SIZE_MAX && s1 != SIZE_MAX);
 
-    uint8_t b[128]; size_t n = 0;
-    put16(b, &n, 0x3B); put16(b, &n, 0x40); put16(b, &n, (uint16_t)s0);
-    put16(b, &n, 0); put16(b, &n, 0);
-    put16(b, &n, 0x3B); put16(b, &n, 0x41); put16(b, &n, (uint16_t)s1);
-    put16(b, &n, 0); put16(b, &n, 0);
-    put16(b, &n, 0x2C);
-    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_object_create(rt, 0x40, (uint16_t)s0, 1) != NULL);
+    CHECK(jg_runtime_object_create(rt, 0x41, (uint16_t)s1, 1) != NULL);
 
     jg_object *o = jg_runtime_objects_mut(rt);
     o[0].x = 10;  o[0].y = 10;  o[0].visible = true;
@@ -653,6 +682,7 @@ int main(void) {
     if (!dir || !dir[0]) { fprintf(stderr, "JUNGLE_DATA unset; skipping\n"); return 77; }
 
     if (test_all_scenes(dir)) return 1;
+    if (test_created_objects(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_render(dir)) return 1;

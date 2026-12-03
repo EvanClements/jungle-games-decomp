@@ -279,13 +279,9 @@ static int test_showhide(void) {
     jg_runtime *rt = jg_runtime_create(NULL);
     CHECK(rt != NULL);
 
-    /* bind uid 0x10 -> res1 46 */
-    buf_t b; memset(&b, 0, sizeof b);
-    tag(&b, 0x3B); put16(&b, 0x10); put16(&b, 0x802E); put16(&b, 0x8008);
-    put8(&b, 0); put8(&b, 0);
-    end(&b);
-    jg_error e;
-    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    /* The object table is keyed by handle (= resource index). Tag 0x02 would
+       create this from a type-15 uid; the primitive is what it calls. */
+    CHECK(jg_runtime_object_create(rt, 46, 46, 15) != NULL);
     CHECK(jg_runtime_objects(rt)[0].visible == true);
     CHECK(jg_runtime_objects(rt)[0].hidden == false);
 
@@ -367,6 +363,7 @@ static int test_pause_clock(void) {
 }
 
 static int16_t res_type_cb(void *ctx, uint16_t uid);
+static int16_t all_type15_cb(void *ctx, uint16_t uid);
 
 /* Builtins 131/132 (S_078/S_079) read/write the object scratch word +0x3E.
    Both gate on a live type-15 object. */
@@ -410,47 +407,105 @@ static int test_object_attr(void) {
     return 0;
 }
 
-/* Tag 0x19 (S_004) sets the object mirror/direction flag. */
-static int test_mirror(void) {
-    buf_t b; memset(&b, 0, sizeof b);
-    tag(&b, 0x3B);               /* bind uid 0x10 -> res1 46 */
-    put16(&b, 0x10); put16(&b, 46); put16(&b, 0); put8(&b, 0); put8(&b, 0);
-    tag(&b, 0x19);               /* mirror: uid 0x10, value 1 */
-    put16(&b, 0x10); put8(&b, 1); put8(&b, 0);
-    end(&b);
-
-    jg_runtime *rt = jg_runtime_create(NULL);
+/* Tag 0x05 {tag, obj_uid, behaviour_uid, flags}: create the type-15 object and
+   record the type-13 behaviour resource. The handle is the resource index
+   (literal uid = handle + 0x8ACF). */
+static int test_create_and_bind(void) {
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    jg_runtime *rt = jg_runtime_create(&ops);
     CHECK(rt != NULL);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05);
+    put16(&b, 0x8B16);            /* obj uid  -> handle 0x47 */
+    put16(&b, 0x8B17);            /* behaviour uid -> 0x48 */
+    put16(&b, 0);                 /* flags */
+    end(&b);
     jg_error e;
     CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
-    jg_object *o = jg_runtime_objects_mut(rt);
-    CHECK(o[0].uid == 0x10 && o[0].mirror == true);
+
+    CHECK(jg_runtime_object_count(rt) == 1);
+    const jg_object *o = jg_runtime_objects(rt);
+    CHECK(o[0].handle == 0x47);
+    CHECK(o[0].uid == 0x8B16);
+    CHECK(o[0].res1 == 0x47 && o[0].res1_type == 15);
+    CHECK(o[0].behaviour_res == 0x48);
+    CHECK(o[0].alive == true);
     jg_runtime_destroy(rt);
     return 0;
 }
 
-/* Object binding (0x3B/0x3C) and create/destroy (0x02/0x03). */
-static int test_objects(void) {
+/* Tag 0x3B/0x3C are WIN.INI profile slot load/save, NOT object binding: they
+   must not create objects, and without a profile store the slot keeps the
+   value the script preset. */
+static int test_profile_ops(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x30, 7);
+
     buf_t b; memset(&b, 0, sizeof b);
-    tag(&b, 0x3B);               /* bind-res */
-    put16(&b, 0x10);             /* uid */
-    put16(&b, 0x802E);           /* res1 -> 46 */
-    put16(&b, 0x8008);           /* res2 -> 8 */
-    put8(&b, 0); put8(&b, 0);    /* flags */
-    tag(&b, 0x02);               /* create */
-    put16(&b, 0x10);             /* uid */
+    tag(&b, 0x3B);                /* load: {tag, slot, key, file, cipher, kind} */
+    put16(&b, 0x30); put16(&b, 0x8052); put16(&b, 0x8008);
+    put8(&b, 0); put8(&b, 0);
+    tag(&b, 0x3C);                /* save */
+    put16(&b, 0x30); put16(&b, 0x8052); put16(&b, 0x8008);
+    put8(&b, 0); put8(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    CHECK(jg_runtime_object_count(rt) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x30) == 7);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Tag 0x19 (S_004) sets the object mirror/direction flag. */
+static int test_mirror(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x19);               /* mirror: slot 0x20 (holds the handle), value 1 */
+    put16(&b, 0x20); put8(&b, 1); put8(&b, 0);
     end(&b);
 
     jg_runtime *rt = jg_runtime_create(NULL);
     CHECK(rt != NULL);
+    CHECK(jg_runtime_object_create(rt, 46, 46, 15) != NULL);
+    jg_runtime_var_set(rt, 0x20, 46);        /* slot -> handle */
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].handle == 46 && o[0].mirror == true);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Every uid resolves to type 15 for this test (stand-in for RESGETTYPE). */
+static int16_t all_type15_cb(void *ctx, uint16_t uid) { (void)ctx; (void)uid; return 15; }
+
+/* Create/destroy tags. 0x02 = {tag, uid} creates the resource object; the
+   handle is the resource index and the uid literal is handle + 0x8ACF, so a
+   literal 0x8AEF resolves to handle 0x20. */
+static int test_objects(void) {
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x02);               /* create 0x8AEF -> handle 0x20 */
+    put16(&b, 0x8AEF);
+    tag(&b, 0x03);               /* destroy it again */
+    put16(&b, 0x8AEF);
+    end(&b);
+
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
     jg_error e;
     CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
 
-    CHECK(jg_runtime_var_get(rt, 0x10) == 46);   /* v1: handle = res1 */
     CHECK(jg_runtime_object_count(rt) == 1);
     const jg_object *o = jg_runtime_objects(rt);
-    CHECK(o[0].uid == 0x10 && o[0].res1 == 46 && o[0].res2 == 8);
-    CHECK(o[0].alive == true);                   /* 0x02 created it */
+    CHECK(o[0].handle == 0x20 && o[0].uid == 0x8AEF);
+    CHECK(o[0].res1 == 0x20 && o[0].res1_type == 15);
+    CHECK(o[0].alive == false);                  /* 0x03 destroyed it */
 
     jg_runtime_destroy(rt);
     return 0;
@@ -460,13 +515,11 @@ static int test_objects(void) {
 static int test_sprite_move(void) {
     jg_runtime *rt = jg_runtime_create(NULL);
     CHECK(rt != NULL);
-
     buf_t b; memset(&b, 0, sizeof b);
-    tag(&b, 0x3B); put16(&b, 0x10); put16(&b, 0x802E); put16(&b, 0x8008);
-    put8(&b, 0); put8(&b, 0);
-    end(&b);
     jg_error e;
-    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    CHECK(jg_runtime_object_create(rt, 0x10, 0x10, 15) != NULL);
+    jg_runtime_var_set(rt, 0x10, 0x10);  /* slot -> its own handle */
 
     jg_runtime_var_set(rt, 0x20, 100);   /* dx */
     jg_runtime_var_set(rt, 0x21, 50);    /* dy */
@@ -1068,6 +1121,8 @@ int main(void) {
     if (test_if_compare()) return 1;
     if (test_script_call()) return 1;
     if (test_objects()) return 1;
+    if (test_create_and_bind()) return 1;
+    if (test_profile_ops()) return 1;
     if (test_mirror()) return 1;
     if (test_showhide()) return 1;
     if (test_pause_clock()) return 1;
