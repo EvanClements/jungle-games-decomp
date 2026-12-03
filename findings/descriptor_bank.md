@@ -379,3 +379,110 @@ resource through the shipped tag-0x05 path and runs two seconds of frames:
 
 The natural baseline (after `jg_scene_run_main` only) remains JUNGMAIN 0/50,
 JUNGHIPP 1/17, JUNGBUGD 1/22, JUNGSHOT 1/37.
+
+## 9. Type-13 kind 2: dynamic composite parts (reversed 2026-12-09)
+
+**Correction to the earlier note.** The 2026-12-03 decode called kind 2 a
+"multi-uid trigger ... fires when one satisfies the test". It is not: there is
+no predicate over other objects. `FUN_1000_0d3c` (905 bytes, the only body
+behind `4b16` case 2) is the **parts updater** that the older
+`sprite_object_struct.md` note described as the composite producer. Both
+descriptions were of this function; the "fire" is a *change* in the part set.
+
+### Record layout (14 bytes, `TYPE13_SIZES[2]`)
+
+```
++0   u16 kind = 2
++2   u16 frame index 0   \  up to 4 frame-bank indices, each encoded as a
++4   u16 frame index 1    } script word (literal index i is stored as
++6   u16 frame index 2    } i - 0x7531, so resolve() yields i)
++8   u16 frame index 3   /
++A   u16 interval, as a uid (0xFFFF = keep the current interval)
++C   u8  "evaluated" flag  (cleared by the enter body, set at the end)
++D   u8  index count (0..4)
+```
+
+### Body (`1000:0d3c`), instruction-level
+
+```c
+u16 kind2_tick(obj *o) {
+    u32 now = timeGetTime();
+    if (now < o->dueA) return 0;                       // 0d4e: timer gate
+    rec = o->beh_cursor;                               // +0x34
+    if (rec->byte[0xC] != 0) return 1;                 // already evaluated -> advance
+
+    if (rec->word[0xA] != 0xFFFF) {                    // 0d62: interval update
+        o->intervalA = resolve(rec->word[0xA]);        // obj+0x20/0x22
+        o->intervalB = 0;                              // +0x22 = 0
+    }
+    if (o->latch58 == 0 || o->dueA == 0) o->dueA = now;
+    o->dueA += o->intervalA;                           // 0d9x: 32-bit add
+
+    saved = o->rect;                                   // +0x04..+0x0A
+
+    if (!o->parts) o->parts = LocalAlloc(0x1010, 0x30);   // 4 * 12 bytes
+    if (!o->parts) { ... tail ... }
+
+    /* 1. resolve the record's indices through the object's frame bank */
+    n = 0;
+    for (i = 0; i < rec->byte[0xD]; i++) {
+        u16 h = resolve(rec->word[2 + 2*i]);            // uid table ctx+0x44C
+        if (h == 0xFFFF) continue;                      // 0xFFFF = skip
+        if (o->frameCount <= h) return 1;               // +0x40 bounds -> advance
+        far = o->frameBank[h].far;                      // +0x30, 4-byte entries
+        if (!far.seg) far = expand_frame(far.ofs, o);   // 1000:606e lazy build
+        if (!far) return 1;
+        newfar[n++] = far;
+    }
+
+    /* 2. "unchanged" = object not dirty (+0x57 clear) AND same count */
+    unchanged = (o->b57 == 0 && o->partCount == n);
+
+    /* 3. write the far pointers; count how many were already equal */
+    same = 0;
+    for (i = 0; i < n; i++) {
+        if (!unchanged || o->parts[i].far != newfar[i]) { o->parts[i].far = newfar[i]; unchanged = 0; }
+        else same++;
+    }
+    if (o->partCount == n) changed = (same != 0); else o->partCount = n;
+
+    /* 4. rebuild every part box from that part's own sprite header, then
+          either test the object rect against the saved one, or union the
+          boxes of the parts whose far pointer was unchanged */
+    build_part_boxes(o);                                // 1000:0b30
+    if (!changed) o->onScreen = IntersectRect(o->rect, saved);   // +0x52
+    else { for (i = same; i < n; i++) union_rect(part[i].rect, running); }
+
+    o->dirty57 = 1; o->status4E = 1; rec->byte[0xC] = 1; o->redraw51 = 0;
+    if (o->b50) refresh_clip_list(o);                   // 1000:4482
+    if (!changed) { if (n - same) commit(o); }          // 1000:36a2
+    else { erase(saved); o->prevRect = o->rect; o->b56 = 1; }
+
+    return (o->intervalA || o->intervalB) ? 0 : 1;      // stay if scheduled
+}
+```
+
+Enter body (`45b2` case 2, `1000:46c8`): `o->moved4F = 0; rec->byte[0xC] = 0;`
+— clears the evaluated flag so the next pass re-evaluates.
+
+### Engine-relevant summary
+
+- **No trigger, no other objects involved.** The parts are *frames of the same
+  type-15 object*, selected by index out of its frame bank (`obj+0x30`,
+  count `obj+0x40`), i.e. the same uid list the renderer already walks.
+- Up to **4 parts** (the allocation is `0x30` = 4 * 12); `0xFFFF` entries are
+  skipped; a bad index aborts the evaluation and advances.
+- It is **interval-driven**: at most one evaluation per `intervalA`; with a
+  zero interval it evaluates and advances in the same tick, otherwise it
+  evaluates, sets `+0xC`, and advances on the next due tick.
+- Part boxes are always recomputed from each part's own sprite header (same
+  `x ± hot − (dim−1)/2` placement as a single sprite), and the object rect
+  becomes their union.
+- The rect/erase bookkeeping (`0b30`, `5dd2`, `5e42`, `36a2`, `3712`, `4482`)
+  is the dirty-rect pipeline; a rewrite can use its own compositor as long as
+  the *part set* and the union rect match.
+
+Reproduce: `1000:0d3c` (body), `1000:4b6c` (`4b16` case-2 thunk), `1000:45b2`
+case 2 (`1000:46c8`), `1000:0b30` (part boxes), `1000:5dd2` (rect intersect),
+`1000:5e42` (rect union), `1000:606e` (lazy frame expand), `1000:4482` (clip
+list refresh).

@@ -25,6 +25,10 @@ typedef struct jg_runtime jg_runtime;
    rather than truncated, so a malformed resource can never run off the end. */
 #define JG_BEHAVIOUR_MAX 8192u
 
+/* JUNGS01 allocates 0x30 bytes for the composite part array = 4 x 12-byte
+   entries (type-13 kind 2). */
+#define JG_MAX_PARTS 4
+
 /* Object table. Objects are created by tag 0x02 {tag, uid} and tag 0x05
    {tag, obj_uid, behaviour_uid, flags} -- NOT by tag 0x3B/0x3C, which is WIN.INI
    profile slot load/save (JUNGLE.EXE FUN_1008_aa68; verified 2026-12-03). A
@@ -85,6 +89,13 @@ typedef struct {
     uint16_t attr3e;        /* +0x3E */
     uint16_t group;         /* +0x38 collision / z-order domain */
     uint16_t behaviour_res; /* type-13 behaviour resource bound by tag 0x05 */
+    /* Type-13 kind 2 (dynamic composite): up to 4 frames of this object's
+       type-15 frame bank drawn simultaneously, resolved to type-1 sprite
+       resources. JUNGS01 keeps the same set as 12-byte entries at obj+0x2E
+       with the count at obj+0x4C; the boxes are per-part sprite boxes at the
+       object anchor, and the object rect is their union. */
+    uint16_t part_sprite[JG_MAX_PARTS];
+    uint8_t  part_count;
     /* Type-13 behaviour block (S_039). The payload is copied into a private
        mutable buffer because the record interpreters rewrite resolved uids,
        counters and armed flags in place. `beh_cursor` is the current record
@@ -126,6 +137,14 @@ typedef struct {
        callee's 0x59 records), matching the original VM. May be NULL. */
     void (*call_script)(void *ctx, uint16_t fn, const int32_t *args,
                         uint16_t argc);
+
+    /* Resolve frame `frame` of the type-15 object bound to `handle` to a
+       type-1 sprite resource index (JUNGS01's frame bank at obj+0x30). Kind 2
+       builds its part list with this; false when the frame does not exist.
+       May be NULL (then kind 2 aborts and advances, as the original does on a
+       bad index). */
+    bool (*frame_sprite)(void *ctx, uint16_t handle, uint16_t frame,
+                         uint16_t *sprite_res);
 
     /* Resolve a script uid word to its container resource type: the tags
        0x02/0x05 creation path and builtins 95/101/102 all need RESGETTYPE.

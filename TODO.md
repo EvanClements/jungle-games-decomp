@@ -494,9 +494,16 @@ at the output stage. Decode side is done and byte-exact.
       natural moved-object counts are unchanged (JUNGMAIN 0/50, JUNGHIPP
       1/17, JUNGBUGD 1/22, JUNGSHOT 1/37); the corpus test binds the scenes'
       own mover payloads through tag 0x05 and measures 1→2, 0→1, 1→2, 1→2.
-- [ ] Kind-2 trigger semantics (`1000:0d3c`): the predicate over monitored
-      objects/rects is still `[INFERRED]`. Until it is ported, every shipped
-      binding that starts with a trigger table waits indefinitely.
+- [x] **Kind 2 reversed and ported (2026-12-09) — it is not a trigger.**
+      `1000:0d3c` is the dynamic-composite updater: on its interval it resolves
+      up to 4 frame indices (from the record's uid list, `0xFFFF` skipped)
+      through the object's own type-15 frame bank, replaces the part set, and
+      advances when evaluated. Ported as `JG_MAX_PARTS`/`part_sprite`/
+      `part_count` plus a composite render path (each part boxed at the object
+      anchor, object rect = union). Full instruction-level spec in
+      `findings/descriptor_bank.md` §9. Tests: `test_behaviour_kind2_parts`,
+      `test_composite_parts` (real content: JUNGSHOT 1 composite / 2 parts,
+      JUNGMAIN 2 / 3 parts).
 - [ ] Kind-2/19/20/21/22 host callbacks (`ctx+0x0C` script staging and
       `ctx+0x10` set-sprite) are not wired; inert records are skipped rather
       than resuming through the original pending flag.

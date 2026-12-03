@@ -72,6 +72,27 @@ static int16_t scene_res_type(void *ctx, uint16_t uid) {
     return (int16_t)s->container.index[res].type;
 }
 
+/* Frame-bank lookup for type-13 kind 2: frame `frame` of the type-15 resource
+   bound to `handle` resolves through its uid list to a type-1 sprite. */
+static bool scene_frame_sprite(void *ctx, uint16_t handle, uint16_t frame,
+                               uint16_t *sprite_res) {
+    jg_scene *s = ctx;
+    if ((size_t)handle >= s->container.index_count) return false;
+    if (s->container.index[handle].type != 15) return false;
+    jg_blob t15;
+    jg_error e;
+    if (jg_container_resource(&s->container, handle, &t15, &e) != JG_OK)
+        return false;
+    if (t15.size < 0x14) return false;
+    uint16_t count = rd16(t15.data + 2);
+    if (frame >= count) return false;
+    uint16_t uid = rd16(t15.data + 0x14 + (size_t)frame * 2);
+    size_t idx;
+    if (!jg_container_find_uid(&s->container, 1, uid, &idx)) return false;
+    *sprite_res = (uint16_t)idx;
+    return true;
+}
+
 /* Payload fetch for tag 0x05: the behaviour word resolves to a type-13
    resource index, which the runtime copies into its private block. */
 static bool scene_res_data(void *ctx, uint16_t word, const uint8_t **data,
@@ -131,6 +152,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.builtin = scene_builtin;
     ops.res_type = scene_res_type;
     ops.res_data = scene_res_data;
+    ops.frame_sprite = scene_frame_sprite;
     ops.ctx = s;
 
     s->runtime = jg_runtime_create(&ops);
@@ -402,6 +424,65 @@ static void sprite_rect(const jg_object *o, const jg_sprite_hdr *hdr,
     jg_sprite_box(hdr, o->x, o->y, o->mirror, o->flip_v, rect);
 }
 
+/* Union of `b` into `a` (screen rects). */
+static void rect_union(int16_t a[4], const int16_t b[4]) {
+    if (b[0] < a[0]) a[0] = b[0];
+    if (b[1] < a[1]) a[1] = b[1];
+    if (b[2] > a[2]) a[2] = b[2];
+    if (b[3] > a[3]) a[3] = b[3];
+}
+
+/* Rect an object occupies without drawing it: the union of its kind-2 part
+   boxes when it has a part set, else its single sprite box. */
+static bool object_rect(jg_scene *s, jg_object *o, int16_t rect[4]) {
+    if (o->part_count) {
+        bool any = false;
+        for (uint8_t i = 0; i < o->part_count; i++) {
+            jg_blob res;
+            jg_sprite_hdr hdr;
+            jg_error e;
+            if (jg_container_resource(&s->container, o->part_sprite[i], &res,
+                                      &e) != JG_OK) continue;
+            if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) continue;
+            int16_t r[4];
+            jg_sprite_box(&hdr, o->x, o->y, o->mirror, o->flip_v, r);
+            if (!any) { memcpy(rect, r, sizeof r); any = true; }
+            else rect_union(rect, r);
+        }
+        return any;
+    }
+    size_t sprite_index;
+    jg_sprite_hdr hdr;
+    int rows;
+    if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) return false;
+    sprite_rect(o, &hdr, rows, rect);
+    return true;
+}
+
+/* Draw one object: its kind-2 parts (each at the object anchor) or its single
+   sprite. Returns false when nothing was drawn. */
+static bool render_object(jg_scene *s, jg_object *o, uint8_t *frame,
+                          int w, int h, int pitch, int16_t rect[4]) {
+    if (o->part_count) {
+        bool any = false;
+        for (uint8_t i = 0; i < o->part_count; i++) {
+            int16_t r[4];
+            if (!render_sprite(s, o->part_sprite[i], frame, w, h, pitch,
+                               o->x, o->y, o->mirror, r))
+                continue;
+            if (!any) { memcpy(rect, r, sizeof r); any = true; }
+            else rect_union(rect, r);
+        }
+        return any;
+    }
+    size_t sprite_index;
+    jg_sprite_hdr hdr;
+    int rows;
+    if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) return false;
+    return render_sprite(s, sprite_index, frame, w, h, pitch,
+                         o->x, o->y, o->mirror, rect);
+}
+
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
     size_t drawn = 0;
     jg_runtime *rt = s->runtime;
@@ -411,14 +492,8 @@ size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
         if (!o->visible || o->hidden) continue;
-        size_t sprite_index;
-        jg_sprite_hdr hdr;
-        int rows;
-        if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) continue;
         int16_t rect[4];
-        if (!render_sprite(s, sprite_index, frame, w, h, pitch,
-                           o->x, o->y, o->mirror, rect))
-            continue;
+        if (!render_object(s, o, frame, w, h, pitch, rect)) continue;
         drawn++;
         /* advance the dirty-rect cache: previous <- current <- just drawn */
         o->pr_left = o->r_left;   o->pr_top = o->r_top;
@@ -459,15 +534,11 @@ size_t jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
             continue;
         }
 
-        size_t sprite_index;
-        jg_sprite_hdr hdr;
-        int rows;
-        if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) {
+        int16_t rect[4];
+        if (!object_rect(s, o, rect)) {
             o->r_left = o->r_top = o->r_right = o->r_bottom = 0;
             continue;
         }
-        int16_t rect[4];
-        sprite_rect(o, &hdr, rows, rect);
         dirty_rect cur = { rect[0], rect[1], rect[2], rect[3] };
 
         if (o->visual_dirty) {
@@ -504,13 +575,8 @@ size_t jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
             if (dirty_intersects(&cur, &dirty[d])) { hit = true; break; }
         if (!hit) continue;
 
-        size_t sprite_index;
-        jg_sprite_hdr hdr;
-        int rows;
-        if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) continue;
         int16_t rect[4];
-        if (render_sprite(s, sprite_index, frame, w, h, pitch,
-                          o->x, o->y, o->mirror, rect))
+        if (render_object(s, o, frame, w, h, pitch, rect))
             drawn++;
         o->pr_left = o->r_left; o->pr_top = o->r_top;
         o->pr_right = o->r_right; o->pr_bottom = o->r_bottom;

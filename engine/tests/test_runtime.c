@@ -499,6 +499,67 @@ static int test_behaviour_delay_then_move(void) {
     return 0;
 }
 
+/* Type-13 kind 2 = dynamic composite: the record names up to 4 frames of the
+   object's own type-15 frame bank, 0xFFFF entries are skipped, the part set is
+   replaced when it changes, and the record advances once evaluated (return 1
+   when the interval is zero, else it stays until the next due tick). */
+/* Frame-bank map for the kind-2 test (single-threaded test binary). */
+static uint16_t g_frame[8], g_sprite[8];
+static int g_frame_n;
+static bool frame_cb(void *ctx, uint16_t handle, uint16_t frame,
+                     uint16_t *out) {
+    (void)ctx; (void)handle;
+    for (int i = 0; i < g_frame_n; i++)
+        if (g_frame[i] == frame) { *out = g_sprite[i]; return true; }
+    return false;
+}
+
+static int test_behaviour_kind2_parts(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 2);
+    put16(&blk, 0x8ACF);              /* frame 0 */
+    put16(&blk, 0x8AD0);              /* frame 1 */
+    put16(&blk, 0xFFFF);              /* skipped */
+    put16(&blk, 0x8AD2);              /* frame 3 */
+    put16(&blk, 0xFFFF);              /* keep the current interval */
+    put8(&blk, 0);                    /* evaluated flag */
+    put8(&blk, 4);                    /* index count */
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    g_frame_n = 3;
+    g_frame[0] = 0; g_sprite[0] = 101;
+    g_frame[1] = 1; g_sprite[1] = 102;
+    g_frame[2] = 3; g_sprite[2] = 103;
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.frame_sprite = frame_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_kind == 2);
+    CHECK(o[0].part_count == 0);
+
+    /* interval 0 -> evaluate and advance in the same tick (the tick returns
+       how many anchors moved, which for a composite is 0) */
+    CHECK(jg_runtime_behaviour_tick(rt, 0) == 0);
+    CHECK(o[0].part_count == 3);
+    CHECK(o[0].part_sprite[0] == 101);
+    CHECK(o[0].part_sprite[1] == 102);
+    CHECK(o[0].part_sprite[2] == 103);
+    CHECK(o[0].beh_data == NULL);          /* record consumed */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* kind 9 with a large step count: the interpolation must be computed in 64
    bits. A kind 12 moves the object to -32768 first, so the delta to +32767 is
    65535 and delta*t (t up to the 60000 steps) reaches 3.9e9 -- over int32. */
@@ -1400,6 +1461,7 @@ int main(void) {
     if (test_behaviour_delay_then_move()) return 1;
     if (test_behaviour_timed_curve()) return 1;
     if (test_behaviour_unknown_inert()) return 1;
+    if (test_behaviour_kind2_parts()) return 1;
     if (test_behaviour_large_steps()) return 1;
     if (test_behaviour_interval_kind14()) return 1;
     if (test_behaviour_kind7_tail()) return 1;

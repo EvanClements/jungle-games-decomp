@@ -705,6 +705,64 @@ static int test_type13_movers(const char *dir) {
     return 0;
 }
 
+/* Composite parts on real content: JUNGSHOT and JUNGMAIN bind kind-2
+   behaviour blocks whose records name several frames of the object's own
+   type-15 bank, so after a few intervals some object must carry a part set and
+   the renderer must draw all of it (the object rect becomes the union). */
+static int test_composite_parts(const char *dir) {
+    static const char *const names[] = { "JUNGSHOT.BIN", "JUNGMAIN.BIN" };
+    size_t total_with_parts = 0;
+
+    for (size_t k = 0; k < sizeof names / sizeof names[0]; k++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, names[k]);
+        jg_error e;
+        jg_scene *s = jg_scene_open(path, &e);
+        CHECK(s != NULL);
+        CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+
+        for (uint32_t t = 16; t <= 2000; t += 16) {
+            jg_scene_tick(s, t);
+            jg_scene_animate(s, t);
+        }
+
+        jg_runtime *rt = jg_scene_runtime(s);
+        const jg_object *objs = jg_runtime_objects(rt);
+        size_t n = jg_runtime_object_count(rt);
+        size_t with_parts = 0;
+        size_t widest = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (!objs[i].part_count) continue;
+            with_parts++;
+            if (objs[i].part_count > widest) widest = objs[i].part_count;
+            CHECK(objs[i].part_count <= JG_MAX_PARTS);
+        }
+        total_with_parts += with_parts;
+
+        /* The renderer must draw an object that has parts, and give it the
+           union rect of the parts. */
+        int w = 640, h = 480;
+        uint8_t *frame = calloc((size_t)w * h, 1);
+        CHECK(frame != NULL);
+        size_t drawn = jg_scene_render(s, frame, w, h, w);
+        CHECK(drawn > 0);
+        const jg_object *o2 = jg_runtime_objects(rt);
+        for (size_t i = 0; i < n; i++) {
+            if (!o2[i].part_count || !o2[i].visible || o2[i].hidden) continue;
+            /* a drawn composite covers the union of its part boxes */
+            CHECK(o2[i].r_right > o2[i].r_left);
+            CHECK(o2[i].r_bottom > o2[i].r_top);
+        }
+        free(frame);
+        if (with_parts)
+            printf("  %-14s composite objects=%zu (max parts=%zu)\n",
+                   names[k], with_parts, widest);
+        jg_scene_close(s);
+    }
+    CHECK(total_with_parts >= 1);
+    return 0;
+}
+
 static int test_slot3_inits(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -781,6 +839,7 @@ int main(void) {
     if (test_all_scenes(dir)) return 1;
     if (test_created_objects(dir)) return 1;
     if (test_type13_movers(dir)) return 1;
+    if (test_composite_parts(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_render(dir)) return 1;

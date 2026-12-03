@@ -207,6 +207,9 @@ static uint16_t beh_get16(const jg_object *o, uint16_t off) {
 static uint8_t beh_get8(const jg_object *o, uint16_t off) {
     return off < o->beh_size ? o->beh_data[off] : 0;
 }
+static void beh_put8(jg_object *o, uint16_t off, uint8_t v) {
+    if (off < o->beh_size) o->beh_data[off] = v;
+}
 static void beh_put16(jg_object *o, uint16_t off, uint16_t v) {
     if ((uint32_t)off + 2 > o->beh_size) return;
     o->beh_data[off] = (uint8_t)(v & 0xFF);
@@ -226,6 +229,8 @@ static void beh_unbind(jg_object *o) {
     o->beh_animated = false;
     o->beh_dirty = false;
     o->beh_frame_first = o->beh_frame_last = 0;
+    /* The part set is object state (obj+0x2E/+0x4C), so it survives an
+       unbind: the original only frees the behaviour block. */
     o->due_a = o->due_b = 0;
     o->interval_a = o->interval_b = 0;
 }
@@ -327,8 +332,8 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
         o->visual_dirty = true;
         return 0;
     }
-    case 2:                                  /* trigger: armed byte clear */
-        beh_put16(o, off + 0xC, 0);
+    case 2:                                  /* dynamic composite: disarm */
+        beh_put8(o, off + 0xC, 0);           /* 1000:46c8 clears the flag */
         o->beh_dirty = false;
         return 0;
     case 3: case 4: case 6: case 8: case 10:
@@ -448,9 +453,57 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         if (count) beh_put16(o, off + 6, (uint16_t)(count - 1));
         return (count <= 1 && o->interval_a == 0) ? 1 : 0;
     }
-    case 2:                                  /* trigger: no engine predicate */
-        rt->behaviour_inert++;
-        return 0;
+    case 2: {                                /* dynamic composite parts (0d3c) */
+        if (beh_get8(o, off + 0xC) != 0) return 1;     /* already evaluated */
+        /* Interval, given as a uid (0xFFFF = keep). The generic deadline test
+           above already returned 0 when not due, and due_a was rebased by the
+           previous evaluation, so re-arm it the way 0d62 does. */
+        if (beh_get16(o, off + 0xA) != 0xFFFF) {
+            o->interval_a = beh_resolve(rt, o, off + 0xA);
+            o->interval_b = 0;
+        }
+        if (!o->beh_latched || o->due_a == 0) o->due_a = rt->now;
+        o->due_a += o->interval_a;
+
+        uint8_t count = beh_get8(o, off + 0xD);
+        uint16_t sprites[JG_MAX_PARTS];
+        uint8_t n = 0;
+        uint8_t same = 0;
+        bool ok = true;
+        for (uint8_t i = 0; i < count && n < JG_MAX_PARTS; i++) {
+            uint16_t word = beh_get16(o, off + 2 + (uint16_t)i * 2);
+            if (word == 0xFFFF) continue;              /* skip */
+            uint16_t frame = beh_resolve(rt, o, off + 2 + (uint16_t)i * 2);
+            uint16_t spr;
+            if (!rt->ops.frame_sprite ||
+                !rt->ops.frame_sprite(rt->ops.ctx, o->handle, frame, &spr)) {
+                ok = false;                            /* bad index: advance */
+                break;
+            }
+            sprites[n++] = spr;
+        }
+        if (!ok) return 1;
+
+        /* "Unchanged" = not dirty and the same count (0d3c), then write the
+           pointers, counting the ones that were already equal. */
+        bool unchanged = (!o->beh_dirty && o->part_count == n);
+        for (uint8_t i = 0; i < n; i++) {
+            if (!unchanged || o->part_sprite[i] != sprites[i]) {
+                o->part_sprite[i] = sprites[i];
+                unchanged = false;
+            } else {
+                same++;
+            }
+        }
+        if (o->part_count != n) o->part_count = n;
+        bool changed = (same == 0);
+        (void)changed;
+
+        o->visible = true;
+        o->visual_dirty = true;
+        beh_put8(o, off + 0xC, 1);                     /* evaluated */
+        return (o->interval_a || o->interval_b) ? 0 : 1;
+    }
     case 3: case 6:
         return 1;
     case 4:                                  /* draw + destroy: inert */
