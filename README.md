@@ -262,3 +262,30 @@ automatically if it's missing, rather than crashing.
   binary, then iterates `pdg` over every function address — one short-lived
   rizin process per function, since `pdg` only needs function-local
   analysis (`af @ addr`), not another whole-binary `aaa`.
+
+## License
+
+The code and documentation in this repository are released under the
+**GNU General Public License, version 3 or later** (GPL-3.0-or-later). The
+full text is in [`LICENSE`](LICENSE). In short: you may use, study, share and
+modify this code, including commercially, but any distributed derivative must
+stay under the same license and ship its source.
+
+## Legal notes
+
+This is an unofficial preservation project and reverse-engineering study. It
+is not affiliated with, endorsed by, or licensed by 7th Level or any current
+rights holder of the original game.
+
+- **No game content is distributed here.** The `.BIN` containers, the
+  original `JUNGLE.EXE` and DLLs, and all sprites, audio and other assets
+  remain the property of their rights holders. They are gitignored and do not
+  appear anywhere in this repository's history; you must supply your own copy
+  of the original game to use the tools or run the engine. The GPL above
+  covers only the code written here, never the game content.
+- The reverse-engineered material in `findings/`, `schema.py` and the analysis
+  scripts records facts (offsets, field layouts, opcode tables, calling
+  conventions) alongside independently written code. No decompiled original
+  source and no copied assets are published.
+- "Jungle Games" and any associated names are trademarks of their respective
+  owners and are used here only to identify the software being studied.
