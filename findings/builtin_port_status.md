@@ -41,6 +41,8 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 | 126 | distance(x1,y1,x2,y2) integer |
 | 131 | S_078: read the object scratch word `+0x3E` (type-15 gate) |
 | 132 | S_079: write the object scratch word `+0x3E` |
+| 134 | S_048 collision query, composite-aware (scene `builtin` override) |
+| 138 | S_080 point hit test, composite-aware (scene `builtin` override) |
 | 127 | reflect(angle, normal) = (2*normal - angle) mod 3600 |
 | 128 | sqrt(x) integer |
 | 129 | get global `0x14E2` (current object) |
@@ -58,8 +60,8 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 
 String: 57 (strcmp, 22 call sites), 58 (stricmp), 99/100 (indexOf),
 116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 124 (COLLIDE),
-125 (binary op). Object field/collision: 134 (S_048), 138 (S_080).
-Sprite/object wrappers: 107, 111, 115. Window/GDI/input: 27, 104, 120, 137.
+125 (binary op). Sprite/object wrappers: 107, 111, 115.
+Window/GDI/input: 27, 104, 120, 137.
 See the call-site census below before picking one — 10 of these are never
 called by shipped content.
 
@@ -67,7 +69,8 @@ Perid semantics for this cluster are in `descriptor_bank.md` (2026-12-03):
 107 is **not** a bank access -- it writes one of the 6 VK codes of an action
 chord (`DS:0x3C + slot*12`); 111 attaches a type-14 cursor object to the
 mouse; 114 is a lerp with **zero** call sites (dead code, skip it); 115 is
-the 10-argument S_075 wrapper; 134/138 need a per-pixel transparency test.
+the 10-argument S_075 wrapper; 134/138 are the per-pixel hit tests (ported
+2026-12-09, see the dedicated section below).
 
 ### Fixed-point 121/122/123 (decoded and ported 2026-12-03)
 
@@ -114,6 +117,52 @@ uid-space words — the expression VM's `push.addr` pushes the uid and
 `EvalExpression`, whose array/index cases multiply the index by 2), so the
 engine's uid store is the address space the original dereferences. A zero
 divisor leaves the pair untouched (the original would trap on `DIV`).
+
+### 134/138 pixel hit/collision tests (ported 2026-12-09)
+
+Both are the per-pixel half of the object model: palette index 0 is
+transparent, samples are taken in each sprite's own coordinates with the
+object's flip bytes applied, and a kind-2 composite is tested **part by
+part** (each part box placed by the same `x + hot - (dim-1)/2` rule as the
+renderer, honouring the flip flags), never by its union rect alone.
+
+- **138 = S_080** (`1000:6798`, wrapper `1008:1a5e`; `(handle, x, y)`,
+  gate(15) on the handle): status `+0x4E` gates unless `+0x5D` is set; then
+  the object rect (union of the part boxes), then `+0x5E` rect-only, then
+  the single sprite's pixel (source `flip_x ? w-1-x : x`,
+  `flip_y ? h-1-y : y`) or, with parts, every part whose own box holds the
+  point.
+- **134 = S_048** (`1000:09be`, wrapper `1008:1946`;
+  `(hA, hB, allowA, allowB, group)`, gate(15) on both handles): group check
+  when `group != 0`, status overrides `allowA`/`allowB`, `IntersectRect`
+  (`1000:5dd2`), then `1000:081e`: both composite -> every part pair
+  (`0854`); one composite -> every part against the other's whole sprite
+  (`0920`); neither -> the two whole sprites. The comparator (`1000:2306`)
+  succeeds on the first spot where **both** sprites are opaque.
+
+Port: `engine/src/script/scene.c` (`scene_hit_builtin`, behind
+`jg_runtime_ops.builtin` like 112, because it needs the container); decoded
+sprites are cached for one call and freed. Test: `test_hit_tests` (corpus)
+walks all 13 containers after `run_main` + ticks and covers every composite
+object the content builds -- **5 objects / 13 part instances** (JUNGMAIN 2
+objects with 3 and 2 parts, JUNGSHOT 1 with 2, JUNGINT1 1 with 3, JUNGINT2
+1 with 3) -- asserting 138 is 1 on an opaque pixel of every part and 0
+outside the union rect, 134 self-collision is 1, and 134 is 0 for a
+disjoint pair. The same test also compares both builtins against an
+independent in-test ground truth (decode each piece, walk the pixels) over the
+whole object box and over five relative offsets between object pairs, and it
+*fails* if either all-hit or all-miss, so a rect-only implementation cannot
+pass: 7,514 transparent-inside points and 45 hit / 725 miss collision pairs
+are currently exercised. Both mutations were checked by hand (make 138
+rect-only; make 134's compare rect-only): each one fails the suite.
+
+**Unverified:** `1000:2306`'s per-pixel mapping when **exactly one** side of a
+collision is mirrored. A first reading suggested it reverse-scans the mirrored
+stream (pairing reversed screen columns); a second reading of the same body
+suggests the port's "sample both at the same screen pixel" is equivalent. The
+port does the latter. No composite object in the 13 shipped containers is
+mirrored at run time, so no corpus case discriminates the two readings -- this
+needs a direct disassembly trace of `1000:2306` before it counts as settled.
 
 ## Call-site census (2026-12-03)
 
@@ -184,7 +233,7 @@ bundle's segment byte applying to all entries.
 ### TODO — sprite/object wrappers (S_xxx JUNGS01)
 
 107 (helper `0x6246`), 111 (current-object getter/setter), 114 (S_074),
-115 (S_075), 134 (S_048), 138 (S_080). *(131/132 ported 2026-12-03.)*
+115 (S_075). *(131/132 ported 2026-12-03; 134/138 ported 2026-12-09.)*
 
 ### TODO — window / GDI / input (low priority, mostly unused)
 

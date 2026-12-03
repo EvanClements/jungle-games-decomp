@@ -109,8 +109,8 @@ reads `argc`, pops right-to-left (`args[0]` = leftmost).
 | 109 | `1008:1250` | `(pause)` | pause/resume clock; resume shifts the pending-timer timestamps by the paused span | ported 2026-12-03 (was wrongly "show/hide") |
 | 131 | `1008:18b2` | `(handle)` | gate(15) then `S_078(obj)` = **read `obj+0x3E`** | ported |
 | 132 | `1008:18e8` | `(handle, value)` | gate(15) then `S_079(obj,value)` = **write `obj+0x3E`** | ported |
-| 134 | `1008:1946` | `(hA, hB, allowA, allowB, group)` | gate both, then `S_048`: group check, visibility override, `IntersectRect`, then a **pixel** overlap test (composite-aware). Returns 1/0 | open (needs pixel test) |
-| 138 | `1008:1a5e` | `(handle, x, y)` | gate(15), then `S_080`: rect test + per-pixel transparency test (or `+0x5E` rect-only). Returns 1/0 | open (needs pixel test) |
+| 134 | `1008:1946` | `(hA, hB, allowA, allowB, group)` | gate both, then `S_048`: group check, visibility override, `IntersectRect`, then a **pixel** overlap test (composite-aware). Returns 1/0 | ported 2026-12-09 (scene override) |
+| 138 | `1008:1a5e` | `(handle, x, y)` | gate(15), then `S_080`: rect test + per-pixel transparency test (or `+0x5E` rect-only). Returns 1/0 | ported 2026-12-09 (scene override) |
 | 111 | `1008:127e` | `(uid)` | attach a **type-14 cursor object** to the mouse (`FUN_1008_3604`); returns the previous one; uid 0 detaches | open |
 | 107 | `1008:11b6` | `(slot, field, vk)` | `FUN_1008_5066` = **write one of the 6 VK codes of an action chord** (`DS:0x3C + slot*12`); not a bank access at all | open (input model) |
 | 114 | `1008:12de` | 8 | `S_074` lerp; writes two near-pointer results | dead code: **0 call sites** |
@@ -150,7 +150,8 @@ script-visible scratch word: no JUNGS01 render/collision code reads it.
    `sprite far ptr@+0x28/+0x2A`, `blit flags@+0x3A`, rect `+0x04..+0x0A`.
 5. **Pixel test**: both 134 and 138 need "is palette index non-zero at
    (x,y)" over raw *and* RLE rows, honouring the mirror flags. `FUN_1000_304e`
-   reads one pixel; `FUN_1000_2306` compares two sprites over a rect.
+   reads one pixel; `FUN_1000_2306` compares two sprites over a rect. Ported
+   in `scene.c` behind the builtin override (see `builtin_port_status.md`).
 
 ## 5. Reproduce
 

@@ -110,12 +110,20 @@ static bool scene_res_data(void *ctx, uint16_t word, const uint8_t **data,
     return b.size != 0;
 }
 
+/* The pixel hit/collision tests (builtins 134/138) live further down, after
+   the object-rect helpers they share; forward-declare the dispatcher. */
+static bool scene_hit_builtin(jg_scene *s, uint16_t fn, const int32_t *args,
+                              uint16_t argc, int32_t *out);
+
 /* Builtin 112 (A_025 play): decode the active type-7 resource and hand PCM
-   to the audio sink. */
+   to the audio sink. Builtins 138 (S_080) and 134 (S_048) are the pixel
+   hit/collision tests. */
 static bool scene_builtin(void *ctx, uint16_t fn, const int32_t *args,
                           uint16_t argc, int32_t *out) {
     jg_scene *s = ctx;
     *out = 0;
+    if (fn == 134 || fn == 138)
+        return scene_hit_builtin(s, fn, args, argc, out);
     if (fn != 112) return false;
     if (argc < 1 || args[0] == 0 || s->active_audio < 0) return true;
 
@@ -456,6 +464,235 @@ static bool object_rect(jg_scene *s, jg_object *o, int16_t rect[4]) {
     int rows;
     if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) return false;
     sprite_rect(o, &hdr, rows, rect);
+    return true;
+}
+
+/* ---- pixel hit/collision tests (builtins 138 / 134) -------------------
+
+   Both are per-pixel transparency tests: palette index 0 is transparent and
+   the sample is taken in the sprite's own coordinates, mirrored by the
+   object's flip flags (JUNGS01 1000:304e). A composite object is tested part
+   by part, each part box placed by the same jg_sprite_box rule the renderer
+   uses. Decoded sprites are cached for the duration of one builtin call so
+   the pairwise composite test (at most 4 x 4 pairs) does not decode the same
+   sprite repeatedly; the cache is bounded and freed before returning. */
+
+typedef struct {
+    uint16_t      res;
+    bool          ok;
+    jg_sprite_hdr hdr;
+    uint8_t      *px;      /* jg_sprite_decode order (top-down display) */
+} hit_sprite;
+
+#define HIT_SPRITE_MAX (JG_MAX_PARTS * 2 + 2)   /* both part sets + both wholes */
+
+typedef struct {
+    hit_sprite s[HIT_SPRITE_MAX];
+    size_t     n;
+} hit_cache;
+
+typedef struct {
+    uint16_t sprite;    /* type-1 resource index */
+    int16_t  rect[4];   /* screen box, placed like the renderer places it */
+} hit_piece;
+
+static jg_object *scene_object(jg_scene *s, uint16_t handle) {
+    jg_runtime *rt = s->runtime;
+    jg_object *objs = jg_runtime_objects_mut(rt);
+    size_t n = jg_runtime_object_count(rt);
+    for (size_t i = 0; i < n; i++)
+        if (objs[i].handle == handle) return &objs[i];
+    return NULL;
+}
+
+static const hit_sprite *hit_sprite_get(jg_scene *s, hit_cache *c,
+                                        uint16_t res) {
+    for (size_t i = 0; i < c->n; i++)
+        if (c->s[i].res == res) return &c->s[i];
+    if (c->n >= HIT_SPRITE_MAX) return NULL;
+
+    hit_sprite *h = &c->s[c->n++];
+    memset(h, 0, sizeof *h);
+    h->res = res;
+
+    jg_blob b;
+    jg_error e;
+    if (jg_container_resource(&s->container, res, &b, &e) != JG_OK) return h;
+    if (jg_sprite_parse_header(&b, &h->hdr, &e) != JG_OK) return h;
+    size_t want = (size_t)h->hdr.stride * (size_t)h->hdr.count;
+    h->px = malloc(want ? want : 1);
+    if (!h->px) return h;
+    if (jg_sprite_decode(&b, h->px, want, &h->hdr, &e) != JG_OK) {
+        free(h->px);
+        h->px = NULL;
+        return h;
+    }
+    h->ok = true;
+    return h;
+}
+
+static void hit_cache_free(hit_cache *c) {
+    for (size_t i = 0; i < c->n; i++) free(c->s[i].px);
+    c->n = 0;
+}
+
+/* One pixel of a decoded sprite. `x`/`y` are box-relative; the flip flags
+   mirror them into source coordinates (0 <= x < width, 0 <= y < count). */
+static bool hit_sprite_opaque(const hit_sprite *h, bool mirror, bool flip_v,
+                              int32_t x, int32_t y) {
+    if (!h || !h->ok) return false;
+    if (x < 0 || y < 0 || x >= (int32_t)h->hdr.width ||
+        y >= (int32_t)h->hdr.count) return false;
+    if ((uint32_t)h->hdr.width > h->hdr.stride) return false;   /* malformed */
+    if (mirror) x = (int32_t)h->hdr.width - 1 - x;
+    if (flip_v) y = (int32_t)h->hdr.count - 1 - y;
+    return h->px[(size_t)y * (size_t)h->hdr.stride + (size_t)x] != 0;
+}
+
+/* The pieces a hit test walks: one per kind-2 part, or the object's single
+   current sprite as one piece. Returns the piece count (0 = no sprite). */
+static uint8_t object_pieces(jg_scene *s, const jg_object *o,
+                             hit_piece pieces[JG_MAX_PARTS]) {
+    if (o->part_count) {
+        uint8_t n = 0;
+        for (uint8_t i = 0; i < o->part_count && i < JG_MAX_PARTS; i++) {
+            jg_blob b;
+            jg_sprite_hdr hdr;
+            jg_error e;
+            if (jg_container_resource(&s->container, o->part_sprite[i], &b,
+                                      &e) != JG_OK) continue;
+            if (jg_sprite_parse_header(&b, &hdr, &e) != JG_OK) continue;
+            jg_sprite_box(&hdr, o->x, o->y, o->mirror, o->flip_v,
+                          pieces[n].rect);
+            pieces[n].sprite = o->part_sprite[i];
+            n++;
+        }
+        return n;
+    }
+    size_t sprite_index;
+    jg_sprite_hdr hdr;
+    int rows;
+    if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) return 0;
+    if (sprite_index > UINT16_MAX) return 0;
+    pieces[0].sprite = (uint16_t)sprite_index;
+    sprite_rect(o, &hdr, rows, pieces[0].rect);
+    return 1;
+}
+
+/* S_080 (JUNGS01 1000:6798): point hit test. Status (+0x4E) gates unless
+   +0x5D overrides, then the object rect, then +0x5E rect-only, then the
+   pixels: the single sprite, or every kind-2 part whose own box holds the
+   point. */
+static int32_t hit_test_point(jg_scene *s, jg_object *o, int32_t x,
+                              int32_t y) {
+    if (!o->visible && !o->hit_when_hidden) return 0;
+
+    int16_t rect[4];
+    if (!object_rect(s, o, rect)) return 0;
+    if (x < rect[0] || x >= rect[2] || y < rect[1] || y >= rect[3]) return 0;
+    if (o->hit_rect_only) return 1;
+
+    hit_piece pieces[JG_MAX_PARTS];
+    uint8_t n = object_pieces(s, o, pieces);
+    hit_cache cache;
+    memset(&cache, 0, sizeof cache);
+    int32_t hit = 0;
+    for (uint8_t i = 0; i < n && !hit; i++) {
+        if (x < pieces[i].rect[0] || x >= pieces[i].rect[2] ||
+            y < pieces[i].rect[1] || y >= pieces[i].rect[3]) continue;
+        const hit_sprite *h = hit_sprite_get(s, &cache, pieces[i].sprite);
+        if (hit_sprite_opaque(h, o->mirror, o->flip_v,
+                              x - pieces[i].rect[0],
+                              y - pieces[i].rect[1]))
+            hit = 1;
+    }
+    hit_cache_free(&cache);
+    return hit;
+}
+
+/* S_048 (JUNGS01 1000:09be): collision query. Group and status gates, then
+   the rect intersection; a composite side is tested part by part (1000:081e,
+   0854, 0920), a non-composite side as one whole sprite, and the pixel
+   compare (1000:2306) succeeds on the first spot where both are opaque. */
+static int32_t hit_test_collide(jg_scene *s, jg_object *a, jg_object *b,
+                                bool force_a, bool force_b,
+                                bool same_group) {
+    if (same_group && a->group != b->group) return 0;
+    if (!a->visible && !force_a) return 0;
+    if (!b->visible && !force_b) return 0;
+
+    int16_t ra[4], rb[4];
+    if (!object_rect(s, a, ra) || !object_rect(s, b, rb)) return 0;
+    if (!(ra[0] < rb[2] && ra[2] > rb[0] &&
+          ra[1] < rb[3] && ra[3] > rb[1])) return 0;
+
+    hit_piece pa[JG_MAX_PARTS], pb[JG_MAX_PARTS];
+    uint8_t na = object_pieces(s, a, pa);
+    uint8_t nb = object_pieces(s, b, pb);
+    if (na == 0 || nb == 0) return 0;
+
+    hit_cache cache;
+    memset(&cache, 0, sizeof cache);
+    int32_t hit = 0;
+    for (uint8_t i = 0; i < na && !hit; i++) {
+        for (uint8_t j = 0; j < nb && !hit; j++) {
+            int32_t l = pa[i].rect[0] > pb[j].rect[0] ? pa[i].rect[0]
+                                                     : pb[j].rect[0];
+            int32_t t = pa[i].rect[1] > pb[j].rect[1] ? pa[i].rect[1]
+                                                     : pb[j].rect[1];
+            int32_t r = pa[i].rect[2] < pb[j].rect[2] ? pa[i].rect[2]
+                                                     : pb[j].rect[2];
+            int32_t bo = pa[i].rect[3] < pb[j].rect[3] ? pa[i].rect[3]
+                                                      : pb[j].rect[3];
+            if (l >= r || t >= bo) continue;
+            /* Defensive: wrapped int16 boxes could otherwise describe an
+               enormous scan region. Shipped content never approaches this. */
+            if ((int64_t)(r - l) * (int64_t)(bo - t) > (int64_t)1 << 22) continue;
+            const hit_sprite *ha = hit_sprite_get(s, &cache, pa[i].sprite);
+            const hit_sprite *hb = hit_sprite_get(s, &cache, pb[j].sprite);
+            if (!ha || !hb || !ha->ok || !hb->ok) continue;
+            for (int32_t y = t; y < bo && !hit; y++) {
+                for (int32_t x = l; x < r; x++) {
+                    if (!hit_sprite_opaque(ha, a->mirror, a->flip_v,
+                                           x - pa[i].rect[0],
+                                           y - pa[i].rect[1]))
+                        continue;
+                    if (hit_sprite_opaque(hb, b->mirror, b->flip_v,
+                                          x - pb[j].rect[0],
+                                          y - pb[j].rect[1])) {
+                        hit = 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    hit_cache_free(&cache);
+    return hit;
+}
+
+/* Builtins 134 (S_048) and 138 (S_080) sit behind the type-15 gate
+   (FUN_1008_6782): each handle must name a *bound* type-15 object. A destroyed
+   object keeps its type and handle (only alive/visible are cleared), exactly
+   as JUNGS01's bank entry survives S_010, so `alive` is deliberately not part
+   of the gate -- the status byte is, and it clears on destroy. */
+static bool scene_hit_builtin(jg_scene *s, uint16_t fn, const int32_t *args,
+                              uint16_t argc, int32_t *out) {
+    *out = 0;
+    if (fn == 138) {
+        if (argc < 3) return true;
+        jg_object *o = scene_object(s, (uint16_t)args[0]);
+        if (!o || o->res1_type != 15) return true;
+        *out = hit_test_point(s, o, (int32_t)(int16_t)args[1],
+                              (int32_t)(int16_t)args[2]);
+        return true;
+    }
+    if (argc < 5) return true;
+    jg_object *a = scene_object(s, (uint16_t)args[0]);
+    jg_object *b = scene_object(s, (uint16_t)args[1]);
+    if (!a || !b || a->res1_type != 15 || b->res1_type != 15) return true;
+    *out = hit_test_collide(s, a, b, args[2] != 0, args[3] != 0,
+                            args[4] != 0);
     return true;
 }
 

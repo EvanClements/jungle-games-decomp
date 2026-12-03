@@ -763,6 +763,388 @@ static int test_composite_parts(const char *dir) {
     return 0;
 }
 
+/* Call a builtin through the runtime expression environment. The scene's
+   builtin override is what implements 134/138, so this exercises the real
+   dispatch path. */
+static int32_t call_builtin(jg_runtime *rt, uint16_t fn, const int32_t *args,
+                            uint16_t argc) {
+    const jg_expr_env *env = jg_runtime_env(rt);
+    return env->call_builtin(env->ctx, fn, args, argc);
+}
+
+/* Sprite resource -> decoded pixels (caller frees). */
+static bool test_decode_sprite(jg_scene *s, uint16_t res, jg_sprite_hdr *hdr,
+                               uint8_t **px) {
+    jg_blob b;
+    jg_error e;
+    if (jg_container_resource(jg_scene_container(s), res, &b, &e) != JG_OK)
+        return false;
+    if (jg_sprite_parse_header(&b, hdr, &e) != JG_OK) return false;
+    size_t want = (size_t)hdr->stride * (size_t)hdr->count;
+    *px = malloc(want ? want : 1);
+    if (!*px) return false;
+    if (jg_sprite_decode(&b, *px, want, hdr, &e) != JG_OK) {
+        free(*px);
+        *px = NULL;
+        return false;
+    }
+    return true;
+}
+
+/* Object box: the union of the kind-2 part boxes, else the current sprite box
+   -- the same rule the scene's object_rect uses. */
+static bool test_object_box(jg_scene *s, const jg_object *o, int16_t rect[4]) {
+    jg_container *c = jg_scene_container(s);
+    if (o->part_count) {
+        bool any = false;
+        for (uint8_t i = 0; i < o->part_count && i < JG_MAX_PARTS; i++) {
+            jg_blob b;
+            jg_sprite_hdr h;
+            jg_error e;
+            if (jg_container_resource(c, o->part_sprite[i], &b, &e) != JG_OK)
+                continue;
+            if (jg_sprite_parse_header(&b, &h, &e) != JG_OK) continue;
+            int16_t r[4];
+            jg_sprite_box(&h, o->x, o->y, o->mirror, o->flip_v, r);
+            if (!any) { memcpy(rect, r, sizeof r); any = true; }
+            else {
+                if (r[0] < rect[0]) rect[0] = r[0];
+                if (r[1] < rect[1]) rect[1] = r[1];
+                if (r[2] > rect[2]) rect[2] = r[2];
+                if (r[3] > rect[3]) rect[3] = r[3];
+            }
+        }
+        return any;
+    }
+
+    uint16_t res;
+    if (o->res1_type == 1) {
+        res = o->res1;
+    } else if (o->res1_type == 15) {
+        jg_blob t15;
+        jg_error e;
+        if (jg_container_resource(c, o->res1, &t15, &e) != JG_OK)
+            return false;
+        if (t15.size < 0x14) return false;
+        uint16_t count = rd16(t15.data + 2);
+        if (count == 0) return false;
+        uint16_t uid = rd16(t15.data + 0x14 +
+                            (size_t)((uint16_t)o->frame % count) * 2);
+        size_t idx;
+        if (!jg_container_find_uid(c, 1, uid, &idx)) return false;
+        res = (uint16_t)idx;
+    } else {
+        return false;
+    }
+
+    jg_blob b;
+    jg_sprite_hdr h;
+    jg_error e;
+    if (jg_container_resource(c, res, &b, &e) != JG_OK) return false;
+    if (jg_sprite_parse_header(&b, &h, &e) != JG_OK) return false;
+    jg_sprite_box(&h, o->x, o->y, o->mirror, o->flip_v, rect);
+    return true;
+}
+
+/* Independent ground truth for the two pixel builtins: decode each piece
+   (kind-2 parts, or the object's current sprite) and test pixels directly, the
+   way JUNGS01's 1000:304e does. The tests below compare the engine's answers
+   against this, so a rect-only implementation cannot pass. */
+typedef struct {
+    uint16_t sprite;
+    int16_t  rect[4];
+    jg_sprite_hdr hdr;
+    uint8_t *px;
+} gt_piece;
+
+static uint8_t gt_pieces(jg_scene *s, const jg_object *o,
+                         gt_piece out[JG_MAX_PARTS]) {
+    uint8_t n = 0;
+    if (o->part_count) {
+        for (uint8_t i = 0; i < o->part_count && i < JG_MAX_PARTS; i++) {
+            memset(&out[n], 0, sizeof out[n]);
+            if (!test_decode_sprite(s, o->part_sprite[i], &out[n].hdr,
+                                    &out[n].px))
+                continue;
+            out[n].sprite = o->part_sprite[i];
+            jg_sprite_box(&out[n].hdr, o->x, o->y, o->mirror, o->flip_v,
+                          out[n].rect);
+            n++;
+        }
+        return n;
+    }
+    int16_t box[4];
+    if (!test_object_box(s, o, box)) return 0;
+    uint16_t res = 0;
+    if (o->res1_type == 1) {
+        res = o->res1;
+    } else if (o->res1_type == 15) {
+        jg_container *c = jg_scene_container(s);
+        jg_blob t15;
+        jg_error e;
+        if (jg_container_resource(c, o->res1, &t15, &e) != JG_OK) return 0;
+        if (t15.size < 0x14) return 0;
+        uint16_t cnt = rd16(t15.data + 2);
+        if (cnt == 0) return 0;
+        uint16_t uid = rd16(t15.data + 0x14 +
+                            (size_t)((uint16_t)o->frame % cnt) * 2);
+        size_t idx;
+        if (!jg_container_find_uid(c, 1, uid, &idx)) return 0;
+        res = (uint16_t)idx;
+    } else {
+        return 0;
+    }
+    memset(&out[0], 0, sizeof out[0]);
+    if (!test_decode_sprite(s, res, &out[0].hdr, &out[0].px)) return 0;
+    out[0].sprite = res;
+    memcpy(out[0].rect, box, sizeof box);
+    return 1;
+}
+
+static void gt_free(gt_piece *p, uint8_t n) {
+    for (uint8_t i = 0; i < n; i++) free(p[i].px);
+}
+
+static bool gt_opaque(const gt_piece *p, bool mirror, bool flip_v,
+                      int32_t x, int32_t y) {
+    if (!p->px) return false;
+    if (x < 0 || y < 0 || x >= (int32_t)p->hdr.width ||
+        y >= (int32_t)p->hdr.count) return false;
+    if (mirror) x = (int32_t)p->hdr.width - 1 - x;
+    if (flip_v) y = (int32_t)p->hdr.count - 1 - y;
+    return p->px[(size_t)y * p->hdr.stride + (size_t)x] != 0;
+}
+
+/* Ground truth for S_080. */
+static bool gt_point(jg_scene *s, const jg_object *o, int32_t x, int32_t y) {
+    if (!o->visible && !o->hit_when_hidden) return false;
+    int16_t box[4];
+    if (!test_object_box(s, o, box)) return false;
+    if (x < box[0] || x >= box[2] || y < box[1] || y >= box[3]) return false;
+    if (o->hit_rect_only) return true;
+    gt_piece pc[JG_MAX_PARTS];
+    uint8_t n = gt_pieces(s, o, pc);
+    bool hit = false;
+    for (uint8_t i = 0; i < n && !hit; i++) {
+        if (x < pc[i].rect[0] || x >= pc[i].rect[2] ||
+            y < pc[i].rect[1] || y >= pc[i].rect[3]) continue;
+        hit = gt_opaque(&pc[i], o->mirror, o->flip_v,
+                        x - pc[i].rect[0], y - pc[i].rect[1]);
+    }
+    gt_free(pc, n);
+    return hit;
+}
+
+/* Ground truth for S_048 (force flags set, same_group = 0). */
+static bool gt_collide(jg_scene *s, const jg_object *a, const jg_object *b) {
+    int16_t ra[4], rb[4];
+    if (!test_object_box(s, a, ra) || !test_object_box(s, b, rb)) return false;
+    if (!(ra[0] < rb[2] && ra[2] > rb[0] &&
+          ra[1] < rb[3] && ra[3] > rb[1])) return false;
+    gt_piece pa[JG_MAX_PARTS], pb[JG_MAX_PARTS];
+    uint8_t na = gt_pieces(s, a, pa);
+    uint8_t nb = gt_pieces(s, b, pb);
+    bool hit = false;
+    for (uint8_t i = 0; i < na && !hit; i++) {
+        for (uint8_t j = 0; j < nb && !hit; j++) {
+            int32_t l = pa[i].rect[0] > pb[j].rect[0] ? pa[i].rect[0] : pb[j].rect[0];
+            int32_t t = pa[i].rect[1] > pb[j].rect[1] ? pa[i].rect[1] : pb[j].rect[1];
+            int32_t r = pa[i].rect[2] < pb[j].rect[2] ? pa[i].rect[2] : pb[j].rect[2];
+            int32_t bo = pa[i].rect[3] < pb[j].rect[3] ? pa[i].rect[3] : pb[j].rect[3];
+            if (l >= r || t >= bo) continue;
+            for (int32_t y = t; y < bo && !hit; y++)
+                for (int32_t x = l; x < r && !hit; x++)
+                    if (gt_opaque(&pa[i], a->mirror, a->flip_v,
+                                  x - pa[i].rect[0], y - pa[i].rect[1]) &&
+                        gt_opaque(&pb[j], b->mirror, b->flip_v,
+                                  x - pb[j].rect[0], y - pb[j].rect[1]))
+                        hit = true;
+        }
+    }
+    gt_free(pa, na);
+    gt_free(pb, nb);
+    return hit;
+}
+
+/* Builtins 138 (S_080 point hit test) and 134 (S_048 collision query) are
+   pixel tests, and both must cover a composite object's every kind-2 part --
+   not just its union rect. Walk every container and, for every object that
+   ends up with a part set, assert:
+     - 138 is 1 on an opaque pixel of every part,
+     - 138 is 0 just outside the object rect,
+     - 134(A, A, force, force, 0) is 1 (self collision over the opaque parts),
+     - 134(A, B, force, force, 0) is 0 for a B whose box is disjoint from A. */
+static int test_hit_tests(const char *dir) {
+    static const char *const names[] = {
+        "JUNGLE.BIN", "JUNGMAIN.BIN", "JUNGBUGD.BIN", "JUNGBURP.BIN",
+        "JUNGHIPP.BIN", "JUNGPINB.BIN", "JUNGSHOT.BIN", "JUNGINT1.BIN",
+        "JUNGINT2.BIN", "JUNGCRED.BIN", "JUNGOPTS.BIN", "JUNGPRTY.BIN",
+        "JUNGSCOR.BIN",
+    };
+    size_t composite = 0, part_pixels = 0, disjoint_checks = 0;
+    size_t gap_checks = 0, collide_hits = 0, collide_misses = 0;
+
+    for (size_t k = 0; k < sizeof names / sizeof names[0]; k++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, names[k]);
+        jg_error e;
+        jg_scene *s = jg_scene_open(path, &e);
+        CHECK(s != NULL);
+        CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+        for (uint32_t t = 16; t <= 2000; t += 16) {
+            jg_scene_tick(s, t);
+            jg_scene_animate(s, t);
+        }
+
+        jg_runtime *rt = jg_scene_runtime(s);
+        jg_object *objs = jg_runtime_objects_mut(rt);
+        size_t n = jg_runtime_object_count(rt);
+
+        for (size_t i = 0; i < n; i++) {
+            if (!objs[i].part_count) continue;
+            composite++;
+            CHECK(objs[i].res1_type == 15);
+            /* +0x5D: a status-0 object is still geometrically testable. */
+            objs[i].hit_when_hidden = true;
+
+            int16_t box[4];
+            CHECK(test_object_box(s, &objs[i], box));
+
+            for (uint8_t p = 0; p < objs[i].part_count; p++) {
+                jg_sprite_hdr h;
+                uint8_t *px = NULL;
+                CHECK(test_decode_sprite(s, objs[i].part_sprite[p], &h, &px));
+                int16_t pb[4];
+                jg_sprite_box(&h, objs[i].x, objs[i].y, objs[i].mirror,
+                              objs[i].flip_v, pb);
+
+                bool found = false, part_hit = false;
+                for (int row = 0; row < (int)h.count && !found; row++) {
+                    for (int col = 0; col < (int)h.width; col++) {
+                        int sy = objs[i].flip_v ? (int)h.count - 1 - row : row;
+                        int sx = objs[i].mirror ? (int)h.width - 1 - col : col;
+                        if (!px[(size_t)sy * h.stride + (size_t)sx]) continue;
+                        int32_t args[3];
+                        args[0] = (int32_t)objs[i].handle;
+                        args[1] = pb[0] + col;
+                        args[2] = pb[1] + row;
+                        part_hit = call_builtin(rt, 138, args, 3) == 1;
+                        found = true;
+                        break;
+                    }
+                }
+                free(px);
+                CHECK(found);      /* every shipped part sprite has a pixel */
+                CHECK(part_hit);   /* 138 hits this part's opaque pixel */
+                part_pixels++;
+            }
+
+            int32_t args[5];
+            args[0] = (int32_t)objs[i].handle;
+            args[1] = (int32_t)objs[i].handle;
+            args[2] = 1;   /* forceA */
+            args[3] = 1;   /* forceB */
+            args[4] = 0;   /* sameGroup */
+            CHECK(call_builtin(rt, 134, args, 5) == 1);
+
+            args[0] = (int32_t)objs[i].handle;
+            args[1] = box[2];   /* just past the right edge */
+            args[2] = box[1];
+            CHECK(call_builtin(rt, 138, args, 3) == 0);
+
+            /* 138 must agree with the ground truth over the whole object box:
+               a rect-only implementation returns 1 on every inside point, so a
+               single transparent inside point (a union gap, or a hole in a
+               part) is enough to catch it. */
+            size_t inside = 0;
+            for (int32_t y = box[1]; y < box[3]; y += 3) {
+                for (int32_t x = box[0]; x < box[2]; x += 3) {
+                    bool want = gt_point(s, &objs[i], x, y);
+                    args[0] = (int32_t)objs[i].handle;
+                    args[1] = x;
+                    args[2] = y;
+                    int32_t got = call_builtin(rt, 138, args, 3);
+                    if ((got != 0) != want) {
+                        fprintf(stderr, "%s handle %u: 138(%d,%d)=%d want %d\n",
+                                names[k], objs[i].handle, (int)x, (int)y,
+                                (int)got, (int)want);
+                        CHECK(0);
+                    }
+                    if (!want) gap_checks++;
+                    else inside++;
+                }
+            }
+            CHECK(inside > 0);   /* the box has opaque points too */
+
+            /* 134 against another type-15 object at several offsets: compare
+               with the ground truth, and require both outcomes so neither a
+               constant 0 nor a rect-only compare can pass. */
+            for (size_t j = 0; j < n; j++) {
+                if (j == i || objs[j].res1_type != 15) continue;
+                int16_t ox = objs[j].x, oy = objs[j].y;
+                static const int16_t offs[5][2] = {
+                    {0, 0}, {12, 0}, {0, 12}, {-12, 0}, {24, 24}
+                };
+                for (size_t oi = 0; oi < 5; oi++) {
+                    objs[j].x = (int16_t)(ox + offs[oi][0]);
+                    objs[j].y = (int16_t)(oy + offs[oi][1]);
+                    bool want = gt_collide(s, &objs[i], &objs[j]);
+                    args[0] = (int32_t)objs[i].handle;
+                    args[1] = (int32_t)objs[j].handle;
+                    args[2] = 1;
+                    args[3] = 1;
+                    args[4] = 0;
+                    int32_t got = call_builtin(rt, 134, args, 5);
+                    if ((got != 0) != want) {
+                        fprintf(stderr,
+                                "%s 134(%u,%u)@%d,%d = %d want %d\n", names[k],
+                                objs[i].handle, objs[j].handle,
+                                (int)offs[oi][0], (int)offs[oi][1],
+                                (int)got, (int)want);
+                        CHECK(0);
+                    }
+                    if (want) collide_hits++; else collide_misses++;
+                }
+                objs[j].x = ox;
+                objs[j].y = oy;
+            }
+
+            bool got_disjoint = false;
+            for (size_t j = 0; j < n && !got_disjoint; j++) {
+                if (j == i || objs[j].res1_type != 15) continue;
+                int16_t other[4];
+                if (!test_object_box(s, &objs[j], other)) continue;
+                if (other[2] <= other[0] || other[3] <= other[1]) continue;
+                if (box[0] < other[2] && box[2] > other[0] &&
+                    box[1] < other[3] && box[3] > other[1]) continue;
+                args[0] = (int32_t)objs[i].handle;
+                args[1] = (int32_t)objs[j].handle;
+                args[2] = 1;
+                args[3] = 1;
+                args[4] = 0;
+                CHECK(call_builtin(rt, 134, args, 5) == 0);
+                got_disjoint = true;
+                disjoint_checks++;
+            }
+            CHECK(got_disjoint);
+        }
+        jg_scene_close(s);
+    }
+
+    CHECK(composite >= 3);        /* JUNGSHOT 1, JUNGMAIN 2, JUNGINT1/2 1 each */
+    CHECK(disjoint_checks >= 3);
+    /* Regression strength: the pixel logic must actually be exercised in both
+       directions, or a rect-only implementation would pass. */
+    CHECK(gap_checks > 0);        /* a point inside the box on no opaque pixel */
+    CHECK(collide_hits > 0);
+    CHECK(collide_misses > 0);    /* overlapping boxes, no opaque pixel pair */
+    printf("  hit tests: %zu composite objects, %zu part pixels, "
+           "%zu disjoint pairs, %zu transparent inside points, "
+           "%zu/%zu collide hit/miss\n", composite, part_pixels, disjoint_checks,
+           gap_checks, collide_hits, collide_misses);
+    return 0;
+}
+
 static int test_slot3_inits(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -840,6 +1222,7 @@ int main(void) {
     if (test_created_objects(dir)) return 1;
     if (test_type13_movers(dir)) return 1;
     if (test_composite_parts(dir)) return 1;
+    if (test_hit_tests(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_render(dir)) return 1;

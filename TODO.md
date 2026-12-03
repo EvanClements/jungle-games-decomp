@@ -400,7 +400,7 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (21 of 114 left)
+### P0 — Finish the builtin library (19 of 114 left)
 Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
 Do the ones shipped content actually calls first.
 
@@ -416,13 +416,18 @@ Do the ones shipped content actually calls first.
       multiply.
 - [x] **131/132** — the object scratch word `+0x3E` (S_078/S_079) — done
       2026-12-03 (`test_object_attr`).
-- [ ] **134 (27 sites) and 138 (8 sites).** Both are pixel tests: 134 is
+- [x] **134 (27 sites) and 138 (8 sites).** Both are pixel tests: 134 is
       `S_048` (group + visibility + rect intersect + "both sprites non-zero
       at the same pixel", composite-aware), 138 is `S_080` (rect test then a
-      per-pixel transparency test, or `+0x5E` rect-only). Need a
-      pixel-at-(x,y) reader over decoded rows, then the logic lives in the
-      scene override because it needs the container. Semantics are pinned in
-      `findings/descriptor_bank.md` §3 and `sprite_object_struct.md` §2.
+      per-pixel transparency test, or `+0x5E` rect-only). Done 2026-12-09:
+      `scene_hit_builtin` in the scene override (needs the container), tested
+      by `test_hit_tests` over every composite object in the corpus, and
+      compared there against an independent in-test ground truth over the whole
+      object box plus five offsets between object pairs (7,514
+      transparent-inside points, 45 hit / 725 miss pairs). Both rect-only
+      mutations were verified to fail the suite. The one-sided-mirror pixel
+      mapping of `1000:2306` is still **unverified** (unreachable in shipped
+      content) — see `findings/builtin_port_status.md`.
 - [ ] **111 (34 sites)** — attach a **type-14 cursor object** to the mouse
       and return the previous one (`FUN_1008_3604`); needs a cursor object
       model plus mouse position from the platform layer.
