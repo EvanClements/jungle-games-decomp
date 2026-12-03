@@ -354,14 +354,23 @@ consequence: only the 114 builtins need reimplementing. (Likely target of
 GetProcAddress when used: JUNGLE.EXE's own generic `RT_001`–`RT_040`
 exports.)
 
-**uid→handle binding: SOLVED** (2026-07-16). The 0x3B/0x3C records are
-object-variable *definitions*: handler `0xBC48` dispatches by subtype to the
-quartet `0xB9FA/0xBA7A/0xBAF2/0xBB7A`, each of which creates/loads an object
-from the record's `0x8000`-flagged resource numbers (name buffer `DS:0xCE4`)
-and writes the returned handle into the uid's slot in the `0x151E`/`0x27FC`
-variable tables. Complete uid lifecycle: bind record defines `v_uid` =
-object handle → scripts read it (token 0x02), call builtins on it, assign
-over it; locals (0x13FE+) are frame-relative.
+**uid→handle binding: RETRACTED 2026-12-03 — 0x3B/0x3C is INI profile
+I/O, not object binding.** Handler `FUN_1008_aa68` (`1008:aa68`) reads
+`{tag, slot, key-str, file-str, cipher, kind}` (10 bytes) and does
+`slot = atoi(GetPrivateProfileString(key,file))` for 0x3B / `WritePrivateProfileString(key,itoa(slot))`
+for 0x3C (string variants via `LSTRCPYN` into `DS:0xCE4`). It never touches
+the resource bank; `0xBC48`/`0xB9FA`/`0xBA7A`/`0xBAF2`/`0xBB7A` were
+misattributed file offsets (they land inside `FUN_1008_b96e` etc.).
+
+The real uid→handle rule is `resolve()`: script word `< 0x13FE` = static slot
+(`DS:0x151E + 2w`), `0x13FE..0x159E` = frame local, `>= 0x159F` = raw handle
+`w + 0x7531 (mod 0x10000)` — i.e. **uid = resource index + 0x8ACF**, so a
+script literal `0x8B16` resolves to handle `0x47` = resource 71. Objects are
+created by tag **0x02** (`{tag, uid}`, 4 bytes -> `RESGETTYPE` -> `1008:669c`
+-> type-15 instantiate `1008:5e9a` -> `S_009`) and tag **0x05**
+(`{tag, obj_uid, behaviour_uid, flags}`, 8 bytes -> `1008:a312`), plus
+builtin 101. Type-1 resources are never objects: they are animation *frames*
+of a type-15. See `findings/descriptor_bank.md` §6.
 
 **S_/A_ ordinal semantics (first pass, 2026-07-16)** — 44 exports annotated
 in DB table **`dll_export_notes`** from their decompiled bodies. JUNGS01 is
@@ -827,14 +836,14 @@ Directly disassembled `0x254`: `push cs; pop ds; mov ah,9; int 0x21; mov
 ax,0x4c01; int 0x21` — the classic MS-DOS "print string, then
 `ExitProcess`" idiom, i.e. genuinely inside this NE file's leftover DOS
 stub ("This program requires Microsoft Windows"), which sits before the
-real code segments in the file layout. This is consistent with, and now
-explains, the already-solved uid→handle binding mechanism: sprites are
-never created via tag 0x02/`0x787C` at all — they're bound directly via
-tag 0x3B/0x3C (`0xB9FA`/`0xBA7A`/`0xBAF2`/`0xBB7A`, solved 2026-07-16).
-The generic per-type dispatcher trio was written to cover 16 resource
-type slots but this specific title's shipped scripts never issue a
-tag-0x02 create for type 1, so that slot's table entry is uninitialized
-leftover/dead data rather than a bug.
+real code segments in the file layout. The dispatcher trio was written to
+cover 16 resource type slots; this title's scripts never issue a tag-0x02
+create for type 1, so that slot's table entry is uninitialized
+leftover/dead data rather than a bug. **Confirmed 2026-12-03 and the
+"binding" story retracted:** type-1 resources become objects only as
+animation frames of a type-15 (`S_009` is called from exactly one place,
+type-15 instantiate). Tag 0x3B/0x3C is INI profile I/O — see the retraction
+above.
 
 **`0x7698` = destroy-object dispatcher**, same index arithmetic and
 16-entry table shape, table at `0x64d0`. Type 1's destroy entry (`0xff`)

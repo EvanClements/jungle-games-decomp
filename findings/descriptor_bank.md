@@ -169,3 +169,82 @@ Ghidra headless on a copy: program `JUNGLE.EXE` (`/tmp/verifyexe`), script
 
 `tools/builtin_usage.py --sites ID` gives the shipped call sites
 (107=60, 111=34, 114=0, 115=3, 131=43, 132=28, 134=27, 138=8).
+
+## 6. Object creation, the anchor, and tag 0x3B/0x3C (2026-12-03, second pass)
+
+Answers "where is a sprite object's position initialised": **nowhere.** The
+anchor (`obj+0x00/+0x02`) starts at **0** and only ever changes through a
+move. Evidence below is instruction-level from `JUNGS01.DLL` (stores
+enumerated over all 219 functions) and `JUNGLE.EXE`.
+
+### 6.1 The only anchor writers
+
+| writer | address | what |
+|---|---|---|
+| `FUN_1000_10c8` | `1000:10e2` | the allocator: `LocalAlloc(LMEM_ZEROINIT, 0x5F)` -> whole object zero, **anchor = 0** |
+| `FUN_1000_37ca` | `1000:3815/381a` | the move helper: `x = arg` (abs) or `x += dx` (rel), same for y, then shifts the rect by the delta |
+| `S_045` | `1000:6dc4` | state transfer on a type-15 re-bind (copies another object's fields) |
+| `S_007` | `1000:1563` | template byte-copy; **no caller at all** (dormant) |
+
+`FUN_1000_61de` and `FUN_1000_1278` write only the **rect** (`+0x04..+0x0B`)
+from the anchor, with the same formula:
+
+```
+left = x + hot_x - (w-1)/2      top = y + hot_y - (h-1)/2
+right = left + w                bottom = top + h
+```
+
+`S_009(ctx, group, sprite_ofs, sprite_seg)` (`1000:15b0`) is the sprite-object
+constructor. With `(0,0)` — which is what the type-15 instantiator always
+passes — it allocates a zeroed object, binds no sprite, and leaves the rect
+zero. So **"initial anchor" does not exist as a concept**; the hot spot plus
+explicit moves do all the placing.
+
+### 6.2 Creation paths that matter (the model the engine still lacks)
+
+- **tag 0x02** `{u16 tag, u16 uid}` (4 B): `resolve(uid)` -> handle ->
+  `RESGETTYPE` -> `FUN_1008_669c(type, uid)` -> per-type instantiate;
+  type 15 -> `FUN_1008_5e9a` -> `S_009(ctx,0,0,resolve(payload+0x0C))`.
+- **tag 0x05** `{tag, obj_uid, behaviour_uid, flags}` (8 B): `FUN_1008_a312`
+  -> instantiate the type-15, optionally `S_025`, then bind the type-13
+  behaviour (`S_039`) and run the 17-case behaviour dispatcher.
+- builtin **101** (create type-15 by uid) is a third path.
+- Type-15 instantiation then builds the frame list: each uid in
+  `payload+0x14` is loaded (`669c`), and `S_003` appends `{ofs,seg}` to
+  `obj+0x30` (4-byte entries, `obj+0x40` = count); the **first** batch calls
+  `FUN_1000_1278` to compute the box once, and every later frame change
+  recomputes it via `FUN_1000_63ee` -> `61de`.
+- **type-10** `{u16 uid, i16 dx, i16 dy}` is a **hot-spot override**: the
+  loader copies the referenced type-1's 20-byte header into a fresh block and
+  replaces `+0x0A/+0x0C` with `dx/dy` (`1008:5a66`). It never sets x/y.
+
+### 6.3 Consequence for JUNGMAIN (the concrete case)
+
+`uid 0x13A6` is not a sprite: it is a **profile-backed settings slot**
+(`0x3B 00 A6 13 52 80 08 80 00 00` = load int from profile key). The
+101x159 / hot(-80,-26) sprite is `res 82` = **frame 10 of the type-15
+animation `res 71`** (`uid 0x8B16`), whose script object is created by
+`05 00 16 8B 17 8B 00 00` in `res 62`. `JUNGMAIN` contains **zero**
+`0x24`/`0x3F` move records and an empty slot 3, so that object's anchor
+really is `(0,0)` and its box really is `(-130,-105)-(-29,54)` for frame 10.
+Negative/off-corner boxes are normal here (JUNGHIPP/JUNGBURP pass literal
+negative coordinates encoded as `coord - 0x7531`).
+
+**Therefore the engine's current object table is a misreading**: it creates
+objects from tag 0x3B/0x3C records (INI ops) and renders type-1 resources
+directly. The faithful model is: objects come from 0x02/0x05; type-1 is a
+frame; positions come only from 0x24/0x3F (absolute/relative, operands
+`resolve()`d, and the move force-instantiates the object). Until that is
+ported, JUNGMAIN's menu will not render correctly by any placement tweak —
+the earlier "anchor init" puzzle was an artefact of the wrong object model.
+
+### 6.4 Reproduce
+
+```
+1000:10c8  zeroed alloc        1000:15b0  S_009 ctor      1000:1278  creation box
+1000:61de  per-frame box       1000:37ca  the only mover  1000:0178/022c  S_051/S_038
+1008:c724  record executor     1008:c874  tag 0x02          1008:c926  tag 0x05
+1008:669c  type dispatch       1008:5e9a  type-15 instantiate
+1008:a312  tag 0x05 handler    1008:5a66  type-10 hot override
+1008:9a2c  tag 0x3F            1008:9444  tag 0x24
+```

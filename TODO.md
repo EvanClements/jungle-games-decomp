@@ -459,13 +459,32 @@ at the output stage. Decode side is done and byte-exact.
 - [x] Descriptor bank / object field model decoded (2026-12-03) —
       `findings/descriptor_bank.md`. The bank itself is only needed for exact
       handle semantics; the object *fields* are what the builtins use.
-- [ ] **Bound type-1 object anchor init.** Placement is now the verified
-      `x ± hot − (dim−1)/2` (centre + hot spot), but a bound sprite object's
-      `obj+0x00/+0x02` is still 0, so JUNGMAIN's title sprite lands off screen
-      where the old (wrong) formula used to hide the gap. Find where the
-      original initialises the anchor (the type-1 instantiate at
-      `1008:59d2` only loads the payload; look at the descriptor/ctor path and
-      `S_009`). **This is the visible-regression blocker for the render fix.**
+- [x] **Anchor init: RESOLVED 2026-12-03 — it does not exist.** The object
+      allocator is `LocalAlloc(LMEM_ZEROINIT, 0x5F)` (`1000:10c8`), so the
+      anchor (`obj+0x00/+0x02`) starts at 0; the only movers are
+      `FUN_1000_37ca` (`1000:3815`) via tags 0x24/0x3F and the re-bind state
+      copy `S_045`. `S_009` receives `(0,0)` at the only call site. JUNGMAIN
+      has zero move records, so its menu object's box really is
+      `(-130,-105)-(-29,54)` — negative placements are normal here.
+- [ ] **RE-SCOPED: the object-creation model is wrong.** The engine builds
+      objects from tag 0x3B/0x3C records, but those are **INI profile
+      load/save** (`FUN_1008_aa68`), not binding — and it renders type-1
+      resources directly, which the original never does (type-1 is only an
+      animation *frame*). The faithful model, fully specified with addresses
+      in `findings/descriptor_bank.md` §6: create objects from tag **0x02**
+      (`{tag,uid}` → `RESGETTYPE` → `669c` → type-15 `5e9a` → `S_009`) and
+      tag **0x05** (`{tag,obj_uid,behaviour_uid,flags}` → `a312` → bind the
+      type-13 behaviour), plus builtin 101; resolve `uid = resource_index +
+      0x8ACF` (script literal → handle via `resolve()`); build the type-15
+      frame list; position only via 0x24/0x3F (which force-instantiate).
+      **This is the real visible-content blocker** — JUNGBUGD/HIPP/SHOT
+      currently paint only backdrops because their objects come from the
+      wrong records. Needs: a uid→resource lookup callback in
+      `jg_runtime_ops`, tag 0x02/0x05 handlers, retire the 0x3B/0x3C
+      object path (keep the slot semantics), and update the object tests.
+- [ ] Type-10 is a **hot-spot override** (`{uid,dx,dy}` → header copy with
+      `+0x0A/+0x0C` replaced), not a placement table — implement it with the
+      frame-model item above.
 - [ ] Composite objects: proved runtime-only — the part list is the script's
       uid arguments to **behaviour type 2** (builtin 90/91), max 4 parts,
       built at `1000:0d3c`, drawn by `1000:0c48` in index order with the same
