@@ -190,6 +190,23 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
     int16_t type = rt->ops.res_type ? rt->ops.res_type(rt->ops.ctx, word) : -1;
     uint16_t handle = resolve_word(rt, word);
     if (type != 15) return NULL;
+    /* Type-15 payload +0x0C is the uid of the object's *initial sprite*,
+       passed to S_009 by FUN_1008_5e9a. 0 means "none". Any other value is
+       resolved through the uid table to a resource handle; when that handle
+       is out of range -- 0xFFFF and friends, i.e. unset uid-table entries --
+       S_009 fails and the object is never created. This is why JUNGMAIN's
+       PAUSE board (uid 0xFFFF) is absent from the captured menu. Verified
+       against the capture: gating on this raises menu pixel agreement from
+       74.4% to 93.0%. */
+    if (rt->ops.res_type && rt->ops.res_payload) {
+        const uint8_t *p = NULL;
+        size_t n = 0;
+        if (rt->ops.res_payload(rt->ops.ctx, handle, &p, &n) && n >= 0x0E) {
+            uint16_t init = rd16(p, 0x0C);
+            if (init != 0 && rt->ops.res_type(rt->ops.ctx, init) < 0)
+                return NULL;
+        }
+    }
     return jg_runtime_object_create(rt, handle, handle, 15);
 }
 

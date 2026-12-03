@@ -143,24 +143,38 @@ is black, and the reference frame contains 6,631 such pixels; the engine paints
 3,911 pixels with it (3,898 of them over reference content). Counting on-screen
 black as unpainted is the honest comparison, and it is why the harness says
 
-| metric | before viewport | after viewport | original |
-|---|---|---|---|
-| non-black (screen) | 28,953 (9.4%) | 76,198 (24.8%) | 300,569 (97.8%) |
-| coverage | 9.6% | **25.4%** | — |
-| exact positional match | 272 | **10,412** | — |
-| palette entries / shared | 127 / 121 (95.3%) | 128 / **128 (100%)** | 207 |
-| 80x80 tiles <10% covered | 36 of 48 | **24 of 48** | — |
+| metric | first diff | + viewport | + backdrop | + create gate | + 100 ticks | original |
+|---|---|---|---|---|---|---|
+| non-black (screen) | 28,953 (9.4%) | 76,198 (24.8%) | 301,905 (98.3%) | 301,217 (98.1%) | 301,220 (98.1%) | 300,569 (97.8%) |
+| coverage | 9.6% | 25.4% | 100.4% | 100.2% | 100.2% | — |
+| exact positional match | 272 | 10,412 | 223,681 | 279,647 | **283,158** | — |
+| match of reference paint | 0.1% | 3.5% | 74.4% | 93.0% | **94.2%** | — |
+| palette entries / shared | 127 / 121 (95.3%) | 128 / 128 (100%) | 193 / 193 | 199 / 199 | 200 / 200 | 207 |
+| 80x80 tiles <10% covered | 36 / 48 | 24 / 48 | 0 / 48 | 0 / 48 | 0 / 48 | — |
 
 The earlier raw-index 10.7% counted 3,911 black-aliased engine pixels as
 painted; `--keep-black-indices` reproduces that view.
 
-**The centred viewport is now on by default.** `jg_dump_frame` sets it from
-`--w/--h` exactly like the player; `--no-viewport` reproduces the left column
-above. The remaining gap is the backdrop and the multi-container resource pool
-that supplies the reference's background collage, plus per-object animation
-frame phases and a wrongly-visible PAUSE sign — all detailed in
-`findings/scene_viewport.md`. A gated corpus test is deferred until the menu is
-close enough for the number to be a stable target.
+**The viewport and the tag-0x06 backdrop are now on by default.**
+`jg_dump_frame` sets the viewport from `--w/--h` exactly like the player;
+`--no-viewport` reproduces the "first diff" column and `--ticks N` drives the
+animations. Two corrections to the story above:
+
+- **There is no multi-container resource pool.** The game has exactly one
+  `.BIN` open at the menu (`/proc/<dosbox>/fd`), JUNGMAIN's own 640x480 page
+  flipped vertically reproduces 87.85% of the frame, and the cross-container
+  "matches" were upside-down/sparse-sampling artefacts (`tools/render7l.py`
+  decodes in storage order; the engine and the screen are top-down).
+- **The PAUSE sign is a creation failure, not a hide.** Type-15 payload
+  `+0x0C` is the initial-sprite uid; JUNGMAIN's pause object names `0xFFFF`,
+  which resolves out of range, so the original's `S_009` fails and the object
+  is never created. The engine now applies the same gate.
+
+The residual 5.8% is animation phase: at 100 ticks the menu settles at 94.2%,
+and the diff is scattered moving sprites (birds, logs, branches, the Pumbaa
+figure, the BURPER lettering). `findings/scene_viewport.md` has the model,
+the evidence and the per-stage numbers; a gated corpus test is still deferred
+until the animation clocks are pinned.
 
 ## Reproducing
 

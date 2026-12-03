@@ -154,6 +154,12 @@ typedef struct {
        Returns -1 when unmapped or when NULL (creation then does nothing). */
     int16_t (*res_type)(void *ctx, uint16_t uid);
 
+    /* Raw payload of the container resource at index `handle` (any type).
+       The tag-0x02/0x05 creation path reads the type-15 header's initial
+       sprite uid (+0x0C) through this. May be NULL (no gate). */
+    bool (*res_payload)(void *ctx, uint16_t handle, const uint8_t **data,
+                        size_t *len);
+
     /* Fetch the raw payload of the type-13 resource named by a script word
        (tag 0x05's behaviour uid). The runtime copies it immediately, so the
        pointer only has to stay valid for the call. The scene resolves the

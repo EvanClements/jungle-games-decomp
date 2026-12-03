@@ -26,6 +26,15 @@ struct jg_scene {
        original at ((640-1)/2, (480-1)/2) and its 640x480 backdrop maps to
        0,0 under the same origin. See findings/scene_viewport.md. */
     int             vp_x, vp_y;
+    /* Tag 0x06 playfield backdrop: {mode, uid_800x600, uid_640x480}. The
+       record loads a full-screen type-1 page behind everything; JUNGMAIN's
+       640x480 page alone explains 87.85% of the captured menu's pixels. The
+       decoded copy is cached; bd_res == SIZE_MAX means "none decoded". */
+    bool            bd_bound;
+    uint16_t        bd_uid[2];
+    uint8_t        *bd_px;
+    jg_sprite_hdr   bd_hdr;
+    size_t          bd_res;
     jg_audio_play_cb play_cb;
     void           *play_ctx;
 };
@@ -58,6 +67,20 @@ static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
 static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
                          uint16_t len) {
     jg_scene *s = ctx;
+    if (tag == 0x06 && len >= 8) {
+        /* Playfield backdrop (JUNGLE.EXE 1008:c724 case 6 -> 05a6 -> 032c ->
+           0416). Record: {tag, mode, uid_800x600, uid_640x480, ...}; mode 0
+           loads one of the uids into the playfield surface, the other modes
+           are offscreen-surface ops / clear. Which variant the original picks
+           depends on display-profile flags we have not decoded, so the render
+           path chooses by frame size instead (see backdrop_prepare). */
+        if (rd16(rec + 2) == 0) {
+            s->bd_uid[0] = rd16(rec + 4);
+            s->bd_uid[1] = rd16(rec + 6);
+            s->bd_bound = true;
+        }
+        return;
+    }
     if (tag == 0x08 && len >= 4) {
         /* word[1] is a uid that resolves (via the handle convention) to a
            type-7 resource index; other values clear the channel. */
@@ -112,6 +135,19 @@ static bool scene_frame_sprite(void *ctx, uint16_t handle, uint16_t frame,
 
 /* Payload fetch for tag 0x05: the behaviour word resolves to a type-13
    resource index, which the runtime copies into its private block. */
+static bool scene_res_payload(void *ctx, uint16_t handle, const uint8_t **data,
+                              size_t *len) {
+    jg_scene *s = ctx;
+    if ((size_t)handle >= s->container.index_count) return false;
+    jg_blob b;
+    jg_error e;
+    if (jg_container_resource(&s->container, handle, &b, &e) != JG_OK)
+        return false;
+    *data = b.data;
+    *len = b.size;
+    return b.size != 0;
+}
+
 static bool scene_res_data(void *ctx, uint16_t word, const uint8_t **data,
                            size_t *len) {
     jg_scene *s = ctx;
@@ -169,6 +205,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     }
 
     s->active_audio = -1;
+    s->bd_res = SIZE_MAX;
 
     jg_runtime_ops ops;
     memset(&ops, 0, sizeof ops);
@@ -178,6 +215,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.effect = scene_effect;
     ops.builtin = scene_builtin;
     ops.res_type = scene_res_type;
+    ops.res_payload = scene_res_payload;
     ops.res_data = scene_res_data;
     ops.frame_sprite = scene_frame_sprite;
     ops.hit_test = scene_hit_test;
@@ -200,6 +238,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
 
 void jg_scene_close(jg_scene *s) {
     if (!s) return;
+    free(s->bd_px);
     jg_runtime_destroy(s->runtime);
     jg_container_close(&s->container);
     free(s);
@@ -778,6 +817,74 @@ static bool render_object(jg_scene *s, jg_object *o, uint8_t *frame,
                          o->x, o->y, o->mirror, rect);
 }
 
+/* Pick and decode the tag-0x06 page that matches the render target. The
+   record's two uids are the 800x600 and 640x480 variants; prefer an exact
+   size match, else the largest variant that fits, else the first one. Decoded
+   once per (resource, size) choice and cached in the scene. */
+static void backdrop_prepare(jg_scene *s, int w, int h) {
+    if (!s->bd_bound) return;
+
+    size_t cand[2];
+    jg_sprite_hdr hdr[2];
+    size_t n = 0;
+    for (int i = 0; i < 2; i++) {
+        if (!s->bd_uid[i]) continue;
+        size_t idx;
+        if (!jg_container_find_uid(&s->container, 1, s->bd_uid[i], &idx))
+            continue;
+        jg_blob b;
+        jg_error e;
+        if (jg_container_resource(&s->container, idx, &b, &e) != JG_OK)
+            continue;
+        if (jg_sprite_parse_header(&b, &hdr[n], &e) != JG_OK) continue;
+        cand[n] = idx;
+        n++;
+    }
+    if (!n) return;
+
+    size_t pick = 0;
+    bool exact = false;
+    for (size_t i = 0; i < n; i++) {
+        if (hdr[i].width == (uint16_t)w && hdr[i].count == (uint16_t)h) {
+            pick = i;
+            exact = true;
+            break;
+        }
+    }
+    if (!exact) {
+        size_t area = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (hdr[i].width > (uint16_t)w || hdr[i].count > (uint16_t)h)
+                continue;
+            size_t a = (size_t)hdr[i].width * hdr[i].count;
+            if (a > area) { area = a; pick = i; }
+        }
+    }
+
+    if (cand[pick] == s->bd_res && s->bd_px) return;   /* already cached */
+
+    free(s->bd_px);
+    s->bd_px = NULL;
+    s->bd_res = SIZE_MAX;
+
+    jg_blob b;
+    jg_error e;
+    if (jg_container_resource(&s->container, cand[pick], &b, &e) != JG_OK)
+        return;
+    jg_sprite_hdr hh;
+    if (jg_sprite_parse_header(&b, &hh, &e) != JG_OK) return;
+    size_t want = (size_t)hh.stride * (size_t)hh.count;
+    uint8_t *px = malloc(want ? want : 1);
+    if (!px) return;
+    if (jg_sprite_decode(&b, px, want, &hh, &e) != JG_OK) {
+        free(px);
+        return;
+    }
+    s->bd_px = px;
+    s->bd_hdr = hh;
+    s->bd_res = cand[pick];
+}
+
 void jg_scene_set_viewport(jg_scene *s, int w, int h) {
     s->vp_x = w > 0 ? (w - 1) / 2 : 0;
     s->vp_y = h > 0 ? (h - 1) / 2 : 0;
@@ -785,6 +892,15 @@ void jg_scene_set_viewport(jg_scene *s, int w, int h) {
 
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
     size_t drawn = 0;
+
+    backdrop_prepare(s, w, h);
+    if (s->bd_px) {
+        int16_t box[4];
+        scene_sprite_box(s, &s->bd_hdr, 0, 0, false, false, box);
+        jg_blit_indexed(frame, w, h, pitch, box[0], box[1], s->bd_px,
+                        s->bd_hdr.stride, s->bd_hdr.width, s->bd_hdr.count,
+                        false);
+    }
     jg_runtime *rt = s->runtime;
     jg_object *objs = jg_runtime_objects_mut(rt);
     size_t n = jg_runtime_object_count(rt);

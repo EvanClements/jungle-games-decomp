@@ -612,41 +612,39 @@ at the output stage. Decode side is done and byte-exact.
       `test_viewport`. Menu effect: coverage 9.6% -> 25.4%, positional matches
       272 -> 10,412, entry overlap 121/127 -> 128/128, weak tiles 36 -> 24.
       Details: `findings/scene_viewport.md`.
-- [ ] **Tag 0x06 backdrop: decode done, render still missing.** Handler chain
-      `1008:c724` case 6 -> `05a6` -> `032c` -> `0416` loads the uid into
-      `DAT_1020_0e2c/0e2e` as the playfield surface (800x600 vs 640x480 variant
-      from the display profile); all 13 containers bind one. Blocked on the
-      resource pool below, because JUNGMAIN's own page art (res70) is *not* the
-      captured menu background (2.59% index match).
-- [ ] **Multi-container resource pool.** The reference menu's background is a
-      collage of sprites from JUNGBURP/JUNGINT1/2/JUNGSHOT/JUNGOPTS (88%, 67%,
-      42%, 40% sampled index matches), and JUNGMAIN's type-15 frame uids
-      resolve only in other files (e.g. frame uid 0x8BB9 is a type-13 in
-      JUNGMAIN but a type-1 in JUNGINT1/2, JUNGSCOR, JUNGPRTY and JUNGOPTS).
-      The runtime needs a uid -> (file, resource) map over the loaded scene
-      set. Open: the conflict/load order (same uid, different art across
-      files) and the animation frame at capture time (`res579` alone has 272).
-      Evidence: `findings/scene_viewport.md` §3.
-- [ ] **PAUSE sign shown at the menu.** Object `0x8B02` (type-15 res51, one
-      frame res52 424x176) is created by tag 0x02 at `res45 +0x0060` and is
-      visible in the engine; the captured menu does not show it. The original's
-      hide mechanism is undecoded (`findings/scene_viewport.md` §4).
-- [ ] Gate the harness as a corpus test once the menu is close enough for the
-      metric to be stable (today `--min-coverage 0.24` is the floor; the
-      backdrop/pool work will move it again).
-- [ ] Drive the layout work from it: after the pool, per-object frame phases
-      and the pause-sign hide are the remaining layout deltas.
-
-No test currently compares the rewrite against the original binary, which is
-the whole correctness criterion under the behavioral decision.
-
-- [ ] Pick the oracle: DOSBox-X + Win3.1 vs 86Box, driven headlessly; capture
-      screen/audio and replay scripted input.
-- [ ] Per-frame diff on **palette indices**, not RGB (palette fades remap
-      indices).
-- [ ] Start with JUNGBUGD, which already enters its game loop and spins.
-- [ ] Expected divergences (documented list) kept in the repo so drift is
-      visible.
+- [x] **Tag 0x06 backdrop rendered.** `jg_scene_render` picks the variant that
+      matches the frame size (800x600 vs 640x480), decodes with the engine
+      decoder (which applies the DIB row flip) and caches it, then blits it at
+      world (0,0) through the same box formula as sprites — a 640x480
+      hot-(0,0) page lands on screen (0,0). `test_backdrop` pins both
+      resolutions. Handler chain: `1008:c724` case 6 -> `05a6` -> `032c` ->
+      `0416` (load uid into `DAT_1020_0e2c/0e2e`); all 13 containers bind one.
+- [x] **DIB-flip trap documented, pool theory retracted.** `render7l`'s
+      `decode_sprite` returns storage (bottom-up) order while the engine and
+      the screen are top-down; the earlier "2.59% backdrop match" and the
+      cross-container art "matches" were upside-down/sparse-sampling artefacts.
+      `/proc/<dosbox>/fd` confirms only `JUNGMAIN.BIN` is open at the menu.
+      JUNGMAIN's own 640x480 page flipped matches 87.85% of the frame — no
+      resource pool is needed. See `findings/scene_viewport.md` §3.
+- [x] **Type-15 `+0x0C` initial-sprite gate — the PAUSE sign.** `FUN_1008_5e9a`
+      resolves `payload+0x0C` to the initial-sprite handle and passes it to
+      `S_009`; an out-of-range handle (0xFFFF, the unset uid-table entries)
+      makes creation fail, so the object never exists. JUNGMAIN object `0x8B02`
+      (res51) is exactly that case; gating on it removes the PAUSE board and
+      lifts menu agreement 74.4% -> 93.0%. Pinned by
+      `test_initial_sprite_gate`. Rejecting *all* non-type-1 initial uids
+      scored worse (92.6%): the gate is out-of-range only.
+- [ ] **Remaining ~5.8% of the menu: animation phases.** Structural layout is
+      now right (viewport + backdrop + gate = 93.0%; 94.2% after 100 ticks).
+      The diff is scattered moving sprites — birds, logs, dead branches, the
+      Pumbaa figure, the BURPER lettering. Needs per-object animation clocks
+      matching the capture's elapsed scene time, plus the still-inert
+      behaviour kinds 17 (frame setter) and 19/20/21/22 (host callbacks).
+      The tick sweep in `findings/scene_viewport.md` §6 reproduces the curve.
+- [ ] Gate the harness as a corpus test once the animation phase is pinned
+      (today `--min-coverage 0.93` / `--min-match 0.92` are the floors).
+- [ ] Keep the documented-divergence list current (mesh with `findings/`), so
+      drift stays visible now that the comparison is index-for-index.
 
 ### P5 — Milestone: JUNGMAIN.BIN to the main menu
 - [ ] Export assets with `tools/assets7l.py export`, load them through the

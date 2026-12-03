@@ -2104,10 +2104,13 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       sprite pass also fixed two data bugs: RLE sprites store `count` rows
       (not `count-1`) and the engine's old `x - hot` placement. **The world is
       centred** (`findings/scene_viewport.md`): world (0,0) draws at screen
-      `((w-1)/2, (h-1)/2)`, applied by `jg_scene_set_viewport`; with it the
-      captured menu's sign sprites match pixel-for-pixel, and every container's
-      tag-0x06 playfield backdrop is decoded but not yet rendered (blocked on a
-      multi-container resource pool). See `TODO.md` and
+      `((w-1)/2, (h-1)/2)`, applied by `jg_scene_set_viewport`; every
+      container's tag-0x06 playfield backdrop is decoded and composited, and
+      type-15 creation is gated on the payload's initial-sprite uid (which is
+      why the PAUSE board never exists). The captured JUNGMAIN menu is now
+      reproduced at 93.0% pixel-exact, 94.2% after one second of animation
+      ticks; the residual is animation phase. See
+      `findings/scene_viewport.md`, `TODO.md` and
       `findings/descriptor_bank.md`.
 
 ### Phase 4 — Game correctness

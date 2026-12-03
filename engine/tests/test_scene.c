@@ -86,6 +86,114 @@ static int test_viewport(const char *dir) {
     return 0;
 }
 
+
+/* Tag 0x06 binds a full-screen type-1 page behind everything. JUNGMAIN binds
+   {800x600=uid 0x8B14, 640x480=uid 0x8B15}; the render picks the variant that
+   matches the frame size, decodes it once and composites the objects over it.
+   Pinned against the oracle: this page alone explains 87.85% of the captured
+   menu (findings/scene_viewport.md). */
+static int test_backdrop(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+    jg_container *c = jg_scene_container(s);
+    CHECK(c != NULL);
+
+    /* 640x480 selects the low-res page. */
+    int w = 640, h = 480;
+    uint8_t *frame = calloc((size_t)w * h, 1);
+    CHECK(frame != NULL);
+    jg_scene_set_viewport(s, w, h);
+    jg_scene_render(s, frame, w, h, w);
+
+    size_t nonz = 0;
+    for (int i = 0; i < w * h; i++) if (frame[i]) nonz++;
+    CHECK(nonz == (size_t)w * h);        /* the page is fully opaque */
+
+    jg_blob b;
+    jg_sprite_hdr hdr;
+    CHECK(jg_container_resource(c, 70, &b, &e) == JG_OK);
+    CHECK(jg_sprite_parse_header(&b, &hdr, &e) == JG_OK);
+    CHECK(hdr.width == w && hdr.count == h);
+    size_t want = (size_t)hdr.stride * hdr.count;
+    uint8_t *px = malloc(want);
+    CHECK(px != NULL);
+    CHECK(jg_sprite_decode(&b, px, want, &hdr, &e) == JG_OK);
+
+    size_t same = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (frame[(size_t)y * w + x] == px[(size_t)y * hdr.stride + x])
+                same++;
+    CHECK(same * 100 >= (size_t)w * h * 70);   /* objects overwrite the rest */
+    free(px);
+    free(frame);
+
+    /* 800x600 selects the high-res page (res69). */
+    int w2 = 800, h2 = 600;
+    uint8_t *frame2 = calloc((size_t)w2 * h2, 1);
+    CHECK(frame2 != NULL);
+    jg_scene_set_viewport(s, w2, h2);
+    jg_scene_render(s, frame2, w2, h2, w2);
+    size_t nonz2 = 0;
+    for (int i = 0; i < w2 * h2; i++) if (frame2[i]) nonz2++;
+    CHECK(nonz2 == (size_t)w2 * h2);
+    jg_blob b2;
+    jg_sprite_hdr hdr2;
+    CHECK(jg_container_resource(c, 69, &b2, &e) == JG_OK);
+    CHECK(jg_sprite_parse_header(&b2, &hdr2, &e) == JG_OK);
+    CHECK(hdr2.width == w2 && hdr2.count == h2);
+    size_t want2 = (size_t)hdr2.stride * hdr2.count;
+    uint8_t *px2 = malloc(want2);
+    CHECK(px2 != NULL);
+    CHECK(jg_sprite_decode(&b2, px2, want2, &hdr2, &e) == JG_OK);
+    size_t same2 = 0;
+    for (int y = 0; y < h2; y++)
+        for (int x = 0; x < w2; x++)
+            if (frame2[(size_t)y * w2 + x] == px2[(size_t)y * hdr2.stride + x])
+                same2++;
+    CHECK(same2 * 100 >= (size_t)w2 * h2 * 70);
+    free(px2);
+    free(frame2);
+
+    jg_scene_close(s);
+    return 0;
+}
+
+/* Type-15 payload +0x0C is the initial-sprite uid; an out-of-range handle
+   makes the original's S_009 fail, so the object is never created. JUNGMAIN's
+   PAUSE board (uid 0x8B02, type-15 res51, +0x0C = 0xFFFF) is the oracle case:
+   it must not exist, while its neighbours (e.g. the menu-sign objects, whose
+   +0x0C is 0) must. */
+static int test_initial_sprite_gate(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+
+    const jg_object *o = jg_runtime_objects(jg_scene_runtime(s));
+    size_t n = jg_runtime_object_count(jg_scene_runtime(s));
+    bool pause_found = false, sign_found = false, init_sprite_found = false;
+    for (size_t i = 0; i < n; i++) {
+        if (o[i].uid == 0x8B02 || o[i].res1 == 51) pause_found = true;
+        if (o[i].res1 == 108) sign_found = true;          /* JUNGLE PINBALL */
+        if (o[i].res1 == 71) init_sprite_found = true;    /* +0x0C -> res901 */
+    }
+    CHECK(!pause_found);
+    CHECK(sign_found);
+    CHECK(init_sprite_found);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_render(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
@@ -706,7 +814,19 @@ static int test_type13_movers(const char *dir) {
             bool used = false;
             for (size_t j = 0; j < n; j++)
                 if (objs[j].handle == i) { used = true; break; }
-            if (!used) t15 = i;
+            if (used) continue;
+            /* Creation is gated on the type-15 initial-sprite uid (+0x0C):
+               an out-of-range handle means the original's S_009 fails, so
+               pick a resource the engine will actually instantiate. */
+            jg_blob b;
+            if (jg_container_resource(c, i, &b, &e) != JG_OK) continue;
+            if (b.size < 0x0E) continue;
+            uint16_t init = rd16(b.data + 0x0C);
+            if (init != 0) {
+                int32_t h = (int16_t)(init + 0x7531);
+                if (h < 0 || (size_t)h >= c->index_count) continue;
+            }
+            t15 = i;
         }
         CHECK(t15 != SIZE_MAX);
 
@@ -1433,6 +1553,8 @@ int main(void) {
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_viewport(dir)) return 1;
+    if (test_backdrop(dir)) return 1;
+    if (test_initial_sprite_gate(dir)) return 1;
     if (test_render(dir)) return 1;
     if (test_render_pixels(dir)) return 1;
     if (test_dispatch(dir)) return 1;
@@ -1445,6 +1567,6 @@ int main(void) {
     if (test_type15_frames(dir)) return 1;
     if (test_rect_tracking(dir)) return 1;
     if (test_dirty_render(dir)) return 1;
-    printf("scene: main script + slot-3 inits + viewport + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect + dirty + type13 ok\n");
+    printf("scene: main script + slot-3 inits + viewport + backdrop + gate + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect + dirty + type13 ok\n");
     return 0;
 }

@@ -91,54 +91,84 @@ The page art is a type-1 sprite: scatter (`flags 0x0000`) for the 800x600
 variants and mostly for the 640x480 ones, RLE (`0x8000`) for JUNGLE.BIN's
 res90. Both decode through `jg_sprite_decode` unchanged.
 
-## 3. What is still missing: the resource pool (and the backdrop that proves it)
+## 3. Sprite row order: the DIB flip (a trap worth recording)
 
-The engine does not render the bound backdrop yet, and JUNGMAIN's own 640x480
-page art (res70) is **not** the background in the reference capture: comparing
-indices, res70 matches **2.59%** of the frame, and the best 640x480 window into
-the 800x600 res69 matches 3.9%. So before wiring the backdrop in, its real
-source has to be understood. The evidence says it is a **multi-container
-resource pool**:
+`jg_sprite_decode` reverses the stored row order (Windows DIB is bottom-up),
+while `tools/render7l.py`'s `decode_sprite` returns the stored order. Comparing
+a reference frame against a render7l-decoded sprite therefore compares an
+upside-down image, and the result is a meaningless low score. This bit hard
+during the analysis below: JUNGMAIN's own 640x480 page compared at **2.59%**
+in storage order and **87.85%** after the flip. Any future cross-check between
+the Python tools and a screen capture must reverse the rows first.
 
-- **The reference's background pieces live in other scene containers.**
-  Correlating every type-1 sprite in the corpus against the reference finds,
-  e.g., JUNGBURP res1410 (225x191) at (366,144) with 88% sampled index
-  agreement, JUNGBURP res1419 (196x193) at (210,282) with 67%, JUNGINT1
-  res302 (226x143) at (54,336) with 42%, JUNGSHOT res1581 40%, JUNGPINB
-  res785 40%. Duplicate-content hashing finds no copy of those sprites in
-  JUNGMAIN.
-- **JUNGMAIN's own type-15 frame lists point outside the container.**
-  `uid = resource index + 0x8ACF` holds in every file, and a type-15 payload
-  lists frame uids at `+0x14`. JUNGMAIN object `0x8BB8` (type-15 res233)
-  lists frames `0x8BB9..`; index 234 in JUNGMAIN is a **type-13** resource,
-  while JUNGINT1, JUNGINT2, JUNGSCOR, JUNGPRTY and JUNGOPTS each have a
-  **type-1** resource at index 234 whose header uid is `0x8BB9`. The frame
-  resolves only through the other files.
-- The same uid can exist in several files with different art, so a pool needs
-  a load/priority order. That order is not decoded yet; it can be pinned with
-  the oracle by rendering candidate sprites and comparing against the capture.
+The same flip explains the dead end that briefly looked like a cross-file
+resource pool: a sparse sampled search over storage-order sprites produced
+"88% matches" for art in JUNGBURP/JUNGINT1/… that vanish under dense sampling
+(28.5%/31.9% at the same best offset) and are unnecessary — `/proc/<dosbox>/fd`
+shows the game has exactly one `.BIN` open at the menu, **JUNGMAIN.BIN**.
+There is no multi-container resource pool.
 
-Frame *indices* add a second dependency: many of these objects are animations
-(res579 has 272 resolvable frames, res1049 38, res1004 86). Which frame is on
-screen at capture time follows the scene clock, so exact reproduction needs
-the pool plus timer fidelity.
+## 4. The backdrop is drawn, and it is JUNGMAIN's own page
 
-## 4. Known divergence: the PAUSE sign is visible
+`jg_scene_render` now prepares the tag-0x06 page before the object pass:
 
-JUNGMAIN object `0x8B02` (type-15 res51, one frame, res52 = 424x176) is the
-"PAUSE" board. `res45 +0x0060` creates it with tag `0x02`; the engine marks it
-visible, and it covers the centre of the menu. The captured menu does not show
-it, so the original hides it somehow (a `0x02`-created object is not hidden by
-the constructor; neither tag `0x05` nor a `0x24/0x3F` move touches it in
-JUNGMAIN, and the `108` calls in res48/49/50 target uid 0). The hide mechanism
-is undecoded and is tracked in TODO.md.
+- choose the candidate uid whose decoded size equals the frame size (800x600
+  vs 640x480; else the largest that fits, else the first);
+- decode it once with `jg_sprite_decode` (so it is already flipped) and cache
+  it in the scene;
+- blit it at world `(0,0)` through the same `scene_sprite_box` as sprites, so
+  a hot-(0,0) page lands exactly on screen `(0,0)`.
 
-## 5. Reproduce
+Measured on the captured menu (same reference, 640x480, viewport on):
+
+| engine | exact positional match | coverage |
+|---|---|---|
+| before viewport | 272 (0.1%) | 9.6% |
+| viewport only | 10,412 (3.5%) | 25.4% |
+| + tag-0x06 backdrop | 223,681 (74.4%) | 100.4% |
+| + initial-sprite creation gate (§5) | 279,647 (93.0%) | 100.2% |
+| + 100 ticks (1.6 s of animations) | 283,158 (**94.2%**) | 100.2% |
+
+`--no-viewport` / `--ticks N` on `jg_dump_frame` reproduce the rows above.
+
+## 5. The creation gate: type-15 `+0x0C` is the initial sprite
+
+`FUN_1008_5e9a` (type-15 instantiation) reads the payload's `+0x0C` as a **uid**
+and hands its resolved handle to `S_009`, the sprite-object constructor, before
+building the frame bank (`FUN_1008_5fdc`, frames at `+0x14`). A uid of 0 means
+"no initial sprite". For any other value the handle must name a resource in
+range: `0xFFFF` (and other unset uid-table entries, which resolve to
+`(uid + 0x7531) & 0xFFFF` near 0xFFFF) makes `S_009` fail, and the object is
+**never created**.
+
+That is the PAUSE board: JUNGMAIN object `0x8B02` is type-15 res51, whose
+`+0x0C` is `0xFFFF`. The engine used to create and draw it, covering the
+middle of the menu; gating creation on this field removes it, and pixel
+agreement jumps 74.4% -> 93.0%. The gate is narrow on purpose — it only
+rejects out-of-range handles, not non-sprite resources (type-14 initial uids
+do occur and are kept; rejecting them scored *worse*, 92.6% vs 93.0%).
+
+Pinned by `test_initial_sprite_gate` (pause absent, menu sign present, an
+initial-sprite object present) and exercised across scenes by
+`test_type13_movers`.
+
+## 6. What remains (~5.8%)
+
+The residual differences are animation phases, not structure: at 100 ticks the
+one-second sweep only moves the score between 93.0% and 94.2%, and the diff
+image is scattered moving sprites (birds, logs, dead branches, the Pumbaa
+figure, the BURPER lettering). Reproducing them exactly needs the per-object
+animation clocks to match the capture's elapsed scene time. Objects whose
+behaviour kinds 19/20/21/22 (host callbacks) or kind 17 (frame setter) drive
+them are still inert in the engine, so some of those sprites never advance.
+
+## 7. Reproduce
 
 ```
 cmake --build build --target jg_dump_frame
-./build/jg_dump_frame JUNGLE/JUNGMAIN.BIN --objects --out /tmp/menu.raw
+./build/jg_dump_frame JUNGLE/JUNGMAIN.BIN --out /tmp/menu.raw          # vp + backdrop + gate
+./build/jg_dump_frame JUNGLE/JUNGMAIN.BIN --no-viewport --out /tmp/a.raw
+./build/jg_dump_frame JUNGLE/JUNGMAIN.BIN --ticks 100 --out /tmp/b.raw
 python3 tools/compare_frames.py --container JUNGLE/JUNGMAIN.BIN \
-    --reference <captured>.raw.bin --engine-frame /tmp/menu.raw
-# A/B: --no-viewport on jg_dump_frame reproduces the old 9.6% coverage
+    --reference <captured>.raw.bin --engine-frame /tmp/menu.raw --diff-png /tmp/diff.png
 ```
