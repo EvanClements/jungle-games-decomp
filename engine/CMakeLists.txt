@@ -71,6 +71,10 @@ set_tests_properties(test_audio PROPERTIES SKIP_RETURN_CODE 77)
 jg_add_test(test_walk_corpus)
 set_tests_properties(test_walk_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
+# --- headless frame dump (oracle comparison harness) ---
+add_executable(jg_dump_frame tools/dump_frame.c)
+target_link_libraries(jg_dump_frame PRIVATE jungle)
+
 # --- player executable (needs SDL3; auto-skips if absent) ---
 find_package(SDL3 QUIET)
 if(SDL3_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.c" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/sdl3.c")

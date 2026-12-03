@@ -114,6 +114,47 @@ menu is not run.
 So the menu is now a concrete, measurable target rather than a guess, and the
 next layout work can be driven by "which tile still differs".
 
+## The in-repo harness
+
+`tools/compare_frames.py` automates the diff above; `engine/tools/dump_frame.c`
+(built as `jg_dump_frame`) is its headless engine side. No SDL needed.
+
+```
+cmake -S engine -B build
+cmake --build build --target jg_dump_frame
+python3 tools/compare_frames.py \
+    --container JUNGLE/JUNGMAIN.BIN \
+    --reference /tmp/winbox/JUNGMAIN_menu.raw.bin \
+    --diff-png /tmp/menu_diff.png --json /tmp/menu_diff.json
+```
+
+It accepts the API's raw body (`*.raw.bin`, 15-byte header + BGRX32) or a PNG,
+recovers reference palette indices through the proven expansion, runs
+`jg_dump_frame` with optional `--ticks`/`--tick-ms`/`--mouse`, and reports
+non-black coverage, exact positional agreement, palette-entry overlap, the
+indices one side never paints, and a per-tile (default 80x80) layout report
+worst-first. `--diff-png` writes grey = agree-on-content, dimmed = missing,
+red = wrong index, green = engine-only. `--engine-frame` skips the engine run.
+
+**Black is normalised to index 0 on both sides.** Reserved DAC slots 0..9 and
+any container entry that expands to `(0,0,0)` all capture as RGB black, and the
+API does not expose the guest's index. In the JUNGMAIN palette one entry (194)
+is black, and the reference frame contains 6,631 such pixels; the engine paints
+3,911 pixels with it (3,898 of them over reference content). Counting on-screen
+black as unpainted is the honest comparison, and it is why the harness says
+
+| metric | engine | original |
+|---|---|---|
+| non-black (screen) | 28,953 (9.4%) | 300,569 (97.8%) |
+| coverage | 9.6% | — |
+| palette entries / shared | 127 / 121 (95.3%) | 207 |
+| 80x80 tiles <10% covered | 36 of 48 | — |
+
+The earlier 10.7% counted the 3,911 black-aliased engine pixels as painted;
+both numbers describe the same frame. `--keep-black-indices` reproduces the
+raw-index view. A gated corpus test is deferred until the menu is close enough
+for the number to be a stable target.
+
 ## Reproducing
 
 ```

@@ -20,8 +20,8 @@ findings: **`PROJECT.md`**.
 
 | Path | Contents |
 |---|---|
-| `engine/` | C11 rewrite: `src/res/` (container, sprite, audio, palette, blit), `src/script/` (record executor, expression VM, runtime, scene), `src/platform/sdl3.c`, `tests/` |
-| `tools/` | 7L tooling: `parse7l.py` (info/extract/dir/dis), `render7l.py`, `assets7l.py`, `audio7l.py`, `roundtrip7l.py`, `scatter7l.py`, `builtin_usage.py`, Kaitai spec `7l.ksy` |
+| `engine/` | C11 rewrite: `src/res/` (container, sprite, audio, palette, blit), `src/script/` (record executor, expression VM, runtime, scene), `src/platform/sdl3.c`, `tests/`, `tools/dump_frame.c` (headless `jg_dump_frame` for the oracle diff) |
+| `tools/` | 7L tooling: `parse7l.py` (info/extract/dir/dis), `render7l.py`, `assets7l.py`, `audio7l.py`, `roundtrip7l.py`, `scatter7l.py`, `builtin_usage.py`, `compare_frames.py` (engine vs original frame diff), Kaitai spec `7l.ksy` |
 | `findings/` | Hand-derived tables snapshotted as CSV/Markdown (durable source of truth) |
 | `1_parse_to_db.py` … `5_relocs_to_db.py` | NE analysis stages → `ne_analysis.duckdb` |
 | `schema.py` | DuckDB schema, including the findings tables |
@@ -55,6 +55,24 @@ for f in "$JUNGLE_DATA"/*.BIN; do
 done
 ctest --test-dir build --output-on-failure
 ```
+
+### Comparing the engine against the original
+
+`jg_dump_frame` renders one scene to a raw indexed frame without SDL, and
+`tools/compare_frames.py` diffs it against a frame captured from the original
+game (capture recipe: `findings/oracle.md`):
+
+```bash
+cmake --build build --target jg_dump_frame
+python3 tools/compare_frames.py \
+    --container "$JUNGLE_DATA/JUNGMAIN.BIN" \
+    --reference /path/to/JUNGMAIN_menu.raw.bin \
+    --diff-png /tmp/menu_diff.png
+```
+
+It reports coverage, exact positional agreement, palette-index overlap and a
+per-tile layout report; `--ticks`/`--mouse` drive the scene before rendering
+and `--min-coverage`/`--min-match` make it exit non-zero for gating.
 
 ### Dev container (linux/amd64)
 

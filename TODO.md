@@ -585,10 +585,22 @@ at the output stage. Decode side is done and byte-exact.
 - [x] **First measured gap:** the engine reproduces **10.7%** of the main menu
       (32,864 of 300,569 non-black pixels; 36 of 48 tiles under 10%), with 95%
       of its palette entries also used by the original — so palette/sprites are
-      right and *layout* is what's missing.
-- [ ] Build the in-repo harness (`tools/compare_frames.py`): capture →
-      index frame → diff against `jg_scene_render`, per-tile report, and a
-      gated corpus test once the menu is close enough to be a stable target.
+      right and *layout* is what's missing. Counting on-screen black as
+      unpainted (3,911 engine pixels use the black-aliased entry 194) gives
+      9.6% coverage; both describe the same frame.
+- [x] **In-repo harness:** `engine/tools/dump_frame.c` →
+      `jg_dump_frame` (headless, SDL-free, `--ticks/--tick-ms/--mouse`) and
+      `tools/compare_frames.py` (raw/PNG reference → recovered palette indices
+      → coverage, exact positional match, entry overlap, missing/extra
+      indices, per-tile worst-first report, `--diff-png`, `--json`,
+      `--min-coverage/--min-match` for gating). Reproduces the first-diff
+      numbers exactly. One convention is pinned: reserved DAC black and the
+      container's black entry are indistinguishable in a capture, so screen
+      black is normalised to index 0 on both sides (`--keep-black-indices` to
+      compare raw indices). Recipe and reconciliation: `findings/oracle.md`.
+- [ ] Gate the harness as a corpus test once the menu is close enough for the
+      metric to be stable (today `--min-coverage 0.09` is the floor; object
+      placement still moves with every behaviour fix).
 - [ ] Drive the layout work from it: the menu's positions come from move
       records reached only after the behaviour/host-callback kinds and the
       intro are ported.
