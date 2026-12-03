@@ -29,6 +29,15 @@ add_library(jungle STATIC
 )
 target_include_directories(jungle PUBLIC include)
 
+# The trig/geometry builtins use libm (sqrt, atan2, cos, sin). glibc needs it
+# linked explicitly; MSVC and macOS do not have a separate libm.
+if(NOT WIN32 AND NOT APPLE)
+  find_library(JG_MATH_LIBRARY m)
+  if(JG_MATH_LIBRARY)
+    target_link_libraries(jungle PUBLIC ${JG_MATH_LIBRARY})
+  endif()
+endif()
+
 # --- tests ---
 enable_testing()
 add_library(jungle_testsupport STATIC tests/lzw_encode.c)
