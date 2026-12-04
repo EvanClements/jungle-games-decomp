@@ -21,7 +21,7 @@ findings: **`PROJECT.md`**.
 | Path | Contents |
 |---|---|
 | `engine/` | C11 rewrite: `src/res/` (container, sprite, audio, palette, blit), `src/script/` (record executor, expression VM, runtime, scene), `src/platform/sdl3.c`, `tests/`, `tools/dump_frame.c` (headless `jg_dump_frame` for the oracle diff) |
-| `tools/` | 7L tooling: `parse7l.py` (info/extract/dir/dis), `render7l.py`, `assets7l.py`, `audio7l.py`, `roundtrip7l.py`, `scatter7l.py`, `builtin_usage.py`, `compare_frames.py` (engine vs original frame diff), Kaitai spec `7l.ksy` |
+| `tools/` | 7L tooling: `parse7l.py` (info/extract/dir/dis), `render7l.py`, `assets7l.py`, `audio7l.py`, `roundtrip7l.py`, `scatter7l.py`, `builtin_usage.py`, `compare_frames.py` (engine vs original frame diff), `pose_match.py` (which animation pose a capture shows), Kaitai spec `7l.ksy` |
 | `findings/` | Hand-derived tables snapshotted as CSV/Markdown (durable source of truth) |
 | `1_parse_to_db.py` … `5_relocs_to_db.py` | NE analysis stages → `ne_analysis.duckdb` |
 | `schema.py` | DuckDB schema, including the findings tables |
@@ -77,6 +77,14 @@ python3 tools/compare_frames.py \
     --container "$JUNGLE_DATA/JUNGMAIN.BIN" \
     --reference /path/to/JUNGMAIN_menu.raw.bin \
     --diff-png /tmp/menu_diff.png
+```
+
+`tools/pose_match.py` then says *which pose* is on screen, per type-15 frame
+bank (a correct pose scores 100.00% of its painted pixels):
+
+```bash
+python3 tools/pose_match.py "$JUNGLE_DATA/JUNGMAIN.BIN" \
+    --reference /path/to/JUNGMAIN_menu.raw.bin --top 3
 ```
 
 It reports coverage, exact positional agreement, palette-index overlap, a

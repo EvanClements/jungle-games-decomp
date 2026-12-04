@@ -885,10 +885,18 @@ must not be built on.
 - [ ] Remaining type-13 semantics: kind 2 trigger internals, kind 20/22 host
       callbacks, and who advances the current frame (`obj+0x46`) inside kind
       1/15's configured window. **Now the top fidelity item**, not a loose
-      end: it is worth 5,844 px of the menu (object 0 = type-15 `res 71`,
-      stuck on frame 0, which is a type-13 resource and so draws nothing;
-      frame 10 is the 101x159 waterfall sprite). Data and the cluster report:
-      `findings/script_frames.md` §4.
+      end: it is worth ~12,700 px of the menu. `findings/menu_poses.md`
+      pins the reference's poses with the new `tools/pose_match.py`
+      (Pumbaa = type-15 `res 1004` frame 12 at 100.0%; waterfall = `res 71`
+      frames 1 + 5 + 6, draw order 73 -> 78 -> 77), lists the full menu
+      animation chain (res543 -> 551 -> 556 -> builtin 91 kind 21 -> res559
+      per frame) and narrows the blocker to one question: **`res559` switches
+      on `v13FE` against a table of {581,587,590,593,596,599,604,602,616,
+      606,608,610,611,614} while the scripts pass step ids
+      {583,585,588,591,594,597,600,1005,1006,...} — the sets are disjoint.
+      Either the 0x2B switch key is `DS:0x1512` (current uid) rather than the
+      operand, or builtin 90/91's argument order differs, or the step ids are
+      uids. One decompile of the 0x2B handler / S_069 settles it.**
 - [ ] `S_017` (2964) real role; how clip helper `0x2f1e` flags reach the RLE
       loop; the unresolved allocator call inside `0x3d5e`.
 - [ ] Which resource type (if any) carries MIDI (JUNGA01 has `midiOut*`).
