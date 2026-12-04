@@ -196,3 +196,43 @@ curl -H "Authorization: Bearer $token" -H "X-Client: mcp" \
      http://127.0.0.1:8387/api/v1/video/frame > frame.bin
 curl … /api/v1/video/frame/info        # width/height/pitch/format
 ```
+
+
+## 2026-12-04 (later): the capture is a moving target
+
+The reference frame is one moment of a *running* animation. Six captures
+350 ms apart show Pumbaa walking left with a changing tail, and two captures
+an hour apart put him at (446,326) and then (166,405) — the menu's idle
+sequence moves him. Consequences measured against the same engine build:
+
+| reference | engine tick | exact match |
+|---|---|---|
+| 08:32 capture | 0 | 94.97 % |
+| 08:32 capture | 22 | 94.39 % |
+| 09:52 capture (pointer parked at 160,240) | 0 | 95.04 % |
+| 09:52 capture | 22 | 95.10 % |
+| 09:52 capture | **110** | **96.60 %** |
+
+So a fixed tick mixes "is the shape right" with "what phase was the capture
+at". The gate now has three cases: the load state, tick 22, and a **best-phase
+sweep** (ticks 0..120 step 5, best wins) whose floor is 0.960. The fixed-tick
+cases still pin the load frame; the sweep measures the animation.
+
+### Capture recipe additions
+
+1. **Park the pointer and record where.** The menu's hover state follows it.
+   Sweep past a corner first (`x_rel:-4000, y_rel:-4000` pins the pointer to
+   the top-left) and then move by the wanted offset; a capture taken with the
+   pointer at (160,240) is the current reference. Tell the gate with
+   `JUNGLE_ORACLE_MOUSE=160,240`.
+2. **Mask the Windows cursor** (73 white pixels in an unparked capture):
+   replace `(255,255,255)` BGRX with black in a copy — the committed recipe
+   does that only when needed (the parked capture had none).
+3. **Prefer a fresh boot for phase-sensitive work** (relaunch, capture the
+   first second), or compare with the best-phase sweep rather than a fixed
+   tick.
+
+Current reference: `/tmp/winbox/jungle/JUNGMAIN_menu.raw.bin`
+(`f2022ceb60e1ab80b9cfb2e03d3de62f`) and its cursor-free variant
+(`5c7495f4b20eac7b2b120ebb18af9780`); the 09:52 neutral-mouse capture is
+`/tmp/ref_center_nc.raw.bin` (outside the repo, as always).

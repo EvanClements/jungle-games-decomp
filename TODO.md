@@ -16,7 +16,7 @@ the quick status board. Dates are completion dates.
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test**. Re-captured oracle (2026-12-04, live instance): menu **95.0%** at tick 0 and **94.4%** at tick 22, coverage 100.0% (floors 94.5 / 94.0). The tick-22 dip is the correct kind-1 stepping animating object 0x8D12's *current* behaviour (res603) — the binding to res599 is the open item (`findings/behaviour_records.md` §9-§12) |
+| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test + best-phase sweep**. Re-captured oracle (2026-12-04, live instance): **95.0%** at load, 95.1% at tick 22, **96.6%** at the best phase (tick 110). The capture is one moment of a *running* animation (Pumbaa walks), so a fixed tick mixes shape with phase — the gate now sweeps 0..120 for that case (`findings/oracle.md`) |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and

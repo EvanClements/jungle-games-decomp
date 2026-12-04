@@ -12,6 +12,9 @@ therefore still does not prove corpus parity; a run with the data does.
 Configuration (environment):
 
   JUNGLE_DATA         directory holding JUNGMAIN.BIN and the other containers
+  JUNGLE_ORACLE_MOUSE the pointer position the capture was taken with, "x,y".
+                      The menu's hover state follows the pointer, so a capture
+                      and the engine must agree; unset = the engine's default.
   JUNGLE_ORACLE_REF   the captured reference frame (.raw.bin or .png); if
                       unset, these are tried:
                         $JUNGLE_DATA/oracle/JUNGMAIN_menu.raw.bin
@@ -45,6 +48,15 @@ CASES = [
     # measurement moved 0.9542 -> 0.9468. Fix the binding, then raise again.
     ("menu at load",        0, 0.990, 0.945),
     ("menu after 352 ms",  22, 0.990, 0.940),
+    # The capture is one moment of a *running* animation (the menu's warthog
+    # walks, its windows step, and the live instance had been idling for
+    # hours), so a fixed tick measures both the engine's shape and an
+    # arbitrary phase offset. This case sweeps the first two seconds and
+    # takes the best phase: it is the metric that says "the animation is
+    # reproduced", while the fixed-tick cases keep pinning the load state.
+    # Measured 2026-12-04: 96.58 % at tick 90 against the neutral-mouse
+    # capture.
+    ("menu animation (best phase)", tuple(range(0, 121, 5)), 0.990, 0.960),
 ]
 
 
@@ -104,34 +116,49 @@ def main(argv):
 
     worst = 0
     for label, ticks, min_cov, min_match in CASES:
-        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
-            report = tf.name
-        try:
-            cmd = [sys.executable, str(tool),
-                   "--container", str(container),
-                   "--reference", str(ref),
-                   "--dump-bin", str(dump),
-                   "--ticks", str(ticks),
-                   "--tile", "0",
-                   "--clusters", "0",
-                   "--json", report]
-            r = subprocess.run(cmd, capture_output=True, text=True)
-            if r.returncode != 0:
-                print(f"FAIL {label}: compare_frames.py exited {r.returncode}",
-                      file=sys.stderr)
-                sys.stderr.write(r.stderr)
-                worst = 1
-                continue
-            with open(report) as fh:
-                stats = json.load(fh)
-        finally:
+        # `ticks` is one value, or a sequence to sweep: the best phase wins
+        # (used for the animation case, where the capture's phase is unknown).
+        sweep = ticks if isinstance(ticks, tuple) else (ticks,)
+        cov = match = None
+        best_tick = None
+        for t in sweep:
+            with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
+                report = tf.name
             try:
-                os.unlink(report)
-            except OSError:
-                pass
-
-        cov = stats.get("coverage")
-        match = stats.get("positional_match")
+                cmd = [sys.executable, str(tool),
+                       "--container", str(container),
+                       "--reference", str(ref),
+                       "--dump-bin", str(dump),
+                       "--ticks", str(t),
+                       "--tile", "0",
+                       "--clusters", "0",
+                       "--json", report]
+                mouse = os.environ.get("JUNGLE_ORACLE_MOUSE")
+                if mouse:
+                    cmd += ["--mouse", mouse]
+                r = subprocess.run(cmd, capture_output=True, text=True)
+                if r.returncode != 0:
+                    print(f"FAIL {label}: compare_frames.py exited"
+                          f" {r.returncode}", file=sys.stderr)
+                    sys.stderr.write(r.stderr)
+                    worst = 1
+                    break
+                with open(report) as fh:
+                    stats = json.load(fh)
+            finally:
+                try:
+                    os.unlink(report)
+                except OSError:
+                    pass
+            c, m = stats.get("coverage"), stats.get("positional_match")
+            if c is None or m is None:
+                continue
+            if match is None or m > match or (m == match and c > cov):
+                cov, match, best_tick = c, m, t
+        if worst == 1:
+            continue
+        if best_tick is not None and len(sweep) > 1:
+            label = f"{label} [best tick {best_tick}]"
         pct = lambda v: "n/a" if v is None else f"{100.0 * v:.2f}%"  # noqa: E731
         print(f"  {label}: coverage {pct(cov)}, exact match {pct(match)}"
               f"  (floors {100 * min_cov:.1f}% / {100 * min_match:.1f}%)")
