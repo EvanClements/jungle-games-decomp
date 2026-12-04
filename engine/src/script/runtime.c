@@ -44,6 +44,7 @@ struct jg_runtime {
     jg_object      objects[MAX_OBJECTS];
     size_t         object_count;
     size_t         behaviour_inert; /* dispatch calls with no engine body */
+    bool           kind21_busy;     /* FUN_1000_43be's ctx+0xA7F latch */
     jg_timer       timers[MAX_TIMERS];
     size_t         timer_count;
     jg_event_slot  events[EVENT_COUNT];
@@ -746,8 +747,25 @@ size_t jg_runtime_behaviour_tick(jg_runtime *rt, uint32_t now_ms) {
     size_t moved = 0;
     for (size_t i = 0; i < rt->object_count; i++) {
         jg_object *o = &rt->objects[i];
-        if (!o->beh_data || !o->alive || o->hidden) continue;
+        if ((!o->beh_data && o->behavior != 21) || !o->alive || o->hidden)
+            continue;
         int16_t ox = o->x, oy = o->y;
+        if (o->behavior == 21) {
+            /* Kind 21: FUN_1000_4b16 cases 0x13/0x15 -> FUN_1000_43be stage
+               the behaviour record at ctx+0xA84 and invoke the host callback,
+               which runs the script named by param 0 with param 1 in frame
+               slot 0. The ctx+0xA7F latch makes nested kind-21 callbacks
+               no-ops. */
+            if (!rt->kind21_busy && o->bparam_count >= 2 && o->bparam[0] &&
+                rt->ops.call_script) {
+                int32_t args[1] = { (int32_t)(int16_t)o->bparam[1] };
+                rt->kind21_busy = true;
+                jg_runtime_var_set(rt, LOCAL_BASE, args[0]);
+                rt->ops.call_script(rt->ops.ctx, (uint16_t)o->bparam[0], args, 1);
+                rt->kind21_busy = false;
+            }
+            continue;
+        }
         if (beh_tick(rt, o)) beh_enter_chain(rt, o, 0);
         if (o->x != ox || o->y != oy) moved++;
     }
@@ -1499,6 +1517,18 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                 o->behavior_frames = (uint16_t)(span + 1);
             }
             store_bparams(o, fn, args, argc);
+        } else if (type == 21) {
+            /* Type 21 (the animation timeline): the record is handed to the
+               host callback verbatim, so both params are stored raw -- no
+               0x7531 subtraction. Param 0 is a *handle*: builtin 91's object
+               arg uses the same handle convention, and the menu's binding
+               (res556: 91 579 21 559 v13fe) passes the literal 559, which no
+               shipped script ever uses as a variable address. Param 1 is the
+               step value (res556 pushes var 0x13FE). See
+               findings/animation_timeline.md. */
+            o->bparam_count = (uint8_t)((argc > 4) ? 2 : (argc > 2 ? argc - 2 : 0));
+            if (o->bparam_count > 0) o->bparam[0] = (int16_t)args[2];
+            if (o->bparam_count > 1) o->bparam[1] = (int16_t)args[3];
         } else if (type == 8) {
             /* S_025 stop/hide: set the status byte (visible) off. */
             o->visible = false;

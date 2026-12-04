@@ -1742,16 +1742,19 @@ static int test_builtin_behavior_types(void) {
     CHECK(p[1].behavior == 9 && p[1].bparam_count == 3);
     CHECK(p[1].bparam[0] == 10 && p[1].bparam[1] == 20 && p[1].bparam[2] == 30);
 
-    /* type 21 absolute/uid handles: builtin 91(handle, 21, uid1, uid2). */
+    /* type 21 (timeline): both params are stored RAW. Param 0 is a script
+       *handle* -- the menu's res556 binds `91 579 21 559 v13fe`, and no
+       shipped script ever uses 0x022F as a variable address, so a uid
+       subtraction would make the binding dead. Param 1 is the step value. */
     memset(&b, 0, sizeof b);
     e_imm(&b, 91); e_imm(&b, h16(0x8D00)); e_imm(&b, 21);
-    e_imm(&b, (int16_t)(0x100 + 0x7531));
-    e_imm(&b, (int16_t)(0x101 + 0x7531));
+    e_imm(&b, 0x22F);                     /* 559 */
+    e_imm(&b, 7);
     e_call(&b, 4); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     jg_object *q = jg_runtime_objects_mut(rt);
     CHECK(q[2].behavior == 21 && q[2].bparam_count == 2);
-    CHECK(q[2].bparam[0] == 0x100 && q[2].bparam[1] == 0x101);
+    CHECK(q[2].bparam[0] == 0x22F && q[2].bparam[1] == 7);
 
     /* type 1 (timed frame animation): relative -> |b-a|+1 frames. */
     memset(&b, 0, sizeof b);
@@ -2174,6 +2177,63 @@ static int test_builtin_path_builtin(void) {
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     CHECK(jg_runtime_var_get(rt, OX) == 7);
     CHECK(jg_runtime_var_get(rt, OY) == 7);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+
+/* Kind 21 (the animation timeline): the per-frame tick stages the behaviour
+   record and runs the script named by param 0 with param 1 in frame slot 0
+   (FUN_1000_4b16 -> FUN_1000_43be -> host callback). The ctx+0xA7F latch
+   keeps a nested tick from re-entering the callback. */
+typedef struct {
+    jg_runtime *rt;
+    int calls, fn, argc, arg0, slot0;
+    int depth;
+} k21_log;
+
+static void k21_script(void *ctx, uint16_t fn, const int32_t *args,
+                       uint16_t argc) {
+    k21_log *l = ctx;
+    l->calls++;
+    l->fn = fn;
+    l->argc = argc;
+    l->arg0 = argc ? args[0] : -1;
+    l->slot0 = jg_runtime_var_get(l->rt, 0x13FE);
+    if (l->depth++ == 0) jg_runtime_behaviour_tick(l->rt, 100);
+}
+
+static int test_builtin_type21(void) {
+    k21_log log;
+    memset(&log, 0, sizeof log);
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.call_script = k21_script;
+    ops.ctx = &log;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    log.rt = rt;
+
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, 91); e_imm(&b, 0x8D00); e_imm(&b, 21);
+    e_imm(&b, 559); e_imm(&b, 1234);
+    e_call(&b, 4); e_end(&b);
+    int32_t out = 0;
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+
+    CHECK(jg_runtime_behaviour_tick(rt, 50) == 0);   /* no object moved */
+    CHECK(log.calls == 1);                           /* nested tick suppressed */
+    CHECK(log.fn == 559 && log.argc == 1 && log.arg0 == 1234);
+    CHECK(log.slot0 == 1234);                        /* step in frame slot 0 */
+
+    CHECK(jg_runtime_behaviour_tick(rt, 66) == 0);
+    CHECK(log.calls == 2);
+
+    /* A hidden object does not fire. */
+    jg_runtime_objects_mut(rt)[0].hidden = true;
+    CHECK(jg_runtime_behaviour_tick(rt, 82) == 0);
+    CHECK(log.calls == 2);
 
     jg_runtime_destroy(rt);
     return 0;
@@ -2656,6 +2716,7 @@ int main(void) {
     if (test_builtin_math()) return 1;
     if (test_builtin_fixed_point()) return 1;
     if (test_builtin_path_builtin()) return 1;
+    if (test_builtin_type21()) return 1;
     if (test_builtin_collide()) return 1;
     if (test_iskeydown()) return 1;
     if (test_builtin_cursor()) return 1;

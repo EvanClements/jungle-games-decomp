@@ -15,7 +15,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); timeline trigger wired (focus -> timer 0 -> audio cue); kind-21 callback body open |
+| Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); timeline trigger wired (focus -> timer 0 -> audio cue) and kind 21 implemented; what starts res551 still open |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
@@ -752,14 +752,16 @@ plays bytes.
       The oracle is unchanged (94.2% exact at 100 ticks; the timer fires at
       10 s, and its effect is audio). Tick-to-tick visual movement already
       comes from the type-1/5 behaviour animation.
-- [ ] **Kind 21 host callback body (JUNGS01 `FUN_1000_43be`).** Staging and
-      dispatch are decoded; open: who installs the JUNGLE callback at
-      `ctx+0x0C`, and whether record word0 (the menu binds literal 559,
-      which is a *variable uid* < 0x159F) resolves through the uid table to a
-      scene script uid or is a handle to offset by 0x8ACF. Do not invent a
-      convention; res556's expression is recorded in the finding. The record
-      keeps its params raw (the constructor copies the pushed words), so
-      `store_bparams`' fn-91 0x7531 subtraction is wrong for type 21.
+- [x] **Kind 21 (timeline behaviour) — implemented 2026-12-04.** The staged
+      record's params are raw and word0 is a script **handle**, proven three
+      ways: builtin params are handles (the same call's object arg 579 is used
+      directly), no script ever references uid `0x022F`, and the two uid bases
+      coincide mod 2^16 (`0x8ACF == -0x7531`, and `FUN_1008_669c` resolves by
+      adding 0x7531 with wrap). `store_bparams` now keeps type-21 params raw;
+      `jg_runtime_behaviour_tick` runs `bparam[0]` with `bparam[1]` parked at
+      uid 0x13FE under a `kind21_busy` latch (the original's `ctx+0xA7F`).
+      Dormant in the menu until something starts res551; tests
+      `test_builtin_type21` + the updated type-21 param assertion.
 - [ ] **What starts the res551(step) cycles** if not timer 0: candidates are
       the remaining timer registrations (res142 arms a second timer with
       5000/15000 args), the tag 0x4E scene-link in res32, or an event posted

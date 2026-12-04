@@ -78,15 +78,32 @@ copies the script's pushed words). For the menu binding in res556
 
 ```
 word0 = 21        type
-word1 = 559       literal 559 -- a *variable uid* (< 0x159F), so the
-                  callback can resolve it through the same uid table
+word1 = 559       a script *handle*
 word2 = var[13FE] the step value
 ```
 
-So the open question is what variable 559 holds in the shipped menu (a scene
-script uid, presumably `0x8ACF + 559`), and what the JUNGLE callback does
-with `word0`/`word2`. Until that is answered, kind 21 must not invent a
-handle convention.
+**Resolved 2026-12-04: word1 is a handle, not a variable uid.** Three
+independent lines:
+
+1. Builtin params are handles. `args[0]` of the same call is 579, used
+   directly as the type-15 resource index (`object_by_handle`); nothing
+   translates it. The constructor only memcpy's the pushed words, so no
+   C-level code could subtract a uid base.
+2. No script in any of the 13 containers contains `push var`/`push addr`
+   for `0x022F` (a byte scan of every type-14 resource). Interpreting 559 as
+   a variable uid would read an address nothing ever writes -- a dead
+   binding.
+3. The two uid bases are the same base mod 2^16: `0x8ACF == -0x7531`.
+   `FUN_1008_669c` resolves a uid by *adding* 0x7531 (16-bit wrap), so a
+   script uid `0x8ACF + H` lands exactly on handle `H`. That is why
+   `FUN_1008_edbc` can pass the raw `0x8ADF` to `cfe2` while its loader path
+   subtracts 0x7531 first: both describe the same handle.
+
+So the callback runs handle 559 (= `cfe2(0x8CFE)` in the original's uid
+space) with the step value in frame slot 0. The engine now does exactly that
+(`store_bparams` keeps type-21 params raw; `jg_runtime_behaviour_tick` runs
+`bparam[0]` with `bparam[1]` parked at uid 0x13FE, under a `kind21_busy`
+latch mirroring `ctx+0xA7F`).
 
 ## 3. What the engine does now
 
@@ -103,12 +120,14 @@ handle convention.
 
 ## 4. Open questions (Ghidra)
 
-1. Which JUNGLE function is installed at Sprite `ctx+0x0C`? Its two callers
-   of the Sprite-library setter (`S_010` thunk `1110:00F8`) are
-   `FUN_1008_a312` and `FUN_1008_e0ca`; the latter is the scene/bank start
-   (`S_010(seg, local_6)`), but the *callback* pointer slot at `+0x0C` is
-   written elsewhere -- find the writer of `[ctx+0x0C]`/`[ctx+0x0E]`.
-2. In the menu's state at 10+ s, what is variable 559's value? Does the
-   callback treat record word0 as a uid (var-deref) or as a handle (+0x8ACF)?
-3. Does any shipped script create a type-21 behaviour before the player acts
-   (search the 628 type-7 containers: only res556 binds 21 in JUNGMAIN)?
+1. Which JUNGLE function is installed at Sprite `ctx+0x0C`? A decompile-all
+   scan of JUNGS01 shows no writer of the slot in that module, so the host
+   writes it into the context it supplies (`S_044`/`S_010` just assign
+   `DAT_1008_0044 = param`). The callback's body is the only remaining
+   authority on how it consumes the staged record; the semantics above no
+   longer depend on it.
+2. What starts the `res551(step)` cycles? Timer 0 is audio (res131); res142
+   arms timer 1 for `res143` with a `fn46(5000,15000)` delay, so res143 is
+   the next candidate to decode.
+3. Does any shipped script create a type-21 behaviour before the player acts?
+   Only res556 binds 21 in JUNGMAIN, and res556 is reached from res551.
