@@ -12,10 +12,10 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
 | Script VM (records + RPN + uid store + timers/events) | running |
-| Builtin library | **96/114 accounted** (33 ported + 63 verified return-0 stubs); **18 open**, and 10 of those are never called by shipped scripts |
-| Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode done |
+| Builtin library | **98/114 accounted** (35 ported + 63 verified return-0 stubs); **16 open**, 10 of them never called by shipped scripts (57, 107, 115, 120, 124, 137 are the used ones) |
+| Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + centred viewport done; resource pool open |
+| Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); animation timeline open |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
@@ -374,11 +374,12 @@ end of this file.
       tag 0x08 sets the active type-7 resource (handle-encoded uid), and 112
       decodes it and hands PCM to jg_scene_set_audio_play (the player forwards
       to the SDL stream). Verified end-to-end on JUNGBUGD res 208.
-- [ ] Library equivalents: Resource (.BIN loading), Sprite (RLE done;
-      blit/palette/dirty-rect pending), Audio (mixer), Utils (math is 1:1)
-- [ ] Milestone: boot JUNGMAIN.BIN to main menu with converted assets
-- [ ] Then: five minigames playable; intro/credits/options/score screens;
-      side-by-side verification vs original
+- [x] Library equivalents: Resource (.BIN loading), Sprite (RLE/scatter,
+      blit, palette, dirty-rect), Utils (math 1:1) all landed; Audio decode
+      landed, the mixer is P1.
+- [ ] Boot JUNGMAIN.BIN to the main menu with converted assets and real hot
+      spots — see P5 (today the scene renders at 93% of the original's menu).
+- [ ] Five minigames playable; intro/credits/options/score screens — see P5.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
@@ -400,7 +401,7 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (18 of 114 left)
+### P0 — Finish the builtin library (16 of 114 left)
 Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
 Do the ones shipped content actually calls first.
 
@@ -558,15 +559,15 @@ at the output stage. Decode side is done and byte-exact.
 - [ ] Kind-2/19/20/21/22 host callbacks (`ctx+0x0C` script staging and
       `ctx+0x10` set-sprite) are not wired; inert records are skipped rather
       than resuming through the original pending flag.
-- [ ] Type-10 is a **hot-spot override** (`{uid,dx,dy}` → header copy with
-      `+0x0A/+0x0C` replaced), not a placement table — implement it with the
-      frame-model item above.
-- [ ] Composite objects: proved runtime-only — the part list is the script's
-      uid arguments to **behaviour type 2** (builtin 90/91), max 4 parts,
-      built at `1000:0d3c`, drawn by `1000:0c48` in index order with the same
-      placement formula. Engine work: resolve the uid list to sprites when a
-      type-2 behaviour is constructed, store 4-entry part arrays, and render
-      parts (and use them for the 134/138 pixel tests).
+- [x] **Type-10 is a hot-spot override** (`{uid,dx,dy}` → the referenced
+      type-1 drawn with `+0x0A/+0x0C` replaced), not a placement table. Ported
+      with the animation work: the scene indexes the 68 type-10 resources at
+      open, frames that name one resolve to the sprite with the override hot,
+      and render/rect/hit tests all use it (`test_type10_frame`).
+- [x] **Composite objects** (runtime-only, behaviour type 2): part list from
+      the script's uid arguments, max 4 parts, built at `1000:0d3c`, drawn by
+      `1000:0c48`; ported with the kind-2 work above (`test_composite_parts`,
+      `test_hit_tests` — the part arrays feed 134/138).
 - [ ] Then: 125 (composite overlap blit, dead in shipped content), 107 (P3
       input).
 
