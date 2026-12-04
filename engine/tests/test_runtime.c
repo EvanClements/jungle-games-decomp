@@ -1292,6 +1292,157 @@ static int test_builtin_cursor_reentrant(void) {
     return 0;
 }
 
+/* Tag 0x1E: FUN_1008_ea92 queues one deferred script call and FUN_1008_35de
+   drains the queue once per main-loop iteration. The record's three words are
+   uid-space: the handler arrives as a handle and the queue stores it back as a
+   uid, so a handler held in a frame local or a static global works the same as
+   a plain uid word. The drain re-resolves the handler uid to its resource index,
+   parks the two argument values in frame slots 0x13FE/0x13FF (FUN_1008_c63e's
+   argument slots) and runs it. This is the mechanism behaviour kind 21 needs. */
+typedef struct {
+    int calls;
+    uint16_t fn[8];
+    int32_t arg0[8], arg1[8];
+    int32_t slot0[8], slot1[8];     /* uid 0x13FE / 0x13FF as the callee sees it */
+    jg_runtime *rt;
+    /* a handler that posts again while the drain is running */
+    int      repost_at;             /* repost while handling call repost_at+1 */
+    uint16_t repost_target, repost_arg1, repost_arg2;
+    bool     reposted;
+} event_log;
+
+static void event_script(void *ctx, uint16_t fn, const int32_t *args,
+                         uint16_t argc) {
+    event_log *l = ctx;
+    if (l->calls < 8) {
+        l->fn[l->calls] = fn;
+        l->arg0[l->calls] = argc > 0 ? args[0] : -1;
+        l->arg1[l->calls] = argc > 1 ? args[1] : -1;
+        l->slot0[l->calls] = (int32_t)jg_runtime_var_get(l->rt, 0x13FE);
+        l->slot1[l->calls] = (int32_t)jg_runtime_var_get(l->rt, 0x13FF);
+    }
+    l->calls++;
+    if (!l->reposted && l->repost_at >= 0 && l->calls == l->repost_at + 1) {
+        l->reposted = true;
+        jg_runtime_post_event(l->rt, l->repost_target, l->repost_arg1,
+                              l->repost_arg2);
+    }
+}
+
+/* One 8-byte tag-0x1E record: {tag, target word, arg1 word, arg2 word}. */
+static size_t script_post(buf_t *b, uint16_t target, uint16_t arg1,
+                          uint16_t arg2) {
+    tag(b, 0x1E);
+    put16(b, target);
+    put16(b, arg1);
+    put16(b, arg2);
+    return 8;
+}
+
+static int test_tag1e_queue(void) {
+    event_log l;
+    memset(&l, 0, sizeof l);
+    l.repost_at = -1;
+
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.call_script = event_script;
+    ops.ctx = &l;
+
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    l.rt = rt;
+
+    /* Argument words: two statics holding the argument values, which is how a
+       record passes a value the poster has to resolve. */
+    jg_runtime_var_set(rt, 0x0100, 7);
+    jg_runtime_var_set(rt, 0x0101, 9);
+
+    jg_error e;
+    buf_t b;
+
+    /* (a) plain uid word: 0x8B40 is the uid of handle 0x71 (113), the record
+       shape the dossier decodes. The call is queued, not run, until the drain. */
+    memset(&b, 0, sizeof b);
+    script_post(&b, 0x8B40, 0x0100, 0x0101);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(l.calls == 0);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    CHECK(l.calls == 1);
+    CHECK(l.fn[0] == 0x71);                         /* resource index */
+    CHECK(l.arg0[0] == 7 && l.arg1[0] == 9);
+    CHECK(l.slot0[0] == 7 && l.slot1[0] == 9);      /* frame slots 0 and 1 */
+    CHECK(jg_runtime_event_dispatch(rt) == 0);      /* queue cleared */
+
+    /* (b) a frame local holding a handler handle (uid + 0x7531: handle 0x97
+       is uid 0x8B66): the poster turns the handle back into that uid. */
+    jg_runtime_var_set(rt, 0x1400, 0x0097);
+    memset(&b, 0, sizeof b);
+    script_post(&b, 0x1400, 0x0100, 0x0101);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    CHECK(l.fn[1] == 0x97);
+    CHECK(l.slot0[1] == 7 && l.slot1[1] == 9);
+
+    /* (c) a static global holding a handler handle: global 0x0021 is what
+       JUNGMAIN res559 posts to. */
+    jg_runtime_var_set(rt, 0x0021, 0x001F);
+    memset(&b, 0, sizeof b);
+    script_post(&b, 0x0021, 0x0100, 0x0101);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    CHECK(l.fn[2] == 0x1F);
+
+    /* A handler that posts while the drain runs is appended to the same pass
+       (1008:35de reads the live count and clears it afterwards). */
+    l.repost_at = l.calls;                          /* the next dispatched call */
+    l.repost_target = (uint16_t)(0x8ACF + 0x60);    /* handler uid of handle 0x60 */
+    l.repost_arg1 = 0x0100;
+    l.repost_arg2 = 0x0101;
+    memset(&b, 0, sizeof b);
+    script_post(&b, 0x8B40, 0x0100, 0x0101);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_event_dispatch(rt) == 2);
+    CHECK(l.reposted);
+    CHECK(l.fn[3] == 0x71);
+    CHECK(l.fn[4] == 0x60);
+    CHECK(l.slot0[4] == 7 && l.slot1[4] == 9);
+    CHECK(jg_runtime_event_dispatch(rt) == 0);
+    l.repost_at = -1;
+
+    /* A target word that resolves to handler uid 0 names no script and is not
+       queued at all (the poster's guard). */
+    jg_runtime_var_set(rt, 0x0022, 0x7531);
+    memset(&b, 0, sizeof b);
+    script_post(&b, 0x0022, 0x0100, 0x0101);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    int before = l.calls;
+    CHECK(jg_runtime_event_dispatch(rt) == 0);
+    CHECK(l.calls == before);
+
+    /* The mouse leave handle is uid 0x8ACF; it is queued but resolves to
+       handle 0, so the drain skips it. */
+    memset(&b, 0, sizeof b);
+    script_post(&b, 0x8ACF, 0x0100, 0x0101);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_event_dispatch(rt) == 0);
+    CHECK(l.calls == before);
+
+    /* The 40-record cap drops: the original raises fatal error 0x70 instead,
+       the engine's queue is bounded (documented divergence in runtime.c). */
+    for (int i = 0; i < 41; i++)
+        jg_runtime_post_event(rt, 0x8B40, 0x0100, 0x0101);
+    before = l.calls;
+    CHECK(jg_runtime_event_dispatch(rt) == 40);
+    CHECK(l.calls == before + 40);
+    CHECK(jg_runtime_event_dispatch(rt) == 0);
+    jg_runtime_post_event(rt, 0x8B40, 0x0100, 0x0101);   /* room again */
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Builtins through the runtime's expression environment. */
 static int expr_eval(jg_runtime *rt, const uint8_t *buf, size_t n, int32_t *out) {
     jg_error e;
@@ -2270,6 +2421,7 @@ int main(void) {
     if (test_iskeydown()) return 1;
     if (test_builtin_cursor()) return 1;
     if (test_builtin_cursor_reentrant()) return 1;
+    if (test_tag1e_queue()) return 1;
     if (test_builtin_strcmp()) return 1;
     if (test_strcmp_pool_bounds()) return 1;
     if (test_effect_forwarding()) return 1;

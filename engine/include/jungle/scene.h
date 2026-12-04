@@ -83,9 +83,10 @@ size_t       jg_scene_render_dirty(jg_scene *s, uint8_t *frame, int w, int h,
                                    int pitch, const uint8_t *backdrop);
 
 /* Advance the scene clock to now_ms, fire expired timers, and run their bound
-   script functions. Also drains the deferred mouse-over notifications queued
-   by jg_scene_set_mouse (JUNGLE.EXE's per-iteration queue drain). Returns the
-   number of timer handlers that fired. */
+   script functions. Also drains the deferred script-event queue (tag-0x1E
+   posts and the mouse-over notifications queued by jg_scene_set_mouse) at the
+   point JUNGLE.EXE's main loop drains it. Returns the number of timer handlers
+   that fired. */
 size_t       jg_scene_tick(jg_scene *s, uint32_t now_ms);
 
 /* Per-frame object pass (S_001 skeleton): timer-driven frame advance, the

@@ -321,8 +321,27 @@ uint16_t          jg_runtime_cursor_hover(const jg_runtime *rt);
    once per main-loop iteration). Each record parks its object handle in uid
    0x13FE and its flag (1 = enter, 0 = leave) in uid 0x13FF -- the argument
    slots FUN_1008_c63e writes -- and then runs the target type-14 stream.
-   Returns the number of records drained. */
+   Returns the number of records drained. This is now the same drain as
+   jg_runtime_event_dispatch (hover and tag-0x1E events share one queue). */
 size_t            jg_runtime_cursor_dispatch(jg_runtime *rt);
+
+/* Deferred script events (tag 0x1E, JUNGLE.EXE FUN_1008_ea92 / FUN_1008_35de,
+   queue at DS:0x5771 with a 40-record cap in DS:0x40B2). Every word of the
+   record is uid-space: the poster resolves each through the variable store,
+   turns the target handle back into its handler uid and queues the record.
+   The drain resolves the handler uid back to a resource index, parks the two
+   argument values in frame slots 0x13FE/0x13FF (the FUN_1008_c63e argument
+   slots) and runs the target type-14 stream through ops.call_script. The
+   original raises fatal error 0x70 when the queue is full; the engine drops
+   the 41st record instead. */
+void              jg_runtime_post_event(jg_runtime *rt, uint16_t target_word,
+                                        uint16_t arg1_word,
+                                        uint16_t arg2_word);
+
+/* Run every queued event, including the ones posted while draining (the
+   original iterates the live count and clears it afterwards). Targets that
+   resolve to no script are skipped. Returns the number of events dispatched. */
+size_t            jg_runtime_event_dispatch(jg_runtime *rt);
 
 /* jg_expr_env callbacks (ctx is the jg_runtime*). */
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);

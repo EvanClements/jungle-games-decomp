@@ -496,8 +496,9 @@ jg_status jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e) {
 size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
     /* The original drains the deferred event queue from the message loop
        (JUNGLE.EXE 1008:0085 -> FUN_1008_35de), once per iteration: run the
-       mouse-over notifications before this frame's timer handlers. */
-    jg_runtime_cursor_dispatch(s->runtime);
+       queued script events (tag-0x1E posts and the mouse-over notifications)
+       before this frame's timer handlers. */
+    jg_runtime_event_dispatch(s->runtime);
     uint16_t fns[MAX_TIMERS_HINT];
     size_t n = jg_runtime_poll_timers(s->runtime, now_ms, fns, MAX_TIMERS_HINT);
     for (size_t i = 0; i < n; i++)

@@ -18,15 +18,17 @@
 #define MAX_OBJECTS  256u
 #define MAX_TIMERS   20u
 #define EVENT_COUNT  256u
-#define CURSOR_QUEUE_MAX 40u    /* DS:0x40B2 limit (0x28 records) */
+#define EVENT_QUEUE_MAX 40u     /* DS:0x40B2 limit (0x28 records) */
 
-/* One deferred mouse-over notification: JUNGLE.EXE's 0x12-byte event record
-   (target uid @+2, arg1 @+6, arg2 @+8) reduced to the three words it uses. */
+/* One deferred script event: JUNGLE.EXE's 0x12-byte record at DS:0x5771
+   (handler uid @+2, arg1 @+6, arg2 @+8) reduced to the three words the engine
+   uses. Both the tag-0x1E poster (FUN_1008_ea92) and the mouse-over bridge
+   append here. */
 typedef struct {
-    uint16_t target;    /* registered type-14 handler (handle) */
-    uint16_t object;    /* arg1: object under the pointer (handle) */
-    bool     enter;     /* arg2: 1 = enter, 0 = leave */
-} jg_cursor_event;
+    uint16_t target;    /* handler uid: var_get(target) is the script handle */
+    uint16_t arg1;      /* resolved arg 0, parked in uid 0x13FE */
+    uint16_t arg2;      /* resolved arg 1, parked in uid 0x13FF */
+} jg_script_event;
 
 struct jg_runtime {
     int32_t       *vars;      /* GLOBAL_VARS entries, uid-indexed */
@@ -51,15 +53,16 @@ struct jg_runtime {
        runtime, which reproduces every shipped strcmp site (all intra-scene). */
     char           strings[JG_STRING_SLOTS][JG_STRING_SLOT_SIZE];
     /* Builtin 111 (mouse-over handler): the registration, the object last
-       reported under the pointer, the pointer position and the deferred
-       notification queue (JUNGLE.EXE DS:0x1518 / DS:0x151A / DS:0x5771 +
-       DS:0x40B2). */
+       reported under the pointer and the pointer position (JUNGLE.EXE DS:0x1518
+       / DS:0x151A). */
     uint16_t       cursor_script;
     uint16_t       cursor_hover;
     int16_t        mouse_x, mouse_y;
     bool           mouse_valid;     /* the platform reported a position */
-    jg_cursor_event cursor_queue[CURSOR_QUEUE_MAX];
-    size_t         cursor_queue_count;
+    /* The deferred event queue (DS:0x5771, count in DS:0x40B2): tag-0x1E posts
+       and the mouse-over notifications share it. */
+    jg_script_event event_queue[EVENT_QUEUE_MAX];
+    size_t          event_queue_count;
 };
 
 static uint16_t rd16(const uint8_t *b, size_t p) {
@@ -1104,17 +1107,71 @@ static void pair_split(jg_runtime *rt, const int32_t *args, uint32_t t) {
     jg_runtime_var_set(rt, (uint16_t)args[3], (int16_t)(s % 10000));
 }
 
+/* ---- deferred script events (DS:0x5771 + DS:0x40B2) ------------------ */
+
+/* FUN_1008_ea92: append one record. The original raises fatal error 0x70 when
+   the 40-record queue is full; the engine drops the record instead (bounded
+   drop, no fatal path) -- a documented divergence shared by both posters. */
+static void event_append(jg_runtime *rt, uint16_t target, uint16_t arg1,
+                         uint16_t arg2) {
+    if (rt->event_queue_count >= EVENT_QUEUE_MAX) return;
+    jg_script_event *ev = &rt->event_queue[rt->event_queue_count++];
+    ev->target = target;
+    ev->arg1 = arg1;
+    ev->arg2 = arg2;
+}
+
+/* Tag 0x1E poster: FUN_1008_ea92(resolve(+6), resolve(+4), resolve(+2) -
+   0x7531). The record's three words are uid-space, so each is read through
+   the variable store: the handler arrives as a handle and is stored back as a
+   uid (the original keeps DS:0x5771 records in uid form and resolves them
+   again at drain time), which also covers a handler held in a local or a
+   static global. */
+void jg_runtime_post_event(jg_runtime *rt, uint16_t target_word,
+                           uint16_t arg1_word, uint16_t arg2_word) {
+    uint16_t target =
+        (uint16_t)((uint16_t)jg_runtime_var_get(rt, target_word) - 0x7531);
+    if (target == 0) return;    /* uid 0 names no script (the leave handle) */
+    event_append(rt, target, (uint16_t)jg_runtime_var_get(rt, arg1_word),
+                 (uint16_t)jg_runtime_var_get(rt, arg2_word));
+}
+
+/* FUN_1008_35de: run every queued event. The count is read live and cleared
+   only afterwards, so a handler that posts during the drain appends to this
+   same pass and nothing pending is lost or run twice. */
+size_t jg_runtime_event_dispatch(jg_runtime *rt) {
+    size_t n = 0;
+    for (size_t i = 0; i < rt->event_queue_count; i++) {
+        const jg_script_event *ev = &rt->event_queue[i];
+        /* uid -> handle; 0 names no script (a hover leave with no registered
+           handler is uid 0x8ACF, which resolves to handle 0). */
+        int32_t fn = jg_runtime_var_get(rt, ev->target);
+        if (fn == 0) continue;
+        /* FUN_1008_c63e parks the resolved arguments at DS:0x10AC and one word
+           below it, i.e. frame slots 0 and 1, and then runs the stream with no
+           frame of its own (cfe2 -> c418). Shipped handlers read them there:
+           JUNGMAIN res0064 tests v13ff and forwards v13fe. */
+        int32_t args[2];
+        args[0] = (int32_t)ev->arg1;
+        args[1] = (int32_t)ev->arg2;
+        jg_runtime_var_set(rt, LOCAL_BASE, args[0]);
+        jg_runtime_var_set(rt, (uint16_t)(LOCAL_BASE + 1), args[1]);
+        if (rt->ops.call_script)
+            rt->ops.call_script(rt->ops.ctx, (uint16_t)fn, args, 2);
+        n++;
+    }
+    rt->event_queue_count = 0;
+    return n;
+}
+
 /* ---- mouse-over handler (builtin 111) -------------------------------- */
 
-/* FUN_1008_ea92: queue one notification. The original raises fatal error 0x70
-   when the 40-record queue is full; a full queue here drops the record. */
+/* The mouse bridge into that queue. The registration is a handle H and the
+   queue stores handler uids, so post H + 0x8ACF (the uid of handle 0 is
+   0x8ACF = 0x10000 - 0x7531): var_get turns that back into H. */
 static void cursor_post(jg_runtime *rt, uint16_t target, uint16_t object,
                         bool enter) {
-    if (rt->cursor_queue_count >= CURSOR_QUEUE_MAX) return;
-    jg_cursor_event *ev = &rt->cursor_queue[rt->cursor_queue_count++];
-    ev->target = target;
-    ev->object = object;
-    ev->enter = enter;
+    event_append(rt, (uint16_t)(target + 0x8ACF), object, enter ? 1 : 0);
 }
 
 /* FUN_1008_2278: report the object leaving and forget it. The registration
@@ -1167,28 +1224,9 @@ uint16_t jg_runtime_cursor_hover(const jg_runtime *rt) {
 }
 
 size_t jg_runtime_cursor_dispatch(jg_runtime *rt) {
-    /* 1008:35de iterates the LIVE count and clears it only afterwards
-       (`for (i < DS:0x40B2) c63e(&rec[i]); DS:0x40B2 = 0`), so a handler that
-       posts during the drain appends to this same drain and nothing pending is
-       lost or run twice. Clearing first would let a re-entrant post overwrite
-       index 0 of the live records. */
-    size_t n = 0;
-    for (size_t i = 0; i < rt->cursor_queue_count; i++, n++) {
-        const jg_cursor_event *ev = &rt->cursor_queue[i];
-        /* FUN_1008_c63e parks the resolved arguments at DS:0x10AC and one word
-           below it, i.e. frame slots 0 and 1, and then runs the stream with no
-           frame of its own (cfe2 -> c418). Shipped handlers read them there:
-           JUNGMAIN res0064 tests v13ff and forwards v13fe. */
-        int32_t args[2];
-        args[0] = ev->object;
-        args[1] = ev->enter ? 1 : 0;
-        jg_runtime_var_set(rt, LOCAL_BASE, args[0]);
-        jg_runtime_var_set(rt, (uint16_t)(LOCAL_BASE + 1), args[1]);
-        if (rt->ops.call_script)
-            rt->ops.call_script(rt->ops.ctx, ev->target, args, 2);
-    }
-    rt->cursor_queue_count = 0;
-    return n;
+    /* Hover notifications share the 1008:35de queue with tag-0x1E posts; this
+       entry point stays for callers that only know about cursor traffic. */
+    return jg_runtime_event_dispatch(rt);
 }
 
 /* Builtin 57's comparison: case-sensitive, unsigned bytes, stops at the
@@ -1782,6 +1820,17 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             jg_runtime_set_event(rt, rd16(buf, pos + 2), rd16(buf, pos + 4),
                                  buf + pos + 6);
             pos += 12;
+            continue;
+        }
+        if (tag == 0x1E) {                                /* post event: 8 bytes */
+            /* {tag, target word, arg1 word, arg2 word} -> the DS:0x5771 queue
+               (FUN_1008_ea92); the drain runs it. Not a scene side effect: the
+               runtime owns the queue and the caller owns the drain. */
+            if (pos + 8 > len)
+                return fail(e, "script: post truncated at %zu", pos);
+            jg_runtime_post_event(rt, rd16(buf, pos + 2), rd16(buf, pos + 4),
+                                  rd16(buf, pos + 6));
+            pos += 8;
             continue;
         }
 

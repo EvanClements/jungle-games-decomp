@@ -1774,6 +1774,57 @@ static int test_cursor_hover(const char *dir) {
     return 0;
 }
 
+/* Tag 0x1E into the deferred event queue in a real corpus scene: the record
+   names a real type-14 resource by handler uid, jg_scene_tick drains it where
+   JUNGLE.EXE's main loop does, and the two argument values arrive in the frame
+   slots the original parks them in (0x13FE/0x13FF). */
+static int test_tag1e_scene(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_container *c = jg_scene_container(s);
+
+    /* Resource 1503 is the smallest usable type-14 target in this container: a
+       single NOP record, so the call is observable but changes nothing. */
+    jg_blob b;
+    CHECK(jg_container_resource(c, 1503, &b, &e) == JG_OK);
+    CHECK(c->index[1503].type == 14);
+    CHECK(b.size == 2 && b.data[0] == 0x2D && b.data[1] == 0x00);
+
+    /* The argument values live in statics; the target word is the target's
+       handler uid (resource index + 0x8ACF), the form shipped records use. */
+    jg_runtime_var_set(rt, 0x0100, 0x0123);
+    jg_runtime_var_set(rt, 0x0101, 0x0045);
+
+    uint8_t rec[8];
+    size_t n = 0;
+    test_put16(rec, &n, 0x001E);
+    test_put16(rec, &n, (uint16_t)(0x8ACF + 1503));
+    test_put16(rec, &n, 0x0100);
+    test_put16(rec, &n, 0x0101);
+
+    size_t calls0 = jg_scene_script_calls(s);
+    CHECK(jg_script_exec(rt, rec, n, NULL, &e) == JG_OK);
+    CHECK(jg_scene_script_calls(s) == calls0);      /* queued, not run */
+
+    /* The drain runs before this frame's timers, so the target runs inside the
+       tick and the argument slots carry the resolved values afterwards. */
+    jg_scene_tick(s, 0);
+    CHECK(jg_scene_script_calls(s) == calls0 + 1);  /* the target ran */
+    CHECK(jg_runtime_var_get(rt, 0x13FE) == 0x0123);
+    CHECK(jg_runtime_var_get(rt, 0x13FF) == 0x0045);
+
+    printf("  tag 0x1e: posted to res %u, ran on the next tick\n", 1503u);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_slot3_inits(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -1853,6 +1904,7 @@ int main(void) {
     if (test_composite_parts(dir)) return 1;
     if (test_hit_tests(dir)) return 1;
     if (test_cursor_hover(dir)) return 1;
+    if (test_tag1e_scene(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_viewport(dir)) return 1;
