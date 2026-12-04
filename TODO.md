@@ -685,11 +685,23 @@ must not be built on.
       mode 0 = release only, other-player guard, kind 2 → unbind the other
       slot). Today it only flips `status`, so player switches leave stale
       bindings.
-- [ ] **Q1 (blocks the mouse half):** find the WndProc and its
-      `WM_KEYDOWN/KEYUP/LBUTTONDOWN/...` cases — do they call `4e6e`/`4efc`
-      with VK 1/2/4, and who writes `DS:0x5A5D`/`DS:0x5A62`? Until then,
-      mouse buttons feed `set_key` (proven) but not the action layer
-      (inferred, keep gated). The `0x4ADB` 4-slot model should stay out.
+- [x] **Q1 answered 2026-12-04.** The window proc `FUN_1008_f1c8` sends
+      WM_KEYDOWN/UP to `2f72`/`304e`, which call `4e6e`/`4efc` when
+      `DS:0x5A53` is set and then read the tag-0x0C script table at
+      `DS:0x4ADB + vk*11` (down/shift/ctrl/up/disabled). Mouse buttons go to
+      `2b04`/`2d2a` instead -- SetCapture, hit-test, and a click **event**
+      (`FUN_1008_ea92(0, object_uid, click_script)`) to the hit object's own
+      click script. Middle button is not handled. Detail in
+      `findings/input_path_p3.md` §6; the "mouse-button slots" item above is
+      a phantom and should not be ported.
+- [ ] Mouse **click events**: post to the hit object's click script (object
+      record byte `+0x11` flag, word `+6` script) with the object uid as
+      arg 1, through the existing event queue. Buttons continue to feed
+      GetKeyState keys 1/2/4 only.
+- [ ] **Live-oracle blocker:** a warm Windows restart falls back to SVGA
+      800x600x16 and the game refuses to start. Confirm `screen_info` reports
+      VESA 0x101 (640x480x256) before launching; if not, restart the emulator
+      instance (see the note in `findings/oracle_timebase.md`).
 
 ### P4 — Side-by-side verification harness (STARTED 2026-12-09)
 - [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1

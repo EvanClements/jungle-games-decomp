@@ -108,3 +108,46 @@ Existing surface: `rt->keys[256]` + `jg_runtime_set_key`/`_key_down` (47), `rt->
 - `descriptor_bank.md`/`TODO.md` "4fde = binding pass, poller still unknown" is right in spirit, but the polarity is: 4fde = bind + level seed, **4e6e = consume on press**, `1008:4efc` = re-arm on release; no poller exists.
 - `stream_builtins.csv` `DS:0x48CA` → actually `0x48CB` (flat 0x5a8d).
 - Confidence: **high** (instructions) for table shape/stride/clear rules, the 107 field→offset map, latch polarity, mask OR/AND, the 200-unit timer + callback 1008:3dce, 137/488e argument order and unbind path, pump ordering, absence of a key poll. **Medium** for the pump import *names* (inferred from arity, `0x12`/`+4` MSG offsets, PM_REMOVE=1) and the settle timer's ms unit. **Low/unresolved:** 3fe4 sink, dda6, `DS:0x54` contents, chord state-byte writer, WndProc mouse mapping.
+
+## 6. Q1 answered (2026-12-04, JUNGLE.EXE window proc `FUN_1008_f1c8`)
+
+`FUN_1008_f1c8` dispatches on the message (`param_4`) as follows:
+
+| message | handler | action-layer? |
+|---|---|---|
+| `0x100` WM_KEYDOWN | `FUN_1008_2f72(wParam)` | yes, if `DS:0x5A53 != 0` -> `4e6e(vk)` |
+| `0x101` WM_KEYUP | `FUN_1008_304e(wParam)` | yes, if `DS:0x5A53 != 0` -> `4efc(vk)` |
+| `0x200` WM_MOUSEMOVE | `FUN_1008_30ae` | no |
+| `0x201` WM_LBUTTONDOWN / `0x204` WM_RBUTTONDOWN | `FUN_1008_2b04` | **no** |
+| `0x202` WM_LBUTTONUP / `0x205` WM_RBUTTONUP | `FUN_1008_2d2a` | **no** |
+| `0x102` WM_CHAR | `FUN_1008_dc3c` | no |
+
+**Key path** (`2f72`/`304e`): after the optional action-layer call, and only
+when `DS:0x5A5D == 0`, the key script is read from the tag-0x0C table
+`DS:0x4ADB + vk*11` (vk < 0x100):
+
+```
++0  key-down script     +2  Shift-down script (GetKeyState(VK_SHIFT) < 0)
++4  Ctrl-down script    +6  key-up script       +8  disabled byte (skip all)
+```
+
+with `FUN_1008_2696(vk)` as an extra filter and `DS:0x14E4`/`0x14DE` gates.
+ESC (`0x1b`) with `DS:0x5A66 != 0` calls `FUN_1010_0f0c(1)` (quit) instead.
+So the engine's existing "SDL VK -> tag-0x0C table" path is the right model;
+the two gates are scene-level flags (`0x5A53` written by `FUN_1008_c15a`,
+`FUN_1008_454c` and the loader `FUN_1008_bd72`; `0x5A5D` by `FUN_1008_2776`,
+the pause/ESC handler).
+
+**Mouse buttons never enter the action layer.** `2b04` does SetCapture,
+sets `DS:0x5A59` (left) / `0x5A61` (right), hit-tests through `S_029`/`S_022`
+and then posts `FUN_1008_ea92(0, object_uid, click_script)` -- a click event
+whose **target is the hit object's click-script handle** and whose arg 1 is
+the object uid. The click script comes from the object record (`FUN_1008_666a`
+result: byte `+0x11` flag, word `+6` script). `2d2a` releases capture, clears
+the same flags, and runs the drag tail (`FUN_1008_26e2`/`FUN_1008_2628`).
+Middle button (`0x207`/`0x208`) is not in the window proc's chain.
+
+Port consequence: the "mouse-button slots" item is a phantom. Buttons need
+(a) `jg_runtime_set_key(1/2/4)` (already done; proven reachable through
+builtin 47 `GetKeyState`) and (b) a click event to the hit object's click
+script, using the existing event queue. No chord binding for buttons.

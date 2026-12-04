@@ -9,6 +9,20 @@
 > timeline still does not run, because nothing starts res551) stands. The
 > emulator-probe next steps are still open and are the cheapest way to make
 > the age measurable.
+>
+> **Empirical blocker found 2026-12-04 while trying to instrument the live
+> game.** The reference capture (17:37) booted Windows with the S3 Trio64V
+> driver: the engine log shows `VESA 640x480 256-colour graphics mode 101h`
+> immediately after "Starting Microsoft Windows". A warm Windows restart
+> inside the same DOSBox instance (`Exit Windows`, then `win
+> c:\jungle\jungle.exe`) came up with `SVGA 800x600 16-colour mode 6Ah`
+> (Super VGA driver), and the game refuses to start: "This program requires
+> 256 colors or more to run." SYSTEM.INI still names `display.drv=s3trio.drv`
+> and the VxD is present, so the fallback is a boot-time condition, not a
+> config edit. Any future capture session must confirm `screen_info` reports
+> VESA mode 0x101 (640x480, 256-colour) before launching the game -- if it
+> says mode 0x6A/800x600x16, restart the emulator instance rather than
+> restarting Windows in place.
 
 # Research: pinning the reference frame's simulated age (oracle timebase)
 
