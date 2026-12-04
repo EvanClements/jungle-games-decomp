@@ -622,15 +622,21 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         o->visual_dirty = true;
         uint16_t count = count0;
         beh_put16(o, off + 6, (uint16_t)(count - 1));
-        /* NOTE: the one-frame step itself (FUN_1000_63ee, reached from the
-           redraw helper 36a2 when obj+0x51 is set) is decoded and verified
-           against the reference -- res599's window 112..114 lands on frame
-           113, the warthog's pose -- but it is not landed yet: with stepping
-           on, test_hit_tests disagrees with its ground truth on a JUNGBUGD
-           pair (the test resolves the pair's current frames while the engine
-           finds a hit), and that reconciliation is its own change. Until
-           then the window is applied once at bind (the enter clamp above)
-           and the frame stays put, which is what the pinned oracle measures. */
+        /* FUN_1000_63ee, reached from the redraw helper 36a2 whenever 35cc
+           sets obj+0x51: step one frame in the window's direction and wrap to
+           `first` past the far end. This is the "who advances obj+0x46"
+           answer -- the window is not a clamp, it is the animation. res599's
+           window 112..114 steps to frame 113, which is the reference
+           warthog's pose. */
+        if (o->beh_frame_last != o->beh_frame_first) {
+            if (o->beh_frame_ascending) {
+                o->frame = (uint16_t)(o->frame + 1);
+                if (o->frame > o->beh_frame_last) o->frame = o->beh_frame_first;
+            } else {
+                o->frame = (uint16_t)(o->frame - 1);
+                if (o->frame < o->beh_frame_last) o->frame = o->beh_frame_first;
+            }
+        }
         return (count <= 1 && o->interval_a == 0) ? 1 : 0;
     }
     case 2: {                                /* dynamic composite parts (0d3c) */

@@ -397,15 +397,14 @@ rebind by tick 400 (composite parts 1045/1046/1047), exactly the branch
 `res559` case 599 declares. Two more wrapper payloads run at load (JUNGMAIN
 scripts 40 -> 42). Oracle: 94.97 % at tick 0, 95.15 % at tick 22.
 
-**Still deferred: the one-frame step itself** (`FUN_1000_63ee`, §11). It is
-decoded and was verified against the reference (res599's window 112..114
-lands on frame 113 = the warthog at (446,326)-(487,369), 96.7 % at tick 8),
-but landing it makes `test_hit_tests` disagree with its ground truth on one
-JUNGBUGD pair (two objects share the rebind bank res1172 at frame 28; the
-test's `gt_pieces` finds no drawable piece, the engine's hit path finds a
-hit). Reconcile that first — most likely `scene_object`/`hit_sprite_get`
-resolving a handle whose bank changed — then re-land the step with the
-warthog binding.
+**The one-frame step (`FUN_1000_63ee`, §11) is landed.** The earlier
+disagreement with `test_hit_tests` was the *test's* bug: its type-10
+resolver compared the record's first word (the referenced sprite's uid) with
+the frame uid and rebuilt the hot spot from the wrong offsets. A frame names
+the type-10 resource by its **own** uid (`0x8ACF + res`); JUNGBUGD object 2235
+at frame 28 resolves to type-10 res1201, which the engine drew and the ground
+truth denied. With the helper fixed (`(0x8ACF + i) == uid`, hot at +2/+4)
+the step is green in the suite.
 
 Also confirmed from the live oracle: Pumbaa **walks** (six captures 350 ms
 apart show the sprite shifting left with a changing tail), so the reference

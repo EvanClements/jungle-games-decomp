@@ -930,16 +930,17 @@ must not be built on.
       interval and wraps to `first`. Implemented + `test_frame_window_advance`.
       This closes the long-standing "who advances the frame" question.
       `FUN_1000_6364` keeps a current frame that already lies inside the new
-      window and clamps to `first` otherwise — ported and pinned. **The
-      one-frame step itself (`FUN_1000_63ee`) is decoded and verified but not
-      landed yet:** binding res599 to object 0x8D12 *with* the step lands on
-      frame 113 at box (446,326)-(487,369) — the reference pose — and the
-      warthog cluster disappears (95.8 % at tick 2, **96.7 %** at tick 8),
-      but stepping makes `test_hit_tests` disagree with its ground truth on a
-      JUNGBUGD pair (two objects on the rebind bank res1172 at frame 28; the
-      test finds no drawable piece, the engine's hit path finds a hit).
-      Reconcile that, then re-land the step. Also: the live oracle shows
-      Pumbaa **walking**, so the reference is one phase of a cycle.
+      window and clamps to `first` otherwise, and `FUN_1000_63ee` steps one
+      frame per interval in the window's direction, wrapping to `first` —
+      both ported and pinned (`test_frame_window_step`). Verified against the
+      reference: binding res599 to object 0x8D12 lands on frame 113 at box
+      (446,326)-(487,369) — the warthog pose — and the cluster disappears
+      (95.8 % at tick 2, **96.7 %** at tick 8). The earlier suite
+      disagreement was the *test's* type-10 resolver (it compared the
+      referenced sprite uid instead of the resource's own uid, and read the
+      hot spot from the wrong offsets); fixed with the step. Also: the live
+      oracle shows Pumbaa **walking**, so the reference is one phase of a
+      cycle.
 - [ ] **The warthog (new top fidelity item).** `pose_match` pins it:
       res1447 (bank) kind-2 `{5,6}` = sprites 696 + 693 at
       (439,326)-(487,369); forcing that binding closes the 1056-px cluster

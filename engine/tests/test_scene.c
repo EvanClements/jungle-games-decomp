@@ -22,9 +22,16 @@ static int test_frame_sprite(jg_container *c, uint16_t uid, size_t *sprite,
         jg_blob b;
         jg_error e;
         if (jg_container_resource(c, i, &b, &e) != JG_OK) continue;
-        if (b.size < 6 || rd16(b.data) != uid) continue;
+        if (b.size < 6) continue;
+        /* A frame names the type-10 resource by its *own* uid (0x8ACF + res);
+           the record's first word is the referenced sprite's uid and +2/+4
+           are the override hot spot. Comparing the referenced uid (the old
+           code) made every override whose sprite has a different uid
+           unresolvable, which is how this test disagreed with the engine on
+           JUNGBUGD object 2235 (frame 28 -> type-10 res1201). */
+        if ((uint16_t)(0x8ACF + i) != uid) continue;
         size_t si;
-        if (!jg_container_find_uid(c, 1, rd16(b.data + 2), &si)) return 0;
+        if (!jg_container_find_uid(c, 1, rd16(b.data), &si)) return 0;
         *sprite = si;
         *hot_x = (int16_t)rd16(b.data + 2);
         *hot_y = (int16_t)rd16(b.data + 4);
