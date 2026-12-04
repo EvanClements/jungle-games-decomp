@@ -29,6 +29,14 @@ typedef struct jg_runtime jg_runtime;
    entries (type-13 kind 2). */
 #define JG_MAX_PARTS 4
 
+/* String pool (JUNGLE.EXE 1008:e9c2, the handle resolver behind builtins
+   57/58/99/100/116/117/118). Slot i (0-based) is addressed by handle i+1,
+   and each slot holds 128 bytes: the setchar builtin's bound is 0x7F, i.e.
+   127 chars + NUL. Shipped content addresses handles up to 15, so 32 slots
+   cover it; anything larger resolves to "" rather than faulting. */
+#define JG_STRING_SLOTS     32u
+#define JG_STRING_SLOT_SIZE 128u
+
 /* Object table. Objects are created by tag 0x02 {tag, uid} and tag 0x05
    {tag, obj_uid, behaviour_uid, flags} -- NOT by tag 0x3B/0x3C, which is WIN.INI
    profile slot load/save (JUNGLE.EXE FUN_1008_aa68; verified 2026-12-03). A
@@ -126,6 +134,17 @@ typedef struct {
     bool (*builtin)(void *ctx, uint16_t fn, const int32_t *args,
                     uint16_t argc, int32_t *out);
 
+    /* String resolution for the string cluster (builtin 57 today). Called
+       with the raw handle word, bit 15 included: a bit-15 handle is the
+       "resource string" namespace, which the resource library resolves in
+       the original (CALLF 1110:022c) and which the runtime cannot know
+       about. Return true and set *out to a stable NUL-terminated string to
+       resolve it; return false to make it resolve to "". Handles with bit
+       15 clear always come from the runtime's own slot pool and are never
+       passed here. *out must stay valid for the duration of the builtin
+       call. May be NULL. */
+    bool (*string_get)(void *ctx, uint16_t handle, const char **out);
+
     /* 0x26 if-compare override. Comparator arg order is (valB, valA, op).
        Return true and set *out to handle op; otherwise the default table is
        used. See runtime.c for the (best-effort) default op encoding. */
@@ -179,6 +198,19 @@ typedef struct {
 
 jg_runtime *jg_runtime_create(const jg_runtime_ops *ops);
 void        jg_runtime_destroy(jg_runtime *rt);
+
+/* String pool, slot-indexed (0-based). set() copies at most
+   JG_STRING_SLOT_SIZE-1 chars plus NUL (truncating) and ignores an index >=
+   JG_STRING_SLOTS; get() returns the slot text ("" when out of range, never
+   NULL). The pool is zero-initialised, so every slot starts empty. */
+void        jg_runtime_string_set(jg_runtime *rt, uint16_t index, const char *s);
+const char *jg_runtime_string_get(const jg_runtime *rt, uint16_t index);
+
+/* Full resolver, mirroring 1008:e9c2: handle 0 -> NULL; a bit-15 handle ->
+   ops.string_get (the resource-string namespace, no -1 adjustment; "" when
+   the hook is NULL or declines); otherwise slot (handle & 0x7FFF) - 1, or
+   "" when that index is past the pool. Never returns a dangling pointer. */
+const char *jg_runtime_string_resolve(jg_runtime *rt, uint16_t handle);
 
 /* Direct variable access. uids >= 0x159F are object handles and are computed
    as uid + 0x7531 (read-only; writes are ignored). */

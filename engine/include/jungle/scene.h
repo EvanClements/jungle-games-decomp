@@ -47,6 +47,18 @@ size_t       jg_scene_script_calls(const jg_scene *s);
    Idempotent; a scene with an empty slot 3 simply loads nothing. */
 jg_status    jg_scene_load_inits(jg_scene *s, jg_error *e);
 
+/* Populate the runtime string pool (the 128-byte slots builtin 57 resolves
+   its operands through), called by jg_scene_open after the slot-3 inits.
+
+   CONDITIONAL ON AN OPEN DECODE: nothing in the shipped containers proves who
+   writes the pool, so the default policy populates NOTHING -- every slot is
+   "" and both operands of every shipped strcmp compare equal. The
+   names-table hypothesis (container slot 4) is available behind the scene's
+   strings_from_names switch, which is off and unverified. Do not treat the
+   default as the original's behaviour. See findings/string_builtin.md
+   sections 3.3, 5.3 and risk R1. */
+jg_status    jg_scene_load_strings(jg_scene *s, jg_error *e);
+
 /* Locate the type-14 resource at slot-5-relative offset `slot5_off`. */
 bool         jg_scene_find_script(const jg_scene *s, uint32_t slot5_off,
                                   size_t *index_out);

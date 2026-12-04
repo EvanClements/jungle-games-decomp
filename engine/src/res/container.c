@@ -120,3 +120,23 @@ bool jg_container_find_uid(const jg_container *c, uint16_t type, uint16_t uid,
     }
     return false;
 }
+
+bool jg_container_name(const jg_container *c, size_t i, const char **s,
+                       size_t *len) {
+    uint32_t off = c->slot_off[4], size = c->slot_size[4];
+    if (size == 0 || (size_t)off + size > c->size) return false;
+    const char *p = (const char *)c->data + off;
+    const char *end = p + size;
+    for (size_t skip = 0; skip < i; skip++) {
+        while (p < end && *p) p++;
+        if (p >= end) return false;
+        p++;                                    /* step over the separator */
+    }
+    if (p >= end || *p == 0) return false;
+    const char *q = p;
+    while (q < end && *q) q++;
+    if (q >= end) return false;                 /* not NUL-terminated */
+    *s = p;
+    if (len) *len = (size_t)(q - p);
+    return true;
+}

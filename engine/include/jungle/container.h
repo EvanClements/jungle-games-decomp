@@ -31,4 +31,11 @@ jg_status jg_container_resource(const jg_container *c, size_t index,
 bool jg_container_find_uid(const jg_container *c, uint16_t type, uint16_t uid,
                           size_t *index_out);
 
+/* Nth NUL-separated string of slot 4, the container's names table (the format
+   tools/parse7l.py:parse_names reads). `*s` points into the container and is
+   NUL-terminated, so it is only valid while the container is open; `len` is
+   optional. False when the table has fewer than i+1 entries. */
+bool jg_container_name(const jg_container *c, size_t i, const char **s,
+                       size_t *len);
+
 #endif

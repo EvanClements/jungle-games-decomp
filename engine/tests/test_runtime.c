@@ -1737,6 +1737,154 @@ static int test_builtin_fixed_point(void) {
     jg_runtime_destroy(rt);
     return 0;
 }
+
+/* --- builtin 57 (strcmp) ---------------------------------------------- */
+
+/* 1008:0c52 -> USER.430 LSTRCMP. The arrays below are the verbatim RPN of
+   shipped records (findings/string_builtin.md section 2); the pool text is
+   synthetic because no shipped container stores it (section 3.3). */
+
+/* JUNGBUGD res0133 +0x1d3 (the same record in BURP/HIPP/PINB/SHOT; JUNGSCOR
+   pushes 9/10 instead of 8/9): IF strcmp(8,9) < 0. Pool handle 8 = slot 7. */
+static const uint8_t strcmp_lt[] = {
+    0x01, 0x39, 0x00,                    /* push 57 */
+    0x01, 0x08, 0x00, 0x01, 0x09, 0x00,  /* push 8, push 9 */
+    0x0C, 0x04, 0x00, 0x02, 0x00,        /* call.builtin argc=2 */
+    0x01, 0x00, 0x00, 0x18,              /* push 0, lt */
+    0x00
+};
+
+/* JUNGBUGD res0418 +0x85: IF strcmp(11, 0x803E) != 0. Handle 11 = slot 10;
+   0x803E is the resource-string namespace (bit 15). */
+static const uint8_t strcmp_ne[] = {
+    0x01, 0x39, 0x00,
+    0x01, 0x0B, 0x00, 0x01, 0x3E, 0x80,
+    0x0C, 0x02, 0x00, 0x02, 0x00,
+    0x01, 0x00, 0x00, 0x1B,              /* push 0, ne */
+    0x00
+};
+
+/* JUNGBUGD res0424 +0x88: v13ff = strcmp(11, 0x803E) -- the STMT form, which
+   keeps the raw comparison result. */
+static const uint8_t strcmp_store[] = {
+    0x04, 0xFF, 0x13,                    /* push.addr v13ff */
+    0x01, 0x39, 0x00,
+    0x01, 0x0B, 0x00, 0x01, 0x3E, 0x80,
+    0x0C, 0x02, 0x00, 0x02, 0x00,
+    0x08,                                /* store */
+    0x00
+};
+
+/* ops.string_get stub for the resource-string namespace: answers one bit-15
+   handle. */
+typedef struct { uint16_t handle; const char *text; } res_string;
+static bool res_string_get(void *ctx, uint16_t handle, const char **out) {
+    const res_string *rs = ctx;
+    if (handle != rs->handle) return false;
+    *out = rs->text;
+    return true;
+}
+
+/* Bare strcmp(a,b) through the expression environment; the callers check only
+   the sign (the magnitude is a documented engine divergence, section 6 R3). */
+static int strcmp_of(jg_runtime *rt, int32_t ha, int32_t hb, int32_t *out) {
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, 57); e_imm(&b, ha); e_imm(&b, hb);
+    e_call(&b, 2); e_end(&b);
+    return expr_eval(rt, b.b, b.n, out);
+}
+
+static int test_builtin_strcmp(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+
+    /* Group A: "abc" vs "abd" takes the shipped arm (strcmp < 0). */
+    jg_runtime_string_set(rt, 7, "abc");
+    jg_runtime_string_set(rt, 8, "abd");
+    CHECK(expr_eval(rt, strcmp_lt, sizeof strcmp_lt, &out) == 0);
+    CHECK(out == 1);
+
+    jg_runtime_string_set(rt, 8, "abc");
+    CHECK(expr_eval(rt, strcmp_lt, sizeof strcmp_lt, &out) == 0);
+    CHECK(out == 0);                       /* equal -> else arm */
+
+    jg_runtime_string_set(rt, 7, "ab");
+    jg_runtime_string_set(rt, 8, "abc");
+    CHECK(strcmp_of(rt, 8, 9, &out) == 0);
+    CHECK(out < 0);                        /* a prefix sorts first */
+
+    /* Case sensitivity: 57 is LSTRCMP, 58 is LSTRCMPI. */
+    jg_runtime_string_set(rt, 7, "abc");
+    jg_runtime_string_set(rt, 8, "ABC");
+    CHECK(strcmp_of(rt, 8, 9, &out) == 0);
+    CHECK(out > 0);                        /* 0x61 > 0x41 */
+
+    /* Handle 0 is the null string: it compares as "" and never faults. */
+    CHECK(strcmp_of(rt, 0, 8, &out) == 0);
+    CHECK(out < 0);
+    CHECK(strcmp_of(rt, 0, 0, &out) == 0);
+    CHECK(out == 0);
+
+    /* Group B: a pool handle against the resource-string namespace. */
+    res_string rs = { 0x803E, "y" };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.string_get = res_string_get;
+    ops.ctx = &rs;
+    jg_runtime_destroy(rt);
+    rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+
+    jg_runtime_string_set(rt, 10, "x");
+    CHECK(expr_eval(rt, strcmp_ne, sizeof strcmp_ne, &out) == 0);
+    CHECK(out == 1);                       /* "x" != "y" */
+    rs.text = "x";
+    CHECK(expr_eval(rt, strcmp_ne, sizeof strcmp_ne, &out) == 0);
+    CHECK(out == 0);                       /* "x" == "x" -> else arm */
+
+    /* The STMT form stores the sign in v13ff for the following IF. */
+    jg_runtime_string_set(rt, 10, "abc");
+    rs.text = "abd";
+    CHECK(expr_eval(rt, strcmp_store, sizeof strcmp_store, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x13FF) < 0);
+    rs.text = "abc";
+    CHECK(expr_eval(rt, strcmp_store, sizeof strcmp_store, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, 0x13FF) == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static int test_strcmp_pool_bounds(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+
+    /* Capacity: an index past JG_STRING_SLOTS is ignored, not written. */
+    jg_runtime_string_set(rt, 200, "x");
+    CHECK(jg_runtime_string_get(rt, 200)[0] == '\0');
+    CHECK(jg_runtime_string_resolve(rt, (uint16_t)201)[0] == '\0');
+
+    /* Truncation: 127 chars + NUL, the setchar builtin's 0x7F bound. */
+    char long_s[JG_STRING_SLOT_SIZE + 8];
+    memset(long_s, 'a', sizeof long_s - 1);
+    long_s[sizeof long_s - 1] = '\0';
+    jg_runtime_string_set(rt, 0, long_s);
+    CHECK(strlen(jg_runtime_string_get(rt, 0)) == JG_STRING_SLOT_SIZE - 1);
+    CHECK(jg_runtime_string_get(rt, 0)[JG_STRING_SLOT_SIZE - 1] == '\0');
+
+    /* The 1-based rule: handle 0 is the null string, handle 1 is slot 0. */
+    CHECK(jg_runtime_string_resolve(rt, 0) == NULL);
+    CHECK(jg_runtime_string_resolve(rt, 1) == jg_runtime_string_get(rt, 0));
+
+    /* A bit-15 handle is the resource namespace even without a hook, so it
+       never indexes slot 0 (1008:e9c2 has no -1 adjustment there). */
+    CHECK(strcmp(jg_runtime_string_resolve(rt, 0x8001), "") == 0);
+    CHECK(strcmp(jg_runtime_string_resolve(rt, 0x803E), "") == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 typedef struct { uint16_t tags[8]; uint16_t lens[8]; int n; } effect_log;
 static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len) {
     (void)rec;
@@ -1805,6 +1953,8 @@ int main(void) {
     if (test_iskeydown()) return 1;
     if (test_builtin_cursor()) return 1;
     if (test_builtin_cursor_reentrant()) return 1;
+    if (test_builtin_strcmp()) return 1;
+    if (test_strcmp_pool_bounds()) return 1;
     if (test_effect_forwarding()) return 1;
     printf("runtime: live executor ok\n");
     return 0;

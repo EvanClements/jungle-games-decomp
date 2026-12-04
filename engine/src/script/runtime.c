@@ -46,6 +46,10 @@ struct jg_runtime {
     size_t         timer_count;
     jg_event_slot  events[EVENT_COUNT];
     uint8_t        keys[256];
+    /* The string pool (DS:0x10A0 descriptor's 128-byte slots). The original
+       keeps one table per resource file; the engine keeps a single pool per
+       runtime, which reproduces every shipped strcmp site (all intra-scene). */
+    char           strings[JG_STRING_SLOTS][JG_STRING_SLOT_SIZE];
     /* Builtin 111 (mouse-over handler): the registration, the object last
        reported under the pointer, the pointer position and the deferred
        notification queue (JUNGLE.EXE DS:0x1518 / DS:0x151A / DS:0x5771 +
@@ -90,6 +94,44 @@ void jg_runtime_var_set(jg_runtime *rt, uint16_t uid, int32_t val) {
 
 int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid) {
     return jg_runtime_var_read_cb((void *)rt, uid);
+}
+
+/* ---- string pool ------------------------------------------------------ */
+
+void jg_runtime_string_set(jg_runtime *rt, uint16_t index, const char *s) {
+    if (!rt || index >= JG_STRING_SLOTS) return;
+    size_t n = s ? strlen(s) : 0;
+    if (n >= JG_STRING_SLOT_SIZE) n = JG_STRING_SLOT_SIZE - 1;
+    if (n) memcpy(rt->strings[index], s, n);
+    rt->strings[index][n] = '\0';
+}
+
+const char *jg_runtime_string_get(const jg_runtime *rt, uint16_t index) {
+    if (!rt || index >= JG_STRING_SLOTS) return "";
+    return rt->strings[index];
+}
+
+/* 1008:e9c2 as decompiled (findings/string_builtin.md section 9.1):
+
+       if (handle == 0) return far(0);
+       if (handle & 0x8000) return CALLF 1110:022c(handle & 0x7FFF, hInstance);
+       idx = (handle & 0x7FFF) - 1;
+       if (count <= idx) return far(0);
+       return pool + (idx << 7);
+
+   The bit-15 branch never touches the slot pool (it has no -1 adjustment),
+   so a handle the hook declines resolves to "" instead of indexing a slot. */
+const char *jg_runtime_string_resolve(jg_runtime *rt, uint16_t handle) {
+    if (handle == 0) return NULL;
+    if (handle & 0x8000) {
+        const char *s = NULL;
+        if (rt->ops.string_get && rt->ops.string_get(rt->ops.ctx, handle, &s))
+            return s ? s : "";
+        return "";
+    }
+    uint32_t index = (uint32_t)(handle & 0x7FFFu) - 1u;   /* 1-based */
+    if (index >= JG_STRING_SLOTS) return "";
+    return rt->strings[index];
 }
 
 /* ---- object table ---------------------------------------------------- */
@@ -1002,6 +1044,19 @@ size_t jg_runtime_cursor_dispatch(jg_runtime *rt) {
     return n;
 }
 
+/* Builtin 57's comparison: case-sensitive, unsigned bytes, stops at the
+   first difference or a NUL, and returns the raw first-difference value
+   (C strcmp / Win16 LSTRCMP shape -- 1008:0c52 stores AX straight into the
+   result slot, so it is not normalised to -1/0/1). Shipped scripts only
+   test its sign. */
+static int32_t jg_strcmp(const char *a, const char *b) {
+    for (;; a++, b++) {
+        unsigned char ca = (unsigned char)*a, cb = (unsigned char)*b;
+        if (ca != cb) return (int32_t)ca - (int32_t)cb;
+        if (ca == 0)  return 0;
+    }
+}
+
 static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                           uint16_t argc) {
     jg_runtime *rt = ctx;
@@ -1010,6 +1065,21 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         return out;
 
     switch (fn) {
+    case 57: {                       /* strcmp(a,b) -- USER.430 LSTRCMP */
+        if (argc < 2) return 0;
+        const char *a = jg_runtime_string_resolve(rt, (uint16_t)args[0]);
+        const char *b = jg_runtime_string_resolve(rt, (uint16_t)args[1]);
+        /* A null handle (resolve -> NULL) compares as "": 1008:0c52 leaves
+           the result slot unwritten when either side is null, which a
+           16-bit builtin return cannot express. No shipped site passes 0. */
+        return jg_strcmp(a ? a : "", b ? b : "");
+    }
+    case 58:                          /* stricmp(a,b) -- USER.471 LSTRCMPI.
+                                         Zero shipped call sites. When it is
+                                         ported, resolve both handles with
+                                         jg_runtime_string_resolve exactly as
+                                         case 57 does and fold the case. */
+        return 0;
     case 46: {                       /* random(min,max) */
         if (argc < 2) return 0;
         int32_t lo = args[0] < args[1] ? args[0] : args[1];

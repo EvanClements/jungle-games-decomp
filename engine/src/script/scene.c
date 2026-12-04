@@ -8,6 +8,9 @@
 
 #define MAX_TIMERS_HINT 20   /* matches the engine's timer table size */
 
+/* Round-robin slots for the resource-string cache (scene_string_get). */
+#define JG_STR_CACHE 8u
+
 /* Script nesting cap: JUNGLE.EXE FUN_1008_cfe2 refuses to run a type-14 stream
    nested more than 0x1E deep (DS:0x1514) and raises fatal error 0x6A. The
    engine stops descending instead, the same way it treats the event-queue
@@ -42,6 +45,18 @@ struct jg_scene {
        Built once at open: uid -> (sprite resource index, dx, dy). */
     struct { uint16_t uid, res; int16_t dx, dy; } *t10;
     size_t          t10_count;
+    /* String cluster: the bit-15 "resource string" namespace cache. Two
+       resource handles can be compared in one builtin call, so the resolved
+       text outlives the call; 8 entries with round-robin reuse is far more
+       than the shipped content needs (it uses at most one resource handle per
+       strcmp). */
+    char            res_str[JG_STR_CACHE][JG_STRING_SLOT_SIZE];
+    unsigned        res_str_next;
+    /* String-pool population switch, default OFF: see jg_scene_load_strings.
+       Nowhere in the shipped containers does the pool's writer appear, so the
+       hypothesis that slot 4 (the names table) fills slots 0..n-1 stays off
+       until Ghidra answers Q4/Q7. */
+    bool            strings_from_names;
     bool            bd_bound;
     uint16_t        bd_uid[2];
     uint8_t        *bd_px;
@@ -303,6 +318,45 @@ static bool scene_builtin(void *ctx, uint16_t fn, const int32_t *args,
     return true;
 }
 
+/* String-handle resolution for the string cluster (builtin 57): the bit-15
+   "resource string" namespace of 1008:e9c2, which the original dispatches to
+   the resource library (CALLF 1110:022c). No shipped container stores text
+   for it -- handle 0x803E names a type-14 command stream in every minigame
+   that uses it -- so the payload is only accepted when it looks like a string
+   resource: one printable ASCII run, NUL-terminated, with at most NUL padding
+   after it. Anything else resolves to "" rather than letting a command
+   stream's bytes reach strcmp (findings/string_builtin.md 5.3 / risk R2).
+   Text really is unknown until Q1/Q4 are answered, so this is a placeholder
+   too. Pool handles (bit 15 clear) belong to the runtime. */
+static bool scene_string_get(void *ctx, uint16_t handle, const char **out) {
+    jg_scene *s = ctx;
+    if (!(handle & 0x8000)) return false;
+    *out = "";
+    size_t index = handle & 0x7FFFu;
+    if (index >= s->container.index_count) return true;
+    jg_blob b;
+    jg_error e;
+    if (jg_container_resource(&s->container, index, &b, &e) != JG_OK)
+        return true;
+    size_t n = 0;
+    for (;;) {
+        if (n >= b.size) return true;                   /* no terminator */
+        uint8_t ch = b.data[n];
+        if (ch == 0) break;
+        if (ch < 0x20 || ch > 0x7E) return true;        /* not ASCII text */
+        if (n + 1 >= JG_STRING_SLOT_SIZE) return true;  /* longer than a slot */
+        n++;
+    }
+    for (size_t k = n + 1; k < b.size; k++)
+        if (b.data[k] != 0) return true;                /* trailing data */
+    char *slot = s->res_str[s->res_str_next];
+    s->res_str_next = (s->res_str_next + 1) % JG_STR_CACHE;
+    if (n) memcpy(slot, b.data, n);
+    slot[n] = '\0';
+    *out = slot;
+    return true;
+}
+
 jg_scene *jg_scene_open(const char *path, jg_error *e) {
     jg_scene *s = calloc(1, sizeof *s);
     if (!s) { jg_error_set(e, "scene: out of memory"); return NULL; }
@@ -314,6 +368,8 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
 
     s->active_audio = -1;
     s->bd_res = SIZE_MAX;
+    /* Explicit, so the default policy is visible where it is chosen. */
+    s->strings_from_names = false;
     jg_mixer_init(&s->mixer);
     /* Index the type-10 hot-spot overrides once. */
     for (size_t i = 0; i < s->container.index_count; i++) {
@@ -343,6 +399,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.res_data = scene_res_data;
     ops.frame_sprite = scene_frame_sprite;
     ops.hit_test = scene_hit_test;
+    ops.string_get = scene_string_get;
     ops.ctx = s;
 
     s->runtime = jg_runtime_create(&ops);
@@ -353,7 +410,8 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
         return NULL;
     }
 
-    if (jg_scene_load_inits(s, e) != JG_OK) {
+    if (jg_scene_load_inits(s, e) != JG_OK ||
+        jg_scene_load_strings(s, e) != JG_OK) {
         jg_scene_close(s);
         return NULL;
     }
@@ -386,6 +444,24 @@ jg_status jg_scene_load_inits(jg_scene *s, jg_error *e) {
         uint16_t uid  = rd16(p + i);
         uint16_t init = rd16(p + i + 2);
         jg_runtime_var_set(s->runtime, uid, (int16_t)init);
+    }
+    return JG_OK;
+}
+
+jg_status jg_scene_load_strings(jg_scene *s, jg_error *e) {
+    (void)e;
+    /* Default policy: populate nothing. The pool's writer is not decodable
+       from the shipped containers -- no script writes a slot (builtin 118 has
+       zero call sites and tag 0x77 is absent) and the container stores no text
+       the compared handles could name (findings/string_builtin.md Q2/Q4), so
+       every slot stays "" and strcmp compares equal. The names-table
+       hypothesis (container slot 4 = the only INI-key text in a container) is
+       behind strings_from_names, default off until Q4/Q7 are answered. */
+    if (!s->strings_from_names) return JG_OK;
+    const char *name;
+    for (size_t i = 0, slot = 0; slot < JG_STRING_SLOTS; i++, slot++) {
+        if (!jg_container_name(&s->container, i, &name, NULL)) break;
+        jg_runtime_string_set(s->runtime, (uint16_t)slot, name);
     }
     return JG_OK;
 }
