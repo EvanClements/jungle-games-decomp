@@ -924,6 +924,143 @@ static int32_t jg_isqrt(int32_t x) {
     return (int32_t)llround(sqrt((double)x));
 }
 
+/* ---- COLLIDE (124) trig: JUNGU01's own table and rounding ------------- */
+
+/* The DLL's sine table (DGROUP:0x38, 901 x int16) is
+   floor(10000*sin(i*3.1415/1800) + 0.5) and its angle scale
+   (DGROUP:0x26a8 == 0x26b0) is the matching 1800/3.1415 -- the original uses
+   the four-digit pi everywhere, so the helpers below do too (exact pi moves
+   entries and angle results). Values: T[1] = 17, T[450] = 7071, T[900] =
+   10000. */
+#define JG_PI_7L 3.1415
+
+static int16_t jg_sine_tbl[901];
+static bool jg_sine_tbl_ready;
+
+static void jg_sine_tbl_build(void) {
+    if (jg_sine_tbl_ready) return;
+    for (int i = 0; i <= 900; i++)
+        jg_sine_tbl[i] = (int16_t)floor(
+            10000.0 * sin((double)i * JG_PI_7L / 1800.0) + 0.5);
+    jg_sine_tbl_ready = true;
+}
+
+/* NORMALIZEANGLE (seg1 0x159c): C remainder, then one +3600 correction. */
+static int32_t jg_norm3600(int32_t a) {
+    a %= 3600;
+    return a < 0 ? a + 3600 : a;
+}
+
+/* COSINE (seg1 0x14c8) / SINE (seg1 0x15c2): table lookup, no interpolation,
+   signed 10000 scale. cos is sine shifted by 900 = 90 degrees. */
+static int32_t jg_cos_tbl(int32_t angle) {
+    jg_sine_tbl_build();
+    int32_t a = jg_norm3600(angle - 900);
+    int32_t r = a % 900;
+    bool neg = a < 1800;
+    if (!neg) a -= 1800;
+    if (a >= 900) r = 900 - r;
+    int32_t v = jg_sine_tbl[r];
+    return neg ? -v : v;
+}
+
+static int32_t jg_sin_tbl(int32_t angle) {
+    jg_sine_tbl_build();
+    int32_t a = jg_norm3600(angle);
+    bool neg = a >= 1800;
+    if (neg) a -= 1800;
+    int32_t r = a % 900;
+    if (a >= 900) r = 900 - r;
+    int32_t v = jg_sine_tbl[r];
+    return neg ? -v : v;
+}
+
+/* GETANGLE (seg1 0x1526): FPATAN * 1800/3.1415 with the FPU set to truncate.
+   No wrapping here -- the caller normalises; atan2(0,0) is 0, as on the FPU. */
+static int32_t jg_atan2_deg10_trunc(int32_t dy, int32_t dx) {
+    return (int32_t)(atan2((double)dy, (double)dx) * (1800.0 / JG_PI_7L));
+}
+
+/* FSQRT + FISTPL with RC=truncate (seg1 0x1b84/0x1bb6). The argument is the
+   original's 32-bit wrapping sum, taken unsigned so C cannot overflow it; a
+   sum the original sees as negative makes FSQRT invalid and FISTPL store
+   0x80000000, whose low word -- the value stored -- is 0. */
+static int32_t jg_sqrt_trunc(uint32_t x) {
+    if (x > 0x7FFFFFFFu) return 0;
+    return (int32_t)sqrt((double)x);
+}
+
+/* COLLIDE (JUNGU01 ord 36, seg1 0x0ebc; wrapper JUNGLE.EXE 1008:16fe). An
+   equal-mass elastic exchange of the two bodies' normal velocity components
+   in the frame rotated by the collision angle; see findings/collide.md.
+   args are (x1, y1, x2, y2, &m1, &a1, &m2, &a2): the scalars are script
+   values, word-truncated here as the wrapper's 16-bit pushes are, and the
+   four pointers are uid-space words -- the expression VM's push.addr pushes
+   the uid and idx.addr adds 2*idx, so the uid store is exactly the address
+   space the original dereferences (as for 121/122/123). m is the speed
+   (magnitude), a the heading in degrees*10. Nothing here resolves an object
+   handle or touches a descriptor: the pointers are the script's own
+   position/speed/angle arrays. */
+static int32_t collide(jg_runtime *rt, const int32_t *args) {
+    int16_t x1 = (int16_t)args[0], y1 = (int16_t)args[1];
+    int16_t x2 = (int16_t)args[2], y2 = (int16_t)args[3];
+    uint16_t aA = (uint16_t)args[4], aB = (uint16_t)args[5];
+    uint16_t aC = (uint16_t)args[6], aD = (uint16_t)args[7];
+
+    /* 0ec8: *m1 == 0 AND *m2 == 0 leaves every field untouched. */
+    if ((int16_t)jg_runtime_var_get(rt, aA) == 0 &&
+        (int16_t)jg_runtime_var_get(rt, aC) == 0)
+        return 0;                 /* the original returns its DS selector here */
+
+    /* 0edd: y1 == 30000 means the caller supplies the collision angle in x1
+       directly; it is used verbatim, not normalised, and x2/y2 go unread. */
+    int16_t base;
+    if (y1 == 30000) {
+        base = x1;
+    } else {
+        int16_t dx = (int16_t)(x2 - x1);      /* 16-bit wrapping deltas */
+        int16_t dy = (int16_t)(y2 - y1);
+        base = (int16_t)jg_norm3600(jg_atan2_deg10_trunc(dy, dx));
+    }
+
+    /* 0f06/0f0c: the angle fields are decremented in place and only then
+       read, so an aliased aB == aD is decremented twice. */
+    jg_runtime_var_set(rt, aB,
+        (int16_t)((int16_t)jg_runtime_var_get(rt, aB) - base));
+    jg_runtime_var_set(rt, aD,
+        (int16_t)((int16_t)jg_runtime_var_get(rt, aD) - base));
+    int16_t r1 = (int16_t)jg_runtime_var_get(rt, aB);
+    int16_t r2 = (int16_t)jg_runtime_var_get(rt, aD);
+    int16_t m1 = (int16_t)jg_runtime_var_get(rt, aA);
+    int16_t m2 = (int16_t)jg_runtime_var_get(rt, aC);
+
+    /* 0f12..0f9a: the four components, (magnitude * cos-or-sin)/10000 with the
+       DLL's truncating 32-bit divide. */
+    int32_t cA = ((int32_t)m1 * jg_cos_tbl(r1)) / 10000;
+    int32_t sA = ((int32_t)m1 * jg_sin_tbl(r1)) / 10000;
+    int32_t cC = ((int32_t)m2 * jg_cos_tbl(r2)) / 10000;
+    int32_t sC = ((int32_t)m2 * jg_sin_tbl(r2)) / 10000;
+
+    /* 0f9e..1023: cross pairing -- each body keeps its own tangential
+       component and takes the other's normal one -- then the truncated
+       square roots. */
+    int32_t n1 = jg_sqrt_trunc((uint32_t)(cC * cC) + (uint32_t)(sA * sA));
+    int32_t n2 = jg_sqrt_trunc((uint32_t)(sC * sC) + (uint32_t)(cA * cA));
+
+    /* 1026..1069: rotate the new vectors back into the world frame. */
+    int32_t ang1 = jg_norm3600(base + jg_atan2_deg10_trunc(sA, cC));
+    int32_t ang2 = jg_norm3600(base + jg_atan2_deg10_trunc(sC, cA));
+
+    /* Store order is the original's (0fdf, 1023, 1049, 106f): the second
+       magnitude lands last, so a site that passes one address for both
+       magnitudes -- five of the eight shipped sites do -- keeps n2. */
+    jg_runtime_var_set(rt, aA, n1);
+    jg_runtime_var_set(rt, aC, n2);
+    jg_runtime_var_set(rt, aB, ang1);
+    jg_runtime_var_set(rt, aD, ang2);
+    return (int16_t)ang2;         /* the original returns *a2 (last normalise) */
+}
+
 /* ---- fixed-point x10000 pair builtins (121/122/123) ------------------ */
 
 /* All three take (a, b, &pi, &pf): a/b are the two halves of one operand
@@ -1167,6 +1304,9 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         o->attr3e = (uint16_t)args[1];
         return 0;
     }
+    case 124:                         /* COLLIDE(x1,y1,x2,y2,&m1,&a1,&m2,&a2) */
+        if (argc < 8) return 0;
+        return collide(rt, args);
     case 135:                         /* min(a,b) */
         return argc >= 2 ? (args[0] < args[1] ? args[0] : args[1]) : 0;
     case 136:                         /* max(a,b) */

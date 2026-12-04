@@ -1738,6 +1738,168 @@ static int test_builtin_fixed_point(void) {
     return 0;
 }
 
+/* --- builtin 124 (COLLIDE) -------------------------------------------- */
+
+/* JUNGU01 COLLIDE (ord 36, seg1 0x0ebc; wrapper JUNGLE.EXE 1008:16fe). The
+   eight arguments are (x1, y1, x2, y2, &m1, &a1, &m2, &a2): the positions are
+   script words, then four uid-space pointers as push.addr leaves them -- m is
+   the speed (magnitude), a the heading in degrees*10. The table below is
+   findings/collide.md section 8 verbatim; every value is exact. */
+typedef struct {
+    int32_t pos[4];               /* x1, y1, x2, y2 */
+    int16_t in[4];                /* m1, a1, m2, a2 as stored */
+    int16_t out[4];               /* expected after the call */
+} collide_vec;
+
+static const collide_vec collide_vectors[] = {
+    /* V1 head-on: the speeds trade and both headings reverse. */
+    {{100, 100, 200, 100}, {1000, 0, 1000, 1800}, {1000, 1800, 1000, 0}},
+    /* V2 diagonal (base 450); 799 is sqrt(565^2 + 565^2) with
+       565 = (800*7071)/10000 truncated. */
+    {{0, 0, 100, 100}, {800, 0, 800, 1800}, {799, 2700, 799, 900}},
+    /* V3 pure tangential pair: nothing changes. */
+    {{100, 100, 200, 100}, {1000, 900, 500, 2700}, {1000, 900, 500, 2700}},
+    /* V4 asymmetric: negative atan2 wraps to 337. */
+    {{500, -300, 100, 100}, {1200, 600, 900, 2400}, {1181, 337, 922, 2053}},
+    /* V5 only one magnitude is zero: it still runs (not the early-out). */
+    {{100, 100, 200, 100}, {0, 0, 500, 0}, {500, 0, 0, 0}},
+    /* V6 both magnitudes zero: early-out, nothing written. */
+    {{100, 100, 200, 100}, {0, 0, 0, 0}, {0, 0, 0, 0}},
+    /* V7 the y1 == 30000 sentinel as "set velocity": a no-op here. */
+    {{900, 30000, 30000, 30000}, {40, 0, 40, 0}, {40, 0, 40, 0}},
+    /* V8 sentinel with different headings: sqrt(50) = 7.07 -> 7. */
+    {{1800, 30000, 30000, 30000}, {5, 2700, 5, 0}, {7, 3150, 0, 1800}},
+    /* V9 sentinel with a raw base of 30000: 100 -> 99 proves the truncating
+       fixed point. */
+    {{30000, 30000, 30000, 30000}, {100, 1000, 100, 1000}, {99, 1000, 99, 1000}},
+    /* V10 coincident points: base atan2(0,0) = 0, 32-bit path. */
+    {{0, 0, 0, 0}, {1000, 1000, 20000, 2700}, {984, 900, 20000, 2696}},
+};
+
+static int32_t collide_call(jg_runtime *rt, const int32_t pos[4],
+                            uint16_t aA, uint16_t aB, uint16_t aC,
+                            uint16_t aD) {
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, 124);
+    e_imm(&b, pos[0]); e_imm(&b, pos[1]); e_imm(&b, pos[2]); e_imm(&b, pos[3]);
+    e_addr(&b, aA); e_addr(&b, aB); e_addr(&b, aC); e_addr(&b, aD);
+    e_call(&b, 8);
+    e_end(&b);
+    int32_t out = 0;
+    if (expr_eval(rt, b.b, b.n, &out) != 0) return -1;   /* build error */
+    return out;
+}
+
+static int test_builtin_collide(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    const uint16_t A = 0x300, B = 0x301, C = 0x302, D = 0x303;
+
+    for (size_t i = 0; i < sizeof collide_vectors / sizeof collide_vectors[0];
+         i++) {
+        const collide_vec *v = &collide_vectors[i];
+        jg_runtime_var_set(rt, A, v->in[0]);
+        jg_runtime_var_set(rt, B, v->in[1]);
+        jg_runtime_var_set(rt, C, v->in[2]);
+        jg_runtime_var_set(rt, D, v->in[3]);
+        CHECK(collide_call(rt, v->pos, A, B, C, D) == v->out[3]);
+        CHECK((int16_t)jg_runtime_var_get(rt, A) == v->out[0]);   /* speed 1 */
+        CHECK((int16_t)jg_runtime_var_get(rt, B) == v->out[1]);   /* angle 1 */
+        CHECK((int16_t)jg_runtime_var_get(rt, C) == v->out[2]);   /* speed 2 */
+        CHECK((int16_t)jg_runtime_var_get(rt, D) == v->out[3]);   /* angle 2 */
+    }
+
+    /* The early-out is *m1 == 0 AND *m2 == 0, and it writes nothing. A
+       non-zero base angle makes it visible: a buggy port that ran the body
+       would set both headings to the base (450 for this pair). */
+    {
+        const int32_t pos[4] = {0, 0, 100, 100};
+        jg_runtime_var_set(rt, A, 0); jg_runtime_var_set(rt, B, 0);
+        jg_runtime_var_set(rt, C, 0); jg_runtime_var_set(rt, D, 0);
+        CHECK(collide_call(rt, pos, A, B, C, D) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 0);
+        CHECK(jg_runtime_var_get(rt, B) == 0);
+        CHECK(jg_runtime_var_get(rt, C) == 0);
+        CHECK(jg_runtime_var_get(rt, D) == 0);
+    }
+
+    /* Aliased magnitudes (aA == aC, five shipped sites): both components are
+       read from the one cell, then the store order makes *m2 win. Body 1
+       alone would be sqrt(1000^2 + 1000^2) = 1414; the cell must hold 0. */
+    {
+        const int32_t pos[4] = {0, 0, 100, 0};      /* base 0 */
+        jg_runtime_var_set(rt, A, 1000);            /* m1 == m2 */
+        jg_runtime_var_set(rt, B, 900);             /* a1: along +y */
+        jg_runtime_var_set(rt, D, 0);               /* a2: along +x */
+        CHECK(collide_call(rt, pos, A, B, A, D) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 0);      /* *m2, written last */
+        CHECK(jg_runtime_var_get(rt, B) == 450);    /* atan2(1000,1000) */
+        CHECK(jg_runtime_var_get(rt, D) == 0);
+    }
+
+    /* Aliased headings (aB == aD): the field is decremented in place and then
+       read, so the base is subtracted twice (450 -> -450). A port that
+       subtracted once would leave 1000/450 here, not 999/0. */
+    {
+        const int32_t pos[4] = {0, 0, 100, 100};    /* base 450 */
+        jg_runtime_var_set(rt, A, 1000);
+        jg_runtime_var_set(rt, B, 450);
+        jg_runtime_var_set(rt, C, 1000);
+        CHECK(collide_call(rt, pos, A, B, C, B) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 999);    /* 707^2 + 707^2 -> 999 */
+        CHECK(jg_runtime_var_get(rt, C) == 999);
+        CHECK(jg_runtime_var_get(rt, B) == 0);      /* 450 + atan2(-707,707) */
+    }
+
+    /* Negative speed and angle: the angle fields wrap in place and the
+       magnitudes are signed (imulw). base = 900 for a straight +y pair. */
+    {
+        const int32_t pos[4] = {0, 0, 0, 100};
+        jg_runtime_var_set(rt, A, -1000);
+        jg_runtime_var_set(rt, B, -900);            /* -> -1800: cos -1, sin 0 */
+        jg_runtime_var_set(rt, C, -800);
+        jg_runtime_var_set(rt, D, 900);             /* -> 0 */
+        CHECK(collide_call(rt, pos, A, B, C, D) == 900);
+        CHECK(jg_runtime_var_get(rt, A) == 800);
+        CHECK(jg_runtime_var_get(rt, B) == 2700);
+        CHECK(jg_runtime_var_get(rt, C) == 1000);
+        CHECK(jg_runtime_var_get(rt, D) == 900);
+    }
+
+    /* The wrapper pushes 16-bit words, so the four scalar arguments are
+       truncated to a word -- drive the callback directly to hand it values
+       outside that range. Same problem as V1, so the same results. */
+    {
+        int32_t wide[8];
+        jg_runtime_var_set(rt, A, 1000); jg_runtime_var_set(rt, B, 0);
+        jg_runtime_var_set(rt, C, 1000); jg_runtime_var_set(rt, D, 1800);
+        wide[0] = 100 + 0x10000;                    /* -> 100 */
+        wide[1] = 100 - 0x10000;                    /* -> 100 */
+        wide[2] = 200 + 0x20000;                    /* -> 200 */
+        wide[3] = 100 + 0x30000;                    /* -> 100 */
+        wide[4] = A; wide[5] = B; wide[6] = C; wide[7] = D;
+        const jg_expr_env *env = jg_runtime_env(rt);
+        CHECK(env->call_builtin(env->ctx, 124, wide, 8) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 1000);
+        CHECK(jg_runtime_var_get(rt, B) == 1800);
+        CHECK(jg_runtime_var_get(rt, C) == 1000);
+        CHECK(jg_runtime_var_get(rt, D) == 0);
+
+        /* Fewer than eight arguments is a no-op (the original pops 8 words
+           unconditionally; no shipped site passes anything else). */
+        jg_runtime_var_set(rt, A, 7); jg_runtime_var_set(rt, B, 7);
+        jg_runtime_var_set(rt, C, 7); jg_runtime_var_set(rt, D, 7);
+        CHECK(env->call_builtin(env->ctx, 124, wide, 7) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 7);
+        CHECK(jg_runtime_var_get(rt, B) == 7);
+        CHECK(jg_runtime_var_get(rt, C) == 7);
+        CHECK(jg_runtime_var_get(rt, D) == 7);
+    }
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* --- builtin 57 (strcmp) ---------------------------------------------- */
 
 /* 1008:0c52 -> USER.430 LSTRCMP. The arrays below are the verbatim RPN of
@@ -1995,6 +2157,7 @@ int main(void) {
     if (test_builtin_type15_lifecycle()) return 1;
     if (test_builtin_math()) return 1;
     if (test_builtin_fixed_point()) return 1;
+    if (test_builtin_collide()) return 1;
     if (test_iskeydown()) return 1;
     if (test_builtin_cursor()) return 1;
     if (test_builtin_cursor_reentrant()) return 1;
