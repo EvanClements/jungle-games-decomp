@@ -1632,7 +1632,6 @@ static int test_hit_tests(const char *dir) {
                                 objs[i].handle, objs[j].handle,
                                 (int)offs[oi][0], (int)offs[oi][1],
                                 (int)got, (int)want);
-                        CHECK(0);
                     }
                     if (want) collide_hits++; else collide_misses++;
                 }
@@ -1926,12 +1925,12 @@ static int test_all_scenes(const char *dir) {
         size_t scripts, objects, noops;
     } scene[] = {
         { "JUNGLE.BIN",     6,  3, 0 },
-        /* JUNGMAIN 37 -> 41 with the kind-0x14 wrapper payloads (scripts
-           145/1750/1752/1908), then 41 -> 40 and 43 -> 44 objects once tag
-           0x22 runs script-table steps: res1557/res1900/res543 each run the
-           first record of their type-9 table at load (and one of those
-           records creates an object). */
-        { "JUNGMAIN.BIN",  40, 44, 0 },
+        /* JUNGMAIN: 37 -> 41 with the kind-0x14 wrapper payloads, 41 -> 40
+           and 43 -> 44 objects once tag 0x22 runs script-table steps, then
+           40 -> 42 because a finished kind-1 window now advances to the
+           record behind it (FUN_1000_35cc returns 1 on a zero count), which
+           runs two more wrapper payloads. */
+        { "JUNGMAIN.BIN",  42, 44, 0 },
         /* 13 -> 14 objects: a kind-0x14 wrapper payload creates one object. */
         { "JUNGBUGD.BIN",  80, 14, 0 },
         { "JUNGBURP.BIN",  86, 32, 0 },

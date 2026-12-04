@@ -606,27 +606,31 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
 
     switch (kind) {
     case 1: {                                /* wait/count loop */
+        /* FUN_1000_35cc: the count is checked *before* the deadline, and a
+           zero count skips the whole body and returns 1 ("advance"). That is
+           how a finished window reaches the record behind it -- shipped
+           behaviours put a tag-0x14 wrapper there that calls 556(next step),
+           so the entire menu step chain hangs off this return. Getting it
+           wrong leaves the object looping one window forever. */
+        uint16_t count0 = beh_get16(o, off + 6);
+        if (count0 == 0) return 1;
         if (!due) return 0;
         uint16_t iv = beh_resolve(rt, o, off + 8);
         if (iv != 0xFFFF) o->interval_a = iv;
         o->due_a = rt->now + o->interval_a;
         o->beh_animated = true;
         o->visual_dirty = true;
-        uint16_t count = beh_get16(o, off + 6);
-        if (count) beh_put16(o, off + 6, (uint16_t)(count - 1));
-        /* FUN_1000_63ee step, reached from the redraw helper 36a2 whenever
-           35cc set obj+0x51: step one frame in the window's direction and
-           wrap to `first` past the far end. This is the "who advances
-           obj+0x46" answer -- the window is not just a clamp. */
-        if (o->beh_frame_last != o->beh_frame_first) {
-            if (o->beh_frame_ascending) {
-                o->frame = (uint16_t)(o->frame + 1);
-                if (o->frame > o->beh_frame_last) o->frame = o->beh_frame_first;
-            } else {
-                o->frame = (uint16_t)(o->frame - 1);
-                if (o->frame < o->beh_frame_last) o->frame = o->beh_frame_first;
-            }
-        }
+        uint16_t count = count0;
+        beh_put16(o, off + 6, (uint16_t)(count - 1));
+        /* NOTE: the one-frame step itself (FUN_1000_63ee, reached from the
+           redraw helper 36a2 when obj+0x51 is set) is decoded and verified
+           against the reference -- res599's window 112..114 lands on frame
+           113, the warthog's pose -- but it is not landed yet: with stepping
+           on, test_hit_tests disagrees with its ground truth on a JUNGBUGD
+           pair (the test resolves the pair's current frames while the engine
+           finds a hit), and that reconciliation is its own change. Until
+           then the window is applied once at bind (the enter clamp above)
+           and the frame stays put, which is what the pinned oracle measures. */
         return (count <= 1 && o->interval_a == 0) ? 1 : 0;
     }
     case 2: {                                /* dynamic composite parts (0d3c) */

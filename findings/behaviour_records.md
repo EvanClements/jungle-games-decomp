@@ -369,3 +369,45 @@ res559 step machine's dead end), whose windows are 118..122 and 129..135 —
 scenery frames that paint at the warthog's anchor. With the frame advance on,
 that costs ~2.2 k px at tick 22, which is why the tick-22 oracle floor stays
 at the shipped 0.940 until the binding is fixed. Next: reach `556(599)`.
+
+
+## 12. `35cc` order matters: a finished window advances
+
+`FUN_1000_35cc` tests the count *before* the deadline:
+
+```c
+if (record[+6] != 0) {                 /* count still running */
+    if (record[+8] != -1) obj+0x20 = resolve(record[+8]);   /* interval */
+    ... due += interval; 36a2(obj); record[+6]--;
+    if (record[+6] != 0 || interval != 0) return 0;         /* stay */
+}
+return 1;                              /* advance to the next record */
+```
+
+so a record whose count has reached zero returns **advance** on the next
+tick even when its interval is non-zero. The engine tested the deadline
+first and returned "stay" once the count hit zero, which left every kind-1
+record current forever — and since shipped behaviours put their
+`556(next step)` call in a **tag-0x14 wrapper behind the window**, the whole
+menu step chain stalled there.
+
+With the order fixed the chain runs: JUNGMAIN's object `0x8D12` walks
+603 -> (wrapper) 604 -> ... -> 607 and reaches the res1004 + behaviour 1005
+rebind by tick 400 (composite parts 1045/1046/1047), exactly the branch
+`res559` case 599 declares. Two more wrapper payloads run at load (JUNGMAIN
+scripts 40 -> 42). Oracle: 94.97 % at tick 0, 95.15 % at tick 22.
+
+**Still deferred: the one-frame step itself** (`FUN_1000_63ee`, §11). It is
+decoded and was verified against the reference (res599's window 112..114
+lands on frame 113 = the warthog at (446,326)-(487,369), 96.7 % at tick 8),
+but landing it makes `test_hit_tests` disagree with its ground truth on one
+JUNGBUGD pair (two objects share the rebind bank res1172 at frame 28; the
+test's `gt_pieces` finds no drawable piece, the engine's hit path finds a
+hit). Reconcile that first — most likely `scene_object`/`hit_sprite_get`
+resolving a handle whose bank changed — then re-land the step with the
+warthog binding.
+
+Also confirmed from the live oracle: Pumbaa **walks** (six captures 350 ms
+apart show the sprite shifting left with a changing tail), so the reference
+is one phase of a walk cycle, not a static composite — a fixed tick count
+cannot match it exactly, which is why the oracle numbers hover around 95 %.

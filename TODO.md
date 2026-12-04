@@ -915,14 +915,31 @@ must not be built on.
       at load in JUNGMAIN (4), JUNGHIPP (2) and JUNGPRTY (builds 14 objects);
       oracle 94.81 -> **94.97 %** / 95.27 -> **95.42 %**, floors raised.
       `findings/behaviour_records.md` §10.
-- [x] **Kind 1 advances `obj+0x46` (2026-12-04).** `FUN_1000_6364` sets the
+- [x] **A finished kind-1 window advances (2026-12-04).** `FUN_1000_35cc`
+      checks the count *before* the deadline and returns "advance" when it is
+      zero, so a window hands over to the record behind it -- and shipped
+      behaviours put their `556(next step)` call in a tag-0x14 wrapper right
+      there. The engine tested the deadline first and stalled on the window
+      forever, which is why the whole menu step chain never progressed. Fixed;
+      with it the object walks 603 -> ... -> 607 -> the res1004 + behaviour
+      1005 rebind by tick 400. JUNGMAIN scripts 40 -> 42; oracle 94.97 % at
+      tick 0, 95.15 % at tick 22.
+- [x] **Kind 1 window enter semantics (2026-12-04).** `FUN_1000_6364` sets the
       window + direction and keeps a current frame inside it;
       `FUN_1000_63ee` (via the redraw helper 36a2) steps one frame per
       interval and wraps to `first`. Implemented + `test_frame_window_advance`.
-      This closes the long-standing "who advances the frame" question. With
-      the step in place, binding res599 to object 0x8D12 lands on frame 113 at
-      box (446,326)-(487,369) — the reference pose — and the warthog cluster
-      disappears: 95.8 % at tick 2, **96.7 %** at tick 8.
+      This closes the long-standing "who advances the frame" question.
+      `FUN_1000_6364` keeps a current frame that already lies inside the new
+      window and clamps to `first` otherwise — ported and pinned. **The
+      one-frame step itself (`FUN_1000_63ee`) is decoded and verified but not
+      landed yet:** binding res599 to object 0x8D12 *with* the step lands on
+      frame 113 at box (446,326)-(487,369) — the reference pose — and the
+      warthog cluster disappears (95.8 % at tick 2, **96.7 %** at tick 8),
+      but stepping makes `test_hit_tests` disagree with its ground truth on a
+      JUNGBUGD pair (two objects on the rebind bank res1172 at frame 28; the
+      test finds no drawable piece, the engine's hit path finds a hit).
+      Reconcile that, then re-land the step. Also: the live oracle shows
+      Pumbaa **walking**, so the reference is one phase of a cycle.
 - [ ] **The warthog (new top fidelity item).** `pose_match` pins it:
       res1447 (bank) kind-2 `{5,6}` = sprites 696 + 693 at
       (439,326)-(487,369); forcing that binding closes the 1056-px cluster

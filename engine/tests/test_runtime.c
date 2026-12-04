@@ -779,19 +779,20 @@ static int test_create_keeps_bank(void) {
     return 0;
 }
 
-/* Type-13 kind 1 is a frame *window*, not a clamp: FUN_1000_6364 records
-   first/last (obj+0x48/0x4A), the direction (obj+0x53), keeps the current
-   frame when it is already inside the window and returns |last-first|+1; the
-   redraw helper 36a2 then calls FUN_1000_63ee, which steps obj+0x46 one frame
-   in that direction and wraps to `first` past the far end. This is the
-   "who advances obj+0x46" answer, and the reference warthog's pose depends on
-   it (res599's window 112..114 steps to 113). */
-static int test_frame_window_advance(void) {
+/* Type-13 kind 1 window semantics (FUN_1000_6364): first/last land in
+   obj+0x48/0x4A, the direction in obj+0x53 (first <= last), the current frame
+   is *kept* when it already lies inside the window and clamped to `first`
+   otherwise, and the count is |last-first|+1. The tick side is FUN_1000_35cc:
+   the count is tested before the deadline and a zero count returns "advance",
+   which is how a finished window reaches the record behind it -- shipped
+   behaviours put a tag-0x14 wrapper there that calls 556(next step). */
+static int test_frame_window_enter(void) {
     /* kind 1 {1, first, last, 0, interval}; frames are uid-form indices. */
     buf_t blk; memset(&blk, 0, sizeof blk);
     tag(&blk, 1); put16(&blk, 0x8AD2); put16(&blk, 0x8AD4); /* 3 .. 5 */
     put16(&blk, 0); put16(&blk, 0x8ACF);                    /* interval = 0 */
-    tag(&blk, 12); put16(&blk, 0x8ACF); put16(&blk, 0x8ACF); put16(&blk, 0);
+    tag(&blk, 12); put16(&blk, 0x8AD6); put16(&blk, 0x8AD8); put16(&blk, 0);
+    /* kind 12: absolute move to frame-index-form 7, 9 */
 
     payload_ctx pc = { blk.b, blk.n, 0x8B17 };
     jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
@@ -811,15 +812,16 @@ static int test_frame_window_advance(void) {
     CHECK(o[0].beh_frame_ascending == true);
     CHECK(o[0].frame == 3);
 
-    /* interval 0: every tick is due, so each tick steps one frame. */
-    CHECK(jg_runtime_behaviour_tick(rt, 0) == 0);
-    CHECK(o[0].frame == 4);
-    CHECK(jg_runtime_behaviour_tick(rt, 16) == 0);
-    CHECK(o[0].frame == 5);
-    CHECK(jg_runtime_behaviour_tick(rt, 32) == 0);
-    CHECK(o[0].frame == 3);                    /* wraps to first */
+    /* Count exhaustion advances to the record behind the window (35cc): the
+       count is 3, interval 0, so each tick decrements; the tick after the
+       last one returns 1 and the walker applies the kind-12 move. */
+    CHECK(jg_runtime_behaviour_tick(rt, 0) == 0);   /* count 3 -> 2 */
+    CHECK(jg_runtime_behaviour_tick(rt, 16) == 0);  /* count 2 -> 1 */
+    CHECK(jg_runtime_behaviour_tick(rt, 32) == 1);  /* count 1 -> 0, advance */
+    CHECK(o[0].x == 7 && o[0].y == 9);              /* chained kind-12 move */
+    CHECK(o[0].beh_data == NULL);                   /* block consumed */
 
-    /* Descending window: 5 .. 3 steps down and wraps up to first. */
+    /* Descending window: 5 .. 3 records the descending direction. */
     buf_t blk2; memset(&blk2, 0, sizeof blk2);
     tag(&blk2, 1); put16(&blk2, 0x8AD4); put16(&blk2, 0x8AD2);
     put16(&blk2, 0); put16(&blk2, 0x8ACF);
@@ -837,12 +839,15 @@ static int test_frame_window_advance(void) {
     jg_object *o2 = jg_runtime_objects_mut(rt2);
     CHECK(o2[0].beh_frame_ascending == false);
     CHECK(o2[0].frame == 5);
-    CHECK(jg_runtime_behaviour_tick(rt2, 0) == 0);
-    CHECK(o2[0].frame == 4);
-    CHECK(jg_runtime_behaviour_tick(rt2, 16) == 0);
-    CHECK(o2[0].frame == 3);
-    CHECK(jg_runtime_behaviour_tick(rt2, 32) == 0);
-    CHECK(o2[0].frame == 5);                   /* wraps to first */
+    /* A current frame inside the window is kept (3 is inside 5..3). */
+    jg_object *o3 = jg_runtime_object_create(rt2, 0x8B1A, 0x8B1A, 15);
+    CHECK(o3 != NULL);
+    o3->frame = 3;
+    jg_runtime_behaviour_bind(rt2, o3, blk2.b, blk2.n);
+    CHECK(o3->frame == 3);
+    o3->frame = 9;                            /* outside: clamps to first */
+    jg_runtime_behaviour_bind(rt2, o3, blk2.b, blk2.n);
+    CHECK(o3->frame == 5);
 
     jg_runtime_destroy(rt);
     jg_runtime_destroy(rt2);
@@ -3122,7 +3127,7 @@ int main(void) {
     if (test_create_keeps_bank()) return 1;
     if (test_tag20_gate()) return 1;
     if (test_table22_step()) return 1;
-    if (test_frame_window_advance()) return 1;
+    if (test_frame_window_enter()) return 1;
     if (test_behaviour_large_steps()) return 1;
     if (test_behaviour_interval_kind14()) return 1;
     if (test_behaviour_kind7_tail()) return 1;
