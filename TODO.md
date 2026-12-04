@@ -12,7 +12,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
 | Script VM (records + RPN + uid store + timers/events) | running |
-| Builtin library | **102/114 accounted** (39 ported + 63 verified return-0 stubs); **12 open**, 10 of them never called by shipped scripts (115 and 120 are the only used ones left) |
+| Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
 | Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); animation timeline open |
@@ -404,7 +404,7 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (12 of 114 left)
+### P0 — Finish the builtin library (11 of 114 left)
 Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
 Do the ones shipped content actually calls first.
 
@@ -515,10 +515,14 @@ Do the ones shipped content actually calls first.
       the matching `DS:0x40BA` entries, expands the chord into
       `{action, handler, chord_byte}` and calls `FUN_1008_4e6e` for down
       keys; that poller and the binding pass remain unported (P3).
-- [ ] **115 (3 sites)** — 10-arg S_075 wrapper writing one coordinate pair
-      through two near pointers. Formula already in `jg_sprite_path_step`
-      (check it against §2.2 of `sprite_object_struct.md`: the curve is NOT a
-      textbook Bezier).
+- [x] **115 (3 sites) — ported 2026-12-04.** S_075 -> FUN_1000_1754 computes
+      one path step per axis (the engine's `jg_sprite_path_step`; the curve is
+      the engine's existing non-Bezier formula) and writes x/y through the two
+      pointer args. Script order, proven from the wrapper at `1008:138c` and
+      FUN_1754's register split (AX = params 2/4/6 -> `outX`, DX = params
+      1/3/5 -> `outY`): `(outX, outY, y2, x2, y1, x1, y0, x0, max, frame)` --
+      the coordinates are interleaved (y,x). Returns x (the shared exit pushes
+      AX). `test_builtin_path_builtin` pins t=0/t=max and the midpoint.
 - [ ] **114** — dead code (0 call sites). Leave the stub, note the divergence.
 - [x] **137 (input-device attach), 5 sites — ported 2026-12-04.** Script
       order `(player, mode)`; helper `FUN_1008_488e(mode, player)`. The

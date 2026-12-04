@@ -38,6 +38,7 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 | 112 | A_025 pause/resume of the active channel (0 = waveOutPause, 1 = waveOutRestart); tag 0x08/A_029 selects+starts. Scene mixer (`mixer.c`), 2026-12-03 |
 | 57 | strcmp: the 1008:e9c2 resolver (handle 0 null, bit-15 resource namespace, else 1-based 128-byte slot), raw signed LSTRCMP difference. 2026-12-04; the pool's filler is still unknown (every slot resolves "") |
 | 124 | COLLIDE (JUNGU01 ord 36, seg1 0x0ebc): elastic exchange over the script's own speed/angle/x/y variables; truncating table trig. 2026-12-04 |
+| 115 | S_075 -> FUN_1000_1754: one path step per axis (the engine's `jg_sprite_path_step`), written through two pointer args; script order `(outX, outY, y2, x2, y1, x1, y0, x0, max, frame)`. 2026-12-04 |
 | 121 | fixed add: `{int,frac} += (a*10000 + b)` |
 | 122 | fixed mul: `{int,frac} *= (a*10000 + b)` |
 | 123 | fixed div: `{int,frac} /= (a*10000 + b)` |
@@ -65,8 +66,9 @@ String: 58 (stricmp), 99/100 (indexOf) -- 57 ported 2026-12-04 with the pool
 contents still an open decode (documented in TODO P0 and
 findings/string_builtin.md §9.4),
 116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 125 (binary op, **dead**: zero call sites) -- 124 ported
-2026-12-04 (see findings/collide.md). Sprite/object wrappers: 107, 115.
-Window/GDI/input: 27, 104, 120, 137.
+2026-12-04 (see findings/collide.md). Sprite/object wrappers: none left.
+Window/GDI/input: 27, 104, 120 (the last *used* id; S_076 is decoded but left
+a documented stub, see findings/input_path.md §6), 137.
 See the call-site census below before picking one — 10 of these are never
 called by shipped content.
 

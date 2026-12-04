@@ -417,11 +417,18 @@ initialised (the profile `InputMethod1/2` path) and the exact return value
 - `JUNGPINB res0607 +0x004c`: `120 2 0` (when `v0758 == 4`, immediately
   followed by a script call and ESC/space rebinding).
 
-The S_076 body and the exact USER calls are **not decoded** in the repo, so
-this cannot be bounded further without new disassembly. Port decision:
-**leave the 0-based return stub**, document the divergence, and revisit only
-if the Bug Drop player-out / Pinball milestone presentation needs the effect.
-Do not guess a message box.
+**Decoded 2026-12-04 (JUNGS01 seg1 0x6df8, headless Ghidra).** `S_076` is a
+window scroll, not a dialog: it takes `(dx, dy, object/context)`, stores the
+context in the module global, `GETCLIENTRECT`s, computes the exposed strips
+from the object's `+0x862..0x868` rect fields, `COPYRECT`s them around
+`INFLATERECT` when needed, then calls `SCROLLDC` three times (the second
+with `-2*dx/-2*dy`), `VALIDATERECT`s the client rect and draws the exposed
+borders through `S_028` for each axis. Port decision unchanged: **leave the
+0-based return stub** -- a faithful port needs the window/scroll primitives
+(`SCROLLDC`/`VALIDATERECT`/`S_028`) and is only used by the Bug Drop
+player-out and Pinball milestone presentation. The body is recorded here so
+the milestone work can resume without re-decoding. Do not guess a message
+box.
 
 ## 7. Relationship to behaviour kind 21 (animation timeline)
 

@@ -1375,6 +1375,32 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
     case 124:                         /* COLLIDE(x1,y1,x2,y2,&m1,&a1,&m2,&a2) */
         if (argc < 8) return 0;
         return collide(rt, args);
+    case 115: {                       /* S_075 -> FUN_1000_1754: one path step
+                                         per axis, written through two near
+                                         pointers. Script args are
+                                         (outX, outY, y2, x2, y1, x1, y0, x0,
+                                         max, frame): the coordinates are
+                                         interleaved (y,x). Proven from the
+                                         wrapper (1008:138c): it pushes params
+                                         2,4,6,...,10 in order; FUN_1754
+                                         returns x in AX (params 2/4/6) and y
+                                         in DX (params 1/3/5), and the wrapper
+                                         stores AX through args[0] and DX
+                                         through args[1]. The shared exit
+                                         pushes AX, i.e. the x result. */
+        if (argc < 10) return 0;
+        uint16_t out_x = (uint16_t)args[0];
+        uint16_t out_y = (uint16_t)args[1];
+        int16_t y2 = (int16_t)args[2], x2 = (int16_t)args[3];
+        int16_t y1 = (int16_t)args[4], x1 = (int16_t)args[5];
+        int16_t y0 = (int16_t)args[6], x0 = (int16_t)args[7];
+        uint16_t max = (uint16_t)args[8], frame = (uint16_t)args[9];
+        int16_t x = jg_sprite_path_step(x0, x1, x2, frame, max);
+        int16_t y = jg_sprite_path_step(y0, y1, y2, frame, max);
+        jg_runtime_var_set(rt, out_x, x);
+        jg_runtime_var_set(rt, out_y, y);
+        return x;
+    }
     case 135:                         /* min(a,b) */
         return argc >= 2 ? (args[0] < args[1] ? args[0] : args[1]) : 0;
     case 136:                         /* max(a,b) */

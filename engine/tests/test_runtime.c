@@ -2076,6 +2076,72 @@ static int32_t collide_call(jg_runtime *rt, const int32_t pos[4],
     return out;
 }
 
+
+/* Builtin 115 (S_075 -> FUN_1000_1754): one path step for each axis, written
+   through the two pointer arguments. Script order is (outX, outY, y2, x2,
+   y1, x1, y0, x0, max, frame) -- the points are interleaved (y,x). */
+static int test_builtin_path_builtin(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    const uint16_t OX = 0x300, OY = 0x301;
+    int32_t a[10];
+    buf_t b;
+
+    /* t = 0 picks the start point; t = max picks the end point. */
+    a[0] = OX; a[1] = OY;
+    a[2] = 66; a[3] = 33; a[4] = 55; a[5] = 22; a[6] = 44; a[7] = 11;
+    a[8] = 1024; a[9] = 0;
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 115);
+    e_addr(&b, OX); e_addr(&b, OY);
+    for (int i = 2; i < 10; i++) e_imm(&b, a[i]);
+    e_call(&b, 10); e_end(&b);
+    int32_t out = -1;
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, OX) == 11);     /* x0 */
+    CHECK(jg_runtime_var_get(rt, OY) == 44);     /* y0 */
+    CHECK(out == 11);                            /* AX = the x result */
+
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 115);
+    e_addr(&b, OX); e_addr(&b, OY);
+    for (int i = 2; i < 9; i++) e_imm(&b, a[i]);
+    e_imm(&b, 1024);                             /* frame = max */
+    e_call(&b, 10); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, OX) == 33);     /* x2 */
+    CHECK(jg_runtime_var_get(rt, OY) == 66);     /* y2 */
+    CHECK(out == 33);
+
+    /* Midpoint of a linear path: both axes land on their control value. */
+    a[2] = 200; a[3] = 200; a[4] = 100; a[5] = 100;
+    a[6] = 0; a[7] = 0; a[8] = 1024; a[9] = 512;
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 115);
+    e_addr(&b, OX); e_addr(&b, OY);
+    for (int i = 2; i < 10; i++) e_imm(&b, a[i]);
+    e_call(&b, 10); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, OX) == 100);
+    CHECK(jg_runtime_var_get(rt, OY) == 100);
+    CHECK(out == 100);
+
+    /* Fewer than ten arguments writes nothing. */
+    jg_runtime_var_set(rt, OX, 7);
+    jg_runtime_var_set(rt, OY, 7);
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 115);
+    e_addr(&b, OX); e_addr(&b, OY);
+    for (int i = 2; i < 9; i++) e_imm(&b, a[i]);
+    e_call(&b, 9); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, OX) == 7);
+    CHECK(jg_runtime_var_get(rt, OY) == 7);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 static int test_builtin_collide(void) {
     jg_runtime *rt = jg_runtime_create(NULL);
     CHECK(rt != NULL);
@@ -2552,6 +2618,7 @@ int main(void) {
     if (test_builtin_type15_lifecycle()) return 1;
     if (test_builtin_math()) return 1;
     if (test_builtin_fixed_point()) return 1;
+    if (test_builtin_path_builtin()) return 1;
     if (test_builtin_collide()) return 1;
     if (test_iskeydown()) return 1;
     if (test_builtin_cursor()) return 1;
