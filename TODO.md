@@ -800,12 +800,16 @@ must not be built on.
       uid 0x13FE under a `kind21_busy` latch (the original's `ctx+0xA7F`).
       Dormant in the menu until something starts res551; tests
       `test_builtin_type21` + the updated type-21 param assertion.
-- [ ] **What starts the res551(step) cycles** if not timer 0: candidates are
-      the remaining timer registrations (res142 arms a second timer with
-      5000/15000 args), the tag 0x4E scene-link in res32, or an event posted
-      by the EXE pump. The scheduler records (`res547/548/549/559`) emit tag
-      0x1E into the ported 40-record queue (`jg_runtime_post_event` /
-      `jg_runtime_event_dispatch`, shared with the mouse-over path).
+- [x] **What starts res551 — FOUND and wired 2026-12-04: tag 0x15.** Every
+      container's res0 ends with `15 00 d0 8a` = "run script uid 0x8AD0"
+      (res1); res1 runs the screen script (JUNGMAIN res57), which runs res543,
+      which calls res551(step) at scene load. `jg_script_exec` now implements
+      tag 0x15 (`{tag, u16 uid}`, argc 0) instead of forwarding it to the
+      effect hook. Verified: res1 -> 57 -> 543 -> 551 -> 556 at load, and
+      **res559 runs once per frame** through the ported kind-21 callback
+      (100 calls / 100 ticks). Oracle unchanged at 94.2% (the first step only
+      re-binds the pose; the step cycle itself is res559's own frame table).
+      Analysis and the full call graph: `findings/timeline_start.md`.
 - [ ] Gate the harness as a corpus test once the animation phase is pinned
       (today `--min-coverage 0.93` / `--min-match 0.92` are the floors).
 - [ ] Keep the documented-divergence list current (mesh with `findings/`), so

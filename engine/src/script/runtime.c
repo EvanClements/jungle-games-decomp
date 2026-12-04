@@ -2136,6 +2136,19 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             pos += 12;
             continue;
         }
+        if (tag == 0x15) {                                /* run script: 4 bytes */
+            /* {0x15, u16 script uid}. All 13 shipped containers end res0 with
+               `15 00 d0 8a` = run res1; that is the scene's screen script
+               (JUNGMAIN res1 -> res57 -> res543 -> res551, the menu timeline).
+               Handler JUNGLE.EXE 0xb602. argc = 0: no frame, no arguments. */
+            if (pos + 4 > len)
+                return fail(e, "script: run-script truncated at %zu", pos);
+            int32_t fn = resolve_word(rt, rd16(buf, pos + 2));
+            if (fn != 0 && rt->ops.call_script)
+                rt->ops.call_script(rt->ops.ctx, (uint16_t)fn, NULL, 0);
+            pos += 4;
+            continue;
+        }
         if (tag == 0x1E) {                                /* post event: 8 bytes */
             /* {tag, target word, arg1 word, arg2 word} -> the DS:0x5771 queue
                (FUN_1008_ea92); the drain runs it. Not a scene side effect: the
