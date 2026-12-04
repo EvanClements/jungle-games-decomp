@@ -665,11 +665,31 @@ plays bytes.
       input).
 
 ### P3 — Event-table reader and the rest of the input path
-- [ ] `0x4ADB` reader: the polling side that turns hardware state into the
-      4-slot event entries. Key down/up works (SDL -> VK -> 0x0C table);
-      mouse buttons (1/2/4) and joystick slots are stored but never dispatched.
-- [ ] Mouse **button** slots (`0x0C`) and hot-spot semantics for them.
-      Mouse *motion* and the builtin-111 mouse-over handler are done.
+Model corrected 2026-12-04 by `findings/input_path_p3.md` (instruction-level):
+**there is no key poller.** `FUN_1008_0000` is a PeekMessage/Translate/Dispatch
+pump; input is event-fed through the WndProc. `DS:0x40BA` is a 256-entry,
+stride-4 `{action, latch, state}` table keyed by VK, derived from the
+builtin-107 chord record (`DS:0x3C + slot*12`, six `{vk,state}` pairs), with
+`4fde` = bind + level seed (GetKeyState), `4e6e` = consume on press,
+`1008:4efc` = re-arm on release (+ 200-unit settle callback), mask
+`DS:0x48D1[action]` → code `DS:0x54[mask]` (`0x88` suppresses) →
+`FUN_1008_3fe4(action+1, code)`. Action id = `slot[+0x1FF] - 1`, which is what
+ties 107 and 137 together. The older §2/§13 model in `input_path.md` (4-slot
+`0x4ADB` table with a 4×256 poller, joystick buttons 1..4) is contradicted and
+must not be built on.
+- [ ] Port the key-action layer: table + latch + held-mask + code table +
+      settle timer, `jg_runtime_input_bind/key_down/key_up`, and the two
+      unresolved hooks (`dda6` normalise, `3fe4` dispatch) as documented
+      no-ops until Q2 is answered. Full plan in `findings/input_path_p3.md` §4.
+- [ ] Fix builtin 137 to real `488e` semantics (owner map `DS:0x48CB`,
+      mode 0 = release only, other-player guard, kind 2 → unbind the other
+      slot). Today it only flips `status`, so player switches leave stale
+      bindings.
+- [ ] **Q1 (blocks the mouse half):** find the WndProc and its
+      `WM_KEYDOWN/KEYUP/LBUTTONDOWN/...` cases — do they call `4e6e`/`4efc`
+      with VK 1/2/4, and who writes `DS:0x5A5D`/`DS:0x5A62`? Until then,
+      mouse buttons feed `set_key` (proven) but not the action layer
+      (inferred, keep gated). The `0x4ADB` 4-slot model should stay out.
 
 ### P4 — Side-by-side verification harness (STARTED 2026-12-09)
 - [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1

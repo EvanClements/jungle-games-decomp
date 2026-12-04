@@ -1,5 +1,12 @@
 # Input / event path — implementation-ready spec
 
+> **2026-12-04: §2 and §13's input model is superseded.** The
+> instruction-level pass in `input_path_p3.md` shows there is no per-frame key
+> poller and no 4-slot `DS:0x4ADB` reader in that layer: `DS:0x40BA` is a
+> 256-entry `{action, latch, state}` VK table derived from the builtin-107
+> chord records, fed by the WndProc. Read that file before porting the mouse
+> half; the rest of this dossier stands.
+
 Status: **analysis only** (2026-07-26). Scope: (1) the `0x4ADB` event table and
 its missing polling reader, (2) mouse-button slots and hot-spot routing,
 (3) tag `0x1E` event posting + queue drain, (4) builtins 107, 137 and 120.
