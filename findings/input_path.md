@@ -229,14 +229,16 @@ Targets are overwhelmingly type-14 command streams. Two concrete chains:
 
 ### 3.3 Engine today
 
-`runtime.c` already has an almost identical 40-record queue, but it is
-**mouse-specific** (`jg_cursor_event {target, object, enter}`,
-`cursor_post/cursor_track/cursor_attach/jg_runtime_cursor_dispatch`,
-`runtime.c:22-30, 918-1001`). Tag 0x1E is *not* handled: it falls through
-`jg_script_exec`'s side-effect tail (`runtime.c:1568-1573`) to
-`scene_effect` (`scene.c:78-110`), which ignores it. `jg_scene_tick`
-(`scene.c:392-402`) already calls the cursor drain first, then timers — the
-right ordering.
+**Ported 2026-12-04 (`051729e`).** The mouse-only queue was generalised:
+`jg_script_event {target uid, arg1, arg2}` plus
+`jg_runtime_post_event`/`jg_runtime_event_dispatch`; the mouse bridge posts
+`H + 0x8ACF` so hover and tag-0x1E events share one queue and one drain.
+Tag 0x1E is handled explicitly in `jg_script_exec` (8 bytes) and
+`jg_scene_tick` drains before timers. Tests: `test_tag1e_queue` (plain
+uid/local/global targets, re-entrant post, uid 0 and the leave uid skipped,
+cap) and `test_tag1e_scene` (real type-14 target runs on the next tick with
+its args). Divergence: overflow drops the 41st record instead of the
+original's fatal 0x70.
 
 ### 3.4 Recommended port
 

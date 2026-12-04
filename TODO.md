@@ -728,15 +728,23 @@ plays bytes.
       `JG_TRACE_SCRIPTS=1` over 1200 ticks shows 26 script calls, all from
       `run_main` and none from the tick loop — the trigger scripts
       (res15/16/12/142…) are never reached, so no timer is armed.
-      **The timeline is event-driven:** the scheduler records (`res547/548/
-      549/559`) emit **tag 0x1E**, which the executor routes to
-      `FUN_1008_ea92` — the event poster (type, object, value) used by the
-      mouse-over path — and the engine's effect hook ignores it. Next: wire
-      tag 0x1E into a script event queue, drain it in the per-frame pass, and
-      wire behaviour 21's host callback (`ctx+0x0C` -> run the stored script
-      with the stored argument); then find what starts the res551 cycles
-      (candidates: the res16 global 0x14E6 registration, the tag 0x4E
-      scene-link in res32, or the EXE message pump).
+      **The timeline is event-driven.** The scheduler records (`res547/548/
+      549/559`) emit **tag 0x1E**, the `FUN_1008_ea92` poster into the
+      40-record queue at DS:0x5771. That queue is now ported and shared with
+      the mouse-over path (`051729e`): `jg_runtime_post_event` (resolve each
+      word through the store, handler back to its uid), `jg_runtime_event_dispatch`
+      (the 35de drain: uid→handle, args in 0x13FE/0x13FF, live-count
+      re-entrancy), tag 0x1E in `jg_script_exec`, and `jg_scene_tick` draining
+      before timers. Divergence: the original raises fatal 0x70 on overflow,
+      the engine drops the 41st record. Tests: `test_tag1e_queue`,
+      `test_tag1e_scene`; existing cursor tests unchanged.
+      Remaining blockers: (a) **behaviour kind 21** is still inert — it must
+      post to script 559 with the stored step, but Ghidra Q7 is open
+      (`store_bparams` subtracts 0x7531 for fn 91, which turns the stored
+      script handle 559 into a negative number; type 21 should very likely
+      store its two params raw like fn 90); (b) **what starts the res551
+      cycles** (candidates: the res16 global 0x14E6 registration, the tag 0x4E
+      scene-link in res32, or an event the EXE message pump posts).
 - [ ] Gate the harness as a corpus test once the animation phase is pinned
       (today `--min-coverage 0.93` / `--min-match 0.92` are the floors).
 - [ ] Keep the documented-divergence list current (mesh with `findings/`), so
