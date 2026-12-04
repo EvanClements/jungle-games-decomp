@@ -16,7 +16,7 @@ the quick status board. Dates are completion dates.
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test**. Re-captured oracle (2026-12-04, live instance): menu **94.8%** at tick 0, **95.3%** at tick 22, coverage 100.1%. Residual is absent/frozen sprites + the un-modelled `v0022` phase selector (`findings/behaviour_records.md` §7) |
+| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test**. Re-captured oracle (2026-12-04, live instance): menu **95.0%** at tick 0, **95.4%** at tick 22, coverage 100.1% (floors raised). Residual: waterfall phase, one frog composite, and the warthog (`findings/behaviour_records.md` §9-§10) |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
@@ -908,7 +908,23 @@ must not be built on.
       **slot 0 receives the step id value**, not a handle. The engine's model
       is numerically right; the engine now also executes kind-0x14 payloads
       and ticks pose records alongside a kind-21 binding.
-- [ ] **`v0022` — the phase selector (new top fidelity item).** `res578`
+- [x] **Tag 0x22 + type-9 script tables (2026-12-04).** Type-9 resources are
+      tables of command records (`FUN_1008_c502` counts, `FUN_1008_d056` runs
+      entry n); tag 0x22 (`FUN_1008_9f30`) runs one entry from a counter
+      variable and increments it. Implemented + `test_table22_step`. It fires
+      at load in JUNGMAIN (4), JUNGHIPP (2) and JUNGPRTY (builds 14 objects);
+      oracle 94.81 -> **94.97 %** / 95.27 -> **95.42 %**, floors raised.
+      `findings/behaviour_records.md` §10.
+- [ ] **The warthog (new top fidelity item).** `pose_match` pins it:
+      res1447 (bank) kind-2 `{5,6}` = sprites 696 + 693 at
+      (439,326)-(487,369); forcing that binding closes the 1056-px cluster
+      (test_reference_warthog). The shipped driver is decoded end to end:
+      res55 arms a 10 s timer for **res60** -> tag 0x22 over **res61** (v0011)
+      -> res544 -> tag 0x22 over **res545** (v0027) -> res546 creates res1447
+      and calls 551(1450) -> res559 case 596 re-points it at res579 +
+      behaviour 1450. Remaining: make the timer chain fire (res13/res55, the
+      10 s idle timer) and res559's case 596 evaluate with v0024 == 1450.
+- [ ] **`v0022` (deprioritised).** `res578`
       dispatches on it: 1403..1406 create the real warthog object `res1447`
       (bank `res579`, behaviour `res1448`/`1450`) and tag-0x19 it; 0 runs
       `res1000` (creates res1004's object) so tag 0x20 passes and `res1002`

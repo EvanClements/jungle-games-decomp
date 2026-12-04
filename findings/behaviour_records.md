@@ -272,3 +272,59 @@ slot 0x22, and `res578`'s `1403..1406` keys are compared against that. **The
 next decompile is JUNGR01 export 0x6E** (the table filler): it decides whether
 the menu's `v0022` is 0 (engine's current state) or one of the four values
 that creates the warthog object.
+
+
+## 10. Type-9 tables and tag 0x22 — the menu's step driver (implemented)
+
+### 10.1 Type-9 resources are **tables of command records**
+
+`FUN_1008_c502(uid)` requires `FUN_1008_669c(9, uid)` (the uid must name a
+type-9 resource), then walks the payload with `FUN_1008_c298` (the record
+sizer) and returns the record count. `FUN_1008_d056(index, uid)` walks to the
+index-th record and runs it. Shipped tables hold plain **tag-0x01 script
+calls**:
+
+```
+res61 (type 9, 42 bytes) = 7 x `01 00 <uid> 00 00`
+    -> res133, res1560, res1746, res1906, res2267, res544, res2431
+res545 (type 9, 50 bytes) = 546(0x904E) / 547() / 546(0x904F) / 547() / ...
+```
+
+### 10.2 Tag 0x22 runs one step (`FUN_1008_9f30`)
+
+`{tag, u16 table_uid, u16 alt_uid, u16 counter_uid, u8 run_alt, u8 inc}`
+(10 bytes):
+
+```
+n = var[counter]
+if the uid is type 9 and n < record_count:  run record n
+else if run_alt:                            run script alt_uid
+if inc:                                     var[counter] = n + 1
+```
+
+Implemented in `jg_script_exec` (the runtime already had `res_type` and
+`res_payload`, so no new op) and pinned by `test_table22_step`. It fires four
+times during JUNGMAIN's load (tables res1559/res1904/res1905/res577) plus
+JUNGHIPP (2) and JUNGPRTY — the party screen builds 14 objects from one table
+step. Oracle: **94.97 %** at tick 0 and **95.42 %** at tick 22 (was 94.81 /
+95.27); the floors were raised accordingly.
+
+### 10.3 The warthog's driver, end to end
+
+```
+res55 (init) -> script 13(60, 10000)  arms a 10 s timer for res60
+res60 (type 14, 10 bytes)  = tag 0x22 {table res61, counter v0011, inc}
+res61 (type 9) entry 5     = tag 0x01 -> res544
+res544                     = tag 0x22 {table res545, counter v0027, inc}
+res545 (type 9)            = 546(0x904E/0x904F/0x9050) and 547() pairs
+res546(v)                  = v0025 = v; create 0x9049; create 0x9076 (res1447);
+                             551(1450)  -> v0024 = 1450
+res559 case 596            = v0024 == 1450 -> tag 0x18 re-points res1447's
+                             object at res579's bank with behaviour 1450
+```
+
+With tag 0x22 in place the remaining gap is only the **timer that runs
+res60** (`res13`/`res55`: the 10 s idle timer, script 13), and res559's
+case-596 rebind being evaluated with `v0024 == 1450`. `pose_match` says the
+reference warthog is res1447 frames {5,6} (§9.1); the engine reproduces that
+exactly when bound, so once the timer fires the pixel cluster should close.

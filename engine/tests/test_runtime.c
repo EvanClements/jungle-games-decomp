@@ -779,6 +779,74 @@ static int test_create_keeps_bank(void) {
     return 0;
 }
 
+/* Tag 0x22 (FUN_1008_9f30): run one record of a **type-9** script table.
+   n = var[counter]; run the n-th table record when n < count, else the `alt`
+   script; then increment the counter. JUNGMAIN's menu idle sequence rides on
+   this: res60 runs res61 (seven tag-0x01 steps) by v0011, and res544 runs
+   res545 by v0027. */
+static const uint8_t g_table[] = {
+    /* two tag-0x01 calls: uid 0x8AD6 (= handle 7) and 0x8AD7 (= handle 8) */
+    0x01, 0x00, 0xd6, 0x8a, 0x00, 0x00,
+    0x01, 0x00, 0xd7, 0x8a, 0x00, 0x00
+};
+static int16_t table_res_type(void *ctx, uint16_t uid) {
+    (void)ctx;
+    /* uid 0x8AD4 resolves to handle 5: the type-9 table. */
+    return jg_runtime_var_get((const jg_runtime *)ctx, uid) == 5 ? 9 : 15;
+}
+static bool table_payload(void *ctx, uint16_t handle, const uint8_t **data,
+                          size_t *len) {
+    (void)ctx;
+    if (handle != 5) return false;
+    *data = g_table;
+    *len = sizeof g_table;
+    return true;
+}
+
+static int test_table22_step(void) {
+    g_call_n = 0;
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = table_res_type;
+    ops.res_payload = table_payload;
+    ops.call_script = record_script_calls;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+
+    /* {0x22, table uid 0x8AD4 (handle 5), alt uid 0x8AD6 (handle 7),
+       counter v0020, run_alt = 0, inc = 1} */
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x22); put16(&b, 0x8AD4); put16(&b, 0x8AD6);
+    put16(&b, 0x0020); put8(&b, 0); put8(&b, 1);
+    end(&b);
+    jg_error e;
+
+    CHECK(jg_runtime_var_get(rt, 0x20) == 0);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(g_call_n == 1 && g_calls[0] == 7);      /* table record 0 */
+    CHECK(jg_runtime_var_get(rt, 0x20) == 1);
+
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(g_call_n == 2 && g_calls[1] == 8);      /* table record 1 */
+    CHECK(jg_runtime_var_get(rt, 0x20) == 2);
+
+    /* n == count: with run_alt = 0 nothing runs, but the counter still moves;
+       that is how the sequence terminates. */
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(g_call_n == 2);
+    CHECK(jg_runtime_var_get(rt, 0x20) == 3);
+
+    /* run_alt = 1 in the same state runs the alt script instead. */
+    patch16(&b, 6, 0x0021);                      /* a fresh counter */
+    b.b[8] = 1;                                  /* run_alt */
+    jg_runtime_var_set(rt, 0x21, 2);             /* past the end */
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(g_call_n == 3 && g_calls[2] == 7);
+    CHECK(jg_runtime_var_get(rt, 0x21) == 3);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Tag 0x20 (c724 case 0x20): {tag, uid, script}. The script runs only when
    the resource the uid names is ready -- for type 15 that means its sprite
    object exists (FUN_1008_6782's descriptor +4 gate). Default off; enabled
@@ -2983,6 +3051,7 @@ int main(void) {
     if (test_type13_wrapper()) return 1;
     if (test_create_keeps_bank()) return 1;
     if (test_tag20_gate()) return 1;
+    if (test_table22_step()) return 1;
     if (test_behaviour_large_steps()) return 1;
     if (test_behaviour_interval_kind14()) return 1;
     if (test_behaviour_kind7_tail()) return 1;

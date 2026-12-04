@@ -2276,6 +2276,59 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
            v0022 phase selector decides whether res1000 created res1004's
            object -- so running it unconditionally regresses the oracle by
            ~1.8 k px at ticks 22/100. */
+        if (tag == 0x22) {   /* script table step (FUN_1008_9f30) */
+            /* {tag, u16 table_uid, u16 alt_uid, u16 counter_uid, u8 run_alt,
+               u8 inc} -- 10 bytes. The uid must name a **type-9** resource:
+               a table of command records (the shipped ones are all tag-0x01
+               script calls). n = var[counter]; if n < record count, run the
+               n-th record (FUN_1008_c502 counts, FUN_1008_d056 runs it); else
+               run `alt` when run_alt is set. Finally increment the counter
+               when inc is set. Shipped use: JUNGMAIN res60 runs res61's
+               seven-step menu sequence (counter v0011), and res544 runs
+               res545 by v0027 -- 546(arg)/547() pairs that create and bind
+               the warthog object res1447. */
+            if (pos + 10 > len)
+                return fail(e, "script: table22 truncated at %zu", pos);
+            uint16_t tablew = rd16(buf, pos + 2);
+            uint16_t altw   = rd16(buf, pos + 4);
+            uint16_t cntw   = rd16(buf, pos + 6);
+            uint8_t  run_alt = buf[pos + 8];
+            uint8_t  inc     = buf[pos + 9];
+            uint16_t nth = (uint16_t)jg_runtime_var_get(rt, cntw);
+            bool ran = false;
+            if (rt->ops.res_type &&
+                rt->ops.res_type(rt->ops.ctx, tablew) == 9 && rt->ops.res_payload) {
+                const uint8_t *tbl = NULL;
+                size_t tlen = 0;
+                if (rt->ops.res_payload(rt->ops.ctx, resolve_word(rt, tablew),
+                                        &tbl, &tlen) && tlen >= 2) {
+                    size_t p = 0, want = 0;
+                    uint16_t count = 0;
+                    while (p + 2 <= tlen) {
+                        uint16_t sz = jg_record_size_raw(tbl, tlen, p);
+                        if (sz < 2 || p + sz > tlen) break;
+                        if (count == nth) want = p;
+                        count++;
+                        p += sz;
+                    }
+                    if (nth < count) {
+                        jg_error e2;
+                        memset(&e2, 0, sizeof e2);
+                        uint16_t sz = jg_record_size_raw(tbl, tlen, want);
+                        (void)jg_script_exec(rt, tbl + want, sz, NULL, &e2);
+                        ran = true;
+                    }
+                }
+            }
+            if (!ran && run_alt && altw && rt->ops.call_script) {
+                uint16_t fn = resolve_word(rt, altw);
+                (void)call_script_cb(rt, fn, NULL, 0, 0);
+            }
+            if (inc) jg_runtime_var_write_cb(rt, cntw, nth + 1);
+            pos += 10;
+            continue;
+        }
+
         if (tag == 0x20 && rt->tag20_enabled) {   /* type gate, then a script */
             /* {tag, u16 uid, u16 script}. FUN_1008_c724 case 0x20:
                  handle = resolve(uid);

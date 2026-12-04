@@ -1926,23 +1926,25 @@ static int test_all_scenes(const char *dir) {
         size_t scripts, objects, noops;
     } scene[] = {
         { "JUNGLE.BIN",     6,  3, 0 },
-        /* JUNGMAIN 37 -> 41 (2026-12-04): type-13 kind 0x14 records are now
-           executed as command streams (FUN_1000_4b16 case 0x14 ->
-           FUN_1008_c724), so four wrapper payloads in the menu's bound
-           behaviours call scripts 145/1750/1752/1908 on the first animate
-           tick. */
-        { "JUNGMAIN.BIN",  41, 43, 0 },
+        /* JUNGMAIN 37 -> 41 with the kind-0x14 wrapper payloads (scripts
+           145/1750/1752/1908), then 41 -> 40 and 43 -> 44 objects once tag
+           0x22 runs script-table steps: res1557/res1900/res543 each run the
+           first record of their type-9 table at load (and one of those
+           records creates an object). */
+        { "JUNGMAIN.BIN",  40, 44, 0 },
         /* 13 -> 14 objects: a kind-0x14 wrapper payload creates one object. */
         { "JUNGBUGD.BIN",  80, 14, 0 },
         { "JUNGBURP.BIN",  86, 32, 0 },
-        { "JUNGHIPP.BIN", 133,  9, 2 },   /* two non-handle calls: no-ops */
+        /* 133 -> 135: two tag-0x22 table steps run a record each. */
+        { "JUNGHIPP.BIN", 135,  9, 2 },   /* two non-handle calls: no-ops */
         { "JUNGPINB.BIN",  71,  1, 0 },
         { "JUNGSHOT.BIN",  42,  4, 0 },
         { "JUNGINT1.BIN",  12, 10, 0 },
         { "JUNGINT2.BIN",   9,  9, 0 },
         { "JUNGCRED.BIN",   7,  1, 0 },
         { "JUNGOPTS.BIN",  33,  4, 0 },
-        { "JUNGPRTY.BIN",  28,  6, 0 },
+        /* 28/6 -> 29/20: a tag-0x22 table step builds the party screen. */
+        { "JUNGPRTY.BIN",  29, 20, 0 },
         { "JUNGSCOR.BIN",  20, 17, 0 },
     };
     const size_t n = sizeof scene / sizeof scene[0];

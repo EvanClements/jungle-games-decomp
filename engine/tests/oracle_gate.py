@@ -37,8 +37,10 @@ SCENE = "JUNGMAIN.BIN"
 # catch regressions of the *shape* of the frame (objects vanishing, palette
 # collapse), not to freeze the last 0.1%.
 CASES = [
-    ("menu at load",        0, 0.990, 0.928),
-    ("menu after 352 ms",  22, 0.990, 0.940),
+    # 2026-12-04: raised after tag 0x22 (script-table steps) landed --
+    # measured 0.9497 / 0.9542 against the recaptured reference.
+    ("menu at load",        0, 0.990, 0.945),
+    ("menu after 352 ms",  22, 0.990, 0.950),
 ]
 
 
