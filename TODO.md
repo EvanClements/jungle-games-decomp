@@ -16,7 +16,7 @@ the quick status board. Dates are completion dates.
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test**. Re-captured oracle (2026-12-04, live instance): menu **95.0%** at tick 0, **95.4%** at tick 22, coverage 100.1% (floors raised). Residual: waterfall phase, one frog composite, and the warthog (`findings/behaviour_records.md` §9-§10) |
+| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test**. Re-captured oracle (2026-12-04, live instance): menu **95.0%** at tick 0 and **94.4%** at tick 22, coverage 100.0% (floors 94.5 / 94.0). The tick-22 dip is the correct kind-1 stepping animating object 0x8D12's *current* behaviour (res603) — the binding to res599 is the open item (`findings/behaviour_records.md` §9-§12) |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
@@ -941,7 +941,16 @@ must not be built on.
       hot spot from the wrong offsets); fixed with the step. Also: the live
       oracle shows Pumbaa **walking**, so the reference is one phase of a
       cycle.
-- [ ] **The warthog (new top fidelity item).** `pose_match` pins it:
+- [ ] **The warthog's binding (new top fidelity item).** With the kind-1 step
+      landed the engine follows the shipped chain on its own (581 -> 603 ->
+      605 -> 607 -> 609 -> the res1004 + behaviour 1005 rebind at tick 180),
+      i.e. it reaches the *designed idle end state*. The live capture instead
+      shows the warthog on the **res579** bank (behaviour 596/599, frames
+      105..117, walking) — a different `v0024` phase. Question: which phase the
+      shipped idle holds and what sets `v0024` to it (res534's 588/591/594/
+      597/600 dispatch vs res543's 1005/583). `pose_match` pins the target;
+      forcing res599 on 0x8D12 gives 96.7 % at tick 8.
+- [ ] **Former warthog note (kept for the numbers).** `pose_match` pins it:
       res1447 (bank) kind-2 `{5,6}` = sprites 696 + 693 at
       (439,326)-(487,369); forcing that binding closes the 1056-px cluster
       (test_reference_warthog, and §11 for the frame stepping it needs). The
