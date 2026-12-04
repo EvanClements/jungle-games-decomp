@@ -12,7 +12,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
 | Script VM (records + RPN + uid store + timers/events) | running |
-| Builtin library | **98/114 accounted** (35 ported + 63 verified return-0 stubs); **16 open**, 10 of them never called by shipped scripts (57, 107, 115, 120, 124, 137 are the used ones) |
+| Builtin library | **99/114 accounted** (36 ported + 63 verified return-0 stubs); **15 open**, 10 of them never called by shipped scripts (107, 115, 120, 124, 137 are the used ones) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
 | Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); animation timeline open |
@@ -402,17 +402,23 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (16 of 114 left)
+### P0 — Finish the builtin library (15 of 114 left)
 Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
 Do the ones shipped content actually calls first.
 
 - [x] **Fixed-point 121/122/123** — done 2026-12-03 (`test_builtin_fixed_point`).
-- [ ] **57 (strcmp), 22 call sites — the only used string builtin.** Needs a
-      runtime string table exposed through `jg_runtime_ops` plus whoever
-      populates it (resolver decoded: bit 15 = resource string, else a
-      24-byte descriptor table). 58/99/100/116/117/118 have **zero** call
-      sites — leave them stubs with the divergence documented instead of
-      building machinery for them.
+- [x] **57 (strcmp), 22 call sites — ported 2026-12-04.** Runtime pool
+      (`jg_runtime_string_set/get/resolve`, 32 x 128 slots, handle 0 = null,
+      bit-15 = the scene's resource-string hook, else 1-based slot) + `case
+      57` (args[0] leftmost, raw signed LSTRCMP difference), per
+      `findings/string_builtin.md` §5/§9. Tests: `test_builtin_strcmp`
+      (verbatim shipped RPN from res0133/0418/0424), `test_strcmp_pool_bounds`,
+      and a corpus gate re-finding all 22 sites. **Open data gap:** nothing in
+      the shipped containers writes the 128-byte pool (the loader
+      `1008:bb7e` allocates it; the filler is a JUNGR01 export), so every slot
+      is `""` today — a documented divergence with the slot-4 names hypothesis
+      behind an off switch. 58/99/100/116/117/118 have **zero** call sites —
+      leave them stubs with the divergence documented.
 - [ ] **124 COLLIDE, 8 sites.** Needs the DS object-field addresses the
       scripts pass as `ptrA..ptrD` plus the JUNGU01 `0x1726` fixed-point
       multiply.

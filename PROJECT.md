@@ -408,6 +408,21 @@ the scene path's drive letter at scene load — CD-ROM query). Win16 ordinal
 names were resolved by parsing the OMF import records of the period
 LIBW.LIB/MMSYSTEM.LIB.
 
+**String builtin landed (2026-12-04).** Builtin 57 (`strcmp`, 22 shipped
+sites) is ported with the decoded resolver `1008:e9c2`: handle 0 -> null,
+bit-15 -> the resource-string namespace (scene hook), else the 1-based
+`((handle & 0x7FFF) - 1)` slot in a 128-byte pool; the result is the raw
+signed 16-bit `LSTRCMP` difference. Pool handles (8/9/10/11) are
+**populated by nothing yet**: the loader `1008:bb7e` allocates one 24-byte
+descriptor per resource file (`+0x12` count from `RESCOUNTSTRINGS`,
+`+0x14/+0x16` the `count<<7` buffer) and `RESENUMVARIABLES`'s callback
+`1008:be9a` fills the *uid table* at `+0x0E` (copied to `DS:0x151E`), but no
+JUNGLE-side code writes the string buffer -- the filler is a JUNGR01 export,
+so the pool's real contents stay an open decode. The engine therefore
+resolves every pool slot to `""` today (documented divergence), with the
+slot-4 names-table hypothesis behind an off switch; all other shipped
+behaviour (sign, case, handle rules, resource namespace) is in place.
+
 **Tag table closed (2026-07-17).** `stream_tag_ops` now covers all 119
 executor cases. Tag **0x4A is NOT a record type** — the uid-collection
 hypothesis is disproved: its executor stub (0xDA28) returns size 0, and

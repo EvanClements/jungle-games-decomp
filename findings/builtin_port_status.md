@@ -36,6 +36,7 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 | 110 | set bool global `0x5A57` = (arg >= 1) |
 | 111 | mouse-over handler (`1008:3604`): type-14 gate, returns the previous handler, hover tracking + enter/leave notifications (see below) |
 | 112 | A_025 pause/resume of the active channel (0 = waveOutPause, 1 = waveOutRestart); tag 0x08/A_029 selects+starts. Scene mixer (`mixer.c`), 2026-12-03 |
+| 57 | strcmp: the 1008:e9c2 resolver (handle 0 null, bit-15 resource namespace, else 1-based 128-byte slot), raw signed LSTRCMP difference. 2026-12-04; the pool's filler is still unknown (every slot resolves "") |
 | 121 | fixed add: `{int,frac} += (a*10000 + b)` |
 | 122 | fixed mul: `{int,frac} *= (a*10000 + b)` |
 | 123 | fixed div: `{int,frac} /= (a*10000 + b)` |
@@ -59,7 +60,9 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 
 ### TODO — remaining
 
-String: 57 (strcmp, 22 call sites), 58 (stricmp), 99/100 (indexOf),
+String: 58 (stricmp), 99/100 (indexOf) -- 57 ported 2026-12-04 with the pool
+contents still an open decode (documented in TODO P0 and
+findings/string_builtin.md §9.4),
 116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 124 (COLLIDE),
 125 (binary op, **dead**: zero call sites). Sprite/object wrappers: 107, 115.
 Window/GDI/input: 27, 104, 120, 137.
