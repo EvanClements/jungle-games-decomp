@@ -78,32 +78,58 @@ static void dump_objects(jg_scene *s) {
 /* Render each object on its own into a scratch frame: which objects actually
    contribute pixels, and where. Answers "is the missing menu content an
    object that never resolves to a sprite, or one that paints the wrong
-   thing?". Restores the visibility flags afterwards. */
+   thing?". Restores the visibility flags afterwards.
+
+   The backdrop is part of every render (tag 0x06), so a per-object count has
+   to be taken against a backdrop-only frame: counting non-black pixels
+   reported the whole 640x480 for every object, which made the diagnostic
+   useless (fixed 2026-12-04). */
 static void dump_per_object(jg_scene *s, int w, int h) {
     jg_runtime *rt = jg_scene_runtime(s);
     jg_object *o = jg_runtime_objects_mut(rt);
     size_t n = jg_runtime_object_count(rt);
     size_t npx = (size_t)w * (size_t)h;
     uint8_t *buf = calloc(npx, 1);
+    uint8_t *base = calloc(npx, 1);
     bool *vis = calloc(n, sizeof *vis);
-    if (!buf || (!vis && n)) { free(buf); free(vis); return; }
+    if (!buf || !base || (!vis && n)) {
+        free(buf); free(base); free(vis);
+        return;
+    }
     for (size_t i = 0; i < n; i++) vis[i] = o[i].visible;
 
-    fprintf(stderr, "# per-object paint: obj pixels box(l,t,r,b) res uid\n");
+    /* Backdrop-only reference frame. */
+    for (size_t i = 0; i < n; i++) o[i].visible = false;
+    (void)jg_scene_render(s, base, w, h, w);
+
+    fprintf(stderr, "# per-object paint: obj pixels box(l,t,r,b) res uid"
+                    "  (pixels = differing from the backdrop-only frame)\n");
     for (size_t i = 0; i < n; i++) {
         for (size_t j = 0; j < n; j++) o[j].visible = (j == i);
         memset(buf, 0, npx);
         (void)jg_scene_render(s, buf, w, h, w);
         size_t px = 0;
-        for (size_t k = 0; k < npx; k++) if (buf[k]) px++;
+        int l = w, t = h, r = -1, b = -1;
+        for (size_t k = 0; k < npx; k++) {
+            if (buf[k] == base[k]) continue;
+            px++;
+            {
+                int x = (int)(k % (size_t)w), y = (int)(k / (size_t)w);
+                if (x < l) l = x;
+                if (x > r) r = x;
+                if (y < t) t = y;
+                if (y > b) b = y;
+            }
+        }
+        if (!px) { l = t = r = b = 0; }
         fprintf(stderr, "%3zu %6zu (%d,%d,%d,%d) res %u uid %04x\n",
-                i, px, o[i].r_left, o[i].r_top, o[i].r_right,
-                o[i].r_bottom, o[i].res1, o[i].uid);
+                i, px, l, t, r, b, o[i].res1, o[i].uid);
     }
     for (size_t i = 0; i < n; i++) o[i].visible = vis[i];
     /* Re-run the full render so the object table and rects reflect reality. */
     memset(buf, 0, npx);
     (void)jg_scene_render(s, buf, w, h, w);
+    free(base);
     free(vis);
     free(buf);
 }
@@ -228,9 +254,13 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < n; i++) if (frame[i]) nonblack++;
 
     fprintf(stderr,
-            "objects=%zu drawn=%zu ticks=%ld nonblack=%zu/%zu (%.2f%%)\n",
+            "objects=%zu drawn=%zu ticks=%ld nonblack=%zu/%zu (%.2f%%)"
+            " script_calls=%zu script_errors=%zu\n",
             jg_runtime_object_count(jg_scene_runtime(s)), drawn, ticks,
-            nonblack, n, 100.0 * (double)nonblack / (double)n);
+            nonblack, n, 100.0 * (double)nonblack / (double)n,
+            jg_scene_script_calls(s), jg_scene_script_errors(s));
+    if (jg_scene_script_errors(s))
+        fprintf(stderr, "error: %s\n", jg_scene_script_error(s));
 
     FILE *f = out ? fopen(out, "wb") : stdout;
     if (!f) { fprintf(stderr, "error: cannot open %s\n", out); free(frame); jg_scene_close(s); return 1; }

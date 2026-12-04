@@ -22,6 +22,25 @@ struct jg_scene {
     jg_runtime     *runtime;
     size_t          script_calls;
     size_t          script_depth;   /* current script nesting (DS:0x1514) */
+    /* Interpreter faults, split by whether the original would have faulted:
+
+       - script_errors: a stream that started and then failed (malformed
+         record, expression underflow, the 1,000,000-step cap). The original
+         has no such failures on shipped content, so any of these is a port
+         divergence.
+       - depth_stops: the 0x1E-deep nesting cap. FUN_1008_cfe2 raises fatal
+         error 0x6A there; the port stops descending instead, which is a
+         divergence even though it keeps running.
+       - script_noops: a call through a word that is not a type-14 handle.
+         FUN_1008_cfe2 -> FUN_1008_669c(0xE, uid) returns 0 and the original
+         silently does nothing, so these are faithful no-ops (shipped
+         JUNGHIPP has two). Counted, not asserted.
+
+       `first_script_error` keeps the first real fault for diagnosis. */
+    size_t          script_errors;      /* failed jg_script_exec runs */
+    size_t          depth_stops;        /* nesting cap (original: fatal 0x6A) */
+    size_t          script_noops;       /* call to a non-type-14 handle */
+    char            first_script_error[160];
     /* Audio: the channel global (A_029, tag 0x08) points at one type-7
        resource, whose A_011 voice is open in the mixer; A_025 (builtin 112)
        triggers it. `active_voice` is a jg_mixer handle, 0 when none is open. */
@@ -69,26 +88,61 @@ static uint16_t rd16(const uint8_t *p) {
     return (uint16_t)(p[0] | (p[1] << 8));
 }
 
+/* Record the first interpreter fault of a scene, and every one after that
+   when JG_TRACE_SCRIPTS is set. Silence here was how JUNGHIPP ran 200,000
+   script calls into the step cap without a single test noticing. */
+static void scene_note_error(jg_scene *s, uint16_t fn, const char *what,
+                             const char *msg) {
+    s->script_errors++;
+    if (s->script_errors == 1)
+        snprintf(s->first_script_error, sizeof s->first_script_error,
+                 "fn=%u: %s%s%s", (unsigned)fn, what, msg && *msg ? ": " : "",
+                 msg && *msg ? msg : "");
+    if (getenv("JG_TRACE_SCRIPTS"))
+        fprintf(stderr, "script error fn=%u: %s%s%s\n", (unsigned)fn, what,
+                msg && *msg ? ": " : "", msg && *msg ? msg : "");
+}
+
 /* Script-function call: the fn handle is the 0-based resource index in the
    container's index table. Type-14 resources are script sub-streams. */
 static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
                               uint16_t argc) {
     jg_scene *s = ctx;
     (void)args; (void)argc;
-    if (fn >= s->container.index_count) return;
-    if (s->container.index[fn].type != 14) return;
-    if (s->script_depth >= MAX_SCRIPT_DEPTH) return;
+    if (fn >= s->container.index_count || s->container.index[fn].type != 14) {
+        /* FUN_1008_cfe2 -> FUN_1008_669c(0xE, uid) returns 0 for a word that
+           is not a type-14 handle, and the original then runs nothing. */
+        s->script_noops++;
+        if (getenv("JG_TRACE_SCRIPTS"))
+            fprintf(stderr, "script no-op fn=%u: not a type-14 handle\n",
+                    (unsigned)fn);
+        return;
+    }
+    if (s->script_depth >= MAX_SCRIPT_DEPTH) {
+        /* The original raises fatal error 0x6A here (FUN_1008_cfe2); the port
+           stops descending, so a scene that hits this is looping. */
+        s->depth_stops++;
+        if (getenv("JG_TRACE_SCRIPTS"))
+            fprintf(stderr, "script refused fn=%u: nesting cap %u\n",
+                    (unsigned)fn, (unsigned)MAX_SCRIPT_DEPTH);
+        return;
+    }
 
     jg_blob b;
     jg_error e;
-    if (jg_container_resource(&s->container, fn, &b, &e) != JG_OK) return;
+    memset(&e, 0, sizeof e);
+    if (jg_container_resource(&s->container, fn, &b, &e) != JG_OK) {
+        scene_note_error(s, fn, "resource load failed", e.msg);
+        return;
+    }
     s->script_calls++;
     /* JG_TRACE_SCRIPTS=1: log every script call (debug aid for tracing the
        shipped event/timer chains, e.g. the menu animation scheduler). */
     if (getenv("JG_TRACE_SCRIPTS"))
         fprintf(stderr, "script call fn=%u depth=%zu\n", fn, s->script_depth);
     s->script_depth++;
-    jg_script_exec(s->runtime, b.data, b.size, NULL, &e);   /* sets DS:0x40AE */
+    if (jg_script_exec(s->runtime, b.data, b.size, NULL, &e) != JG_OK)
+        scene_note_error(s, fn, "exec failed", e.msg);   /* sets DS:0x40AE */
     s->script_depth--;
 }
 
@@ -446,6 +500,25 @@ void jg_scene_close(jg_scene *s) {
 jg_container *jg_scene_container(jg_scene *s) { return &s->container; }
 jg_runtime  *jg_scene_runtime(jg_scene *s)  { return s->runtime; }
 size_t       jg_scene_script_calls(const jg_scene *s) { return s->script_calls; }
+
+size_t jg_scene_script_errors(const jg_scene *s) {
+    if (!s) return 0;
+    return s->script_errors + s->depth_stops +
+           jg_runtime_frame_faults(s->runtime);
+}
+
+size_t jg_scene_script_noops(const jg_scene *s) {
+    if (!s) return 0;
+    return s->script_noops;
+}
+
+const char *jg_scene_script_error(const jg_scene *s) {
+    if (!s) return "";
+    if (s->first_script_error[0]) return s->first_script_error;
+    if (s->depth_stops) return "script call refused (nesting cap)";
+    if (jg_runtime_frame_faults(s->runtime)) return "locals window exhausted";
+    return "";
+}
 
 jg_status jg_scene_load_inits(jg_scene *s, jg_error *e) {
     uint32_t off = s->container.slot_off[3];

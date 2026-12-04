@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Gate the engine against a captured frame of the original game.
+
+This is the corpus half of the side-by-side harness (findings/oracle.md): it
+runs `jg_dump_frame` through tools/compare_frames.py and fails when the frame
+agreement drops below the floors below. It needs two things that are not in
+this repository -- the shipped `.BIN` containers (JUNGLE_DATA) and a frame
+captured from the original (`*.raw.bin`) -- so it exits 77 (ctest "skip") when
+either is absent, exactly like the other corpus tests. A green CI run
+therefore still does not prove corpus parity; a run with the data does.
+
+Configuration (environment):
+
+  JUNGLE_DATA         directory holding JUNGMAIN.BIN and the other containers
+  JUNGLE_ORACLE_REF   the captured reference frame (.raw.bin or .png); if
+                      unset, these are tried:
+                        $JUNGLE_DATA/oracle/JUNGMAIN_menu.raw.bin
+                        $JUNGLE_DATA/JUNGMAIN_menu.raw.bin
+                        ~/jungle-oracle/JUNGMAIN_menu.raw.bin
+
+Usage: oracle_gate.py <jg_dump_frame> [compare_frames.py]
+
+The floors are a ratchet: raise them in the same commit that improves the
+frame, never lower them. They were set from the 2026-12-04 state
+(tick 0: 93.04% / tick 22: 94.21%) with a little headroom so that a
+legitimate one-pixel change elsewhere does not turn CI red for nothing.
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCENE = "JUNGMAIN.BIN"
+
+# (label, ticks, min coverage, min positional match). The match floor sits a
+# few tenths of a point under the measured value on purpose; the point is to
+# catch regressions of the *shape* of the frame (objects vanishing, palette
+# collapse), not to freeze the last 0.1%.
+CASES = [
+    ("menu at load",        0, 0.990, 0.928),
+    ("menu after 352 ms",  22, 0.990, 0.940),
+]
+
+
+def find_reference():
+    env = os.environ.get("JUNGLE_ORACLE_REF")
+    if env:
+        return Path(env) if Path(env).exists() else None
+    data = os.environ.get("JUNGLE_DATA")
+    cands = []
+    if data:
+        cands += [Path(data) / "oracle" / "JUNGMAIN_menu.raw.bin",
+                  Path(data) / "JUNGMAIN_menu.raw.bin"]
+    cands.append(Path.home() / "jungle-oracle" / "JUNGMAIN_menu.raw.bin")
+    for c in cands:
+        if c.exists():
+            return c
+    # Anywhere under the data directory, so a copy kept next to the game files
+    # is found without an extra variable.
+    if data:
+        for pat in ("**/JUNGMAIN_menu.raw.bin", "**/*menu*.raw.bin",
+                    "**/*menu*.png"):
+            hits = sorted(Path(data).glob(pat))
+            if hits:
+                return hits[0]
+    return None
+
+
+def main(argv):
+    if len(argv) < 2:
+        sys.exit("usage: oracle_gate.py <jg_dump_frame> [compare_frames.py]")
+    dump = Path(argv[1])
+    root = Path(__file__).resolve().parent.parent.parent
+    tool = Path(argv[2]) if len(argv) > 2 else root / "tools" / "compare_frames.py"
+
+    data = os.environ.get("JUNGLE_DATA")
+    if not data:
+        print("skip: JUNGLE_DATA is not set", file=sys.stderr)
+        return 77
+    container = Path(data) / SCENE
+    if not container.exists():
+        print(f"skip: {container} not found", file=sys.stderr)
+        return 77
+    ref = find_reference()
+    if ref is None:
+        print("skip: no oracle frame (set JUNGLE_ORACLE_REF); see"
+              " findings/oracle.md for the capture recipe", file=sys.stderr)
+        return 77
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        print("skip: Pillow is not installed (needed for the diff tool)",
+              file=sys.stderr)
+        return 77
+
+    import json
+    import tempfile
+
+    worst = 0
+    for label, ticks, min_cov, min_match in CASES:
+        with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
+            report = tf.name
+        try:
+            cmd = [sys.executable, str(tool),
+                   "--container", str(container),
+                   "--reference", str(ref),
+                   "--dump-bin", str(dump),
+                   "--ticks", str(ticks),
+                   "--tile", "0",
+                   "--clusters", "0",
+                   "--json", report]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode != 0:
+                print(f"FAIL {label}: compare_frames.py exited {r.returncode}",
+                      file=sys.stderr)
+                sys.stderr.write(r.stderr)
+                worst = 1
+                continue
+            with open(report) as fh:
+                stats = json.load(fh)
+        finally:
+            try:
+                os.unlink(report)
+            except OSError:
+                pass
+
+        cov = stats.get("coverage")
+        match = stats.get("positional_match")
+        pct = lambda v: "n/a" if v is None else f"{100.0 * v:.2f}%"  # noqa: E731
+        print(f"  {label}: coverage {pct(cov)}, exact match {pct(match)}"
+              f"  (floors {100 * min_cov:.1f}% / {100 * min_match:.1f}%)")
+        # A reference with no painted pixels (or an engine frame with none)
+        # leaves these None; that is a broken gate, not a pass.
+        if cov is None or match is None:
+            print(f"FAIL {label}: the reference frame has no painted pixels"
+                  " -- is it the right capture?", file=sys.stderr)
+            worst = 1
+        elif cov < min_cov or match < min_match:
+            print(f"FAIL {label}: below the floor (coverage >= {min_cov},"
+                  f" match >= {min_match})", file=sys.stderr)
+            worst = 1
+    if worst:
+        return 1
+    print("oracle: menu frame within the pinned floors")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

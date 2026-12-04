@@ -44,6 +44,9 @@ Usage:
   # diff image + machine-readable report
   tools/compare_frames.py ... --diff-png /tmp/diff.png --json /tmp/diff.json
 
+  # largest clusters of wrong-index pixels (absent/frozen sprites)
+  tools/compare_frames.py ... --clusters 12
+
 The engine frame is W*H palette indices, one byte per pixel, row-major.
 `--engine-frame FILE` consumes a previously dumped frame; otherwise the tool
 runs `--dump-bin` (default: build/jg_dump_frame next to this repo).
@@ -316,6 +319,77 @@ def diff_png(path, ref, eng, w, h, pal):
     im.save(path)
 
 
+def cluster_report(ref, eng, w, h, limit):
+    """Connected regions of wrong-index pixels, largest first.
+
+    Only pixels where BOTH frames are painted are clustered: a missing engine
+    paint already shows up as `spill`/`coverage`, so clustering "missing" and
+    "spilled" separately keeps this report about *layout and content* -- which
+    object paints where, and with what.
+
+    A big solid cluster = something in the wrong place or the wrong frame of
+    an animation; a scattering of small ones = per-pixel noise. This is what
+    turned the JUNGMAIN residual from a 7% number into "Pumbaa is absent,
+    the waterfall is frozen on a sprite-less frame" (2026-12-04).
+    """
+    if limit <= 0:
+        return []
+    mask = bytearray(w * h)
+    for i, (a, b) in enumerate(zip(ref, eng)):
+        if a != b and a != BLACK and b != BLACK:
+            mask[i] = 1
+    seen = bytearray(w * h)
+    out = []
+    for start in range(w * h):
+        if not mask[start] or seen[start]:
+            continue
+        stack = [start]
+        seen[start] = 1
+        n = 0
+        l = r = start % w
+        t = b = start // w
+        hist = Counter()
+        while stack:
+            k = stack.pop()
+            x, y = k % w, k // w
+            n += 1
+            hist[ref[k]] += 1
+            if x < l:
+                l = x
+            if x > r:
+                r = x
+            if y < t:
+                t = y
+            if y > b:
+                b = y
+            for nk in (k - w, k + w, k - 1, k + 1):
+                if nk < 0 or nk >= w * h or not mask[nk] or seen[nk]:
+                    continue
+                if abs((nk % w) - x) > 1:      # no row wrap for the x+-1 steps
+                    continue
+                seen[nk] = 1
+                stack.append(nk)
+        out.append(dict(pixels=n, box=[l, t, r, b],
+                        w=r - l + 1, h=b - t + 1,
+                        ref_indices=[[i, c] for i, c in hist.most_common(4)]))
+    out.sort(key=lambda c: -c["pixels"])
+    return out[:limit]
+
+
+def print_clusters(s):
+    clusters = s.get("clusters")
+    if not clusters:
+        return
+    total = sum(c["pixels"] for c in clusters)
+    print(f"  wrong-index clusters (both painted): {len(clusters)} shown,"
+          f" {total} px in them; largest first")
+    for c in clusters:
+        x1, y1, x2, y2 = c["box"]
+        top = ", ".join(f"{i}x{n}" for i, n in c["ref_indices"])
+        print(f"    {c['pixels']:>6} px  ({x1:>3},{y1:>3})-({x2:>3},{y2:>3})"
+              f"  {c['w']:>3}x{c['h']:<3}  ref idx {top}")
+
+
 def print_report(s, top):
     n = s["pixels"]
     pct = lambda v: f"{100.0 * v:.1f}%" if v is not None else "n/a"  # noqa: E731
@@ -342,6 +416,7 @@ def print_report(s, top):
         print(f"    tile ({t['x']:>3},{t['y']:>3}) ref {t['ref_nz']:>5}"
               f" eng {t['eng_nz']:>5} same {t['same']:>5}"
               f" coverage {pct(t['coverage'])}")
+    print_clusters(s)
 
 
 def main():
@@ -367,6 +442,9 @@ def main():
                     help="tile size for the layout report (0 disables; default 80)")
     ap.add_argument("--top", type=int, default=8,
                     help="rows shown for worst tiles / index lists (default 8)")
+    ap.add_argument("--clusters", type=int, default=8,
+                    help="report the N largest clusters of wrong-index pixels"
+                         " (0 disables; default 8)")
     ap.add_argument("--json", help="write the full report as JSON here")
     ap.add_argument("--diff-png", help="write a colour-coded diff image here")
     ap.add_argument("--allow-unexplained", action="store_true",
@@ -396,6 +474,7 @@ def main():
               f" black-aliased palette entry to index 0", file=sys.stderr)
 
     s = summarize(ref, eng, w, h, args.tile, args.top)
+    s["clusters"] = cluster_report(ref, eng, w, h, args.clusters)
     s["reference"] = str(args.reference)
     s["container"] = str(args.container)
     s["unexplained_pixels"] = unexplained

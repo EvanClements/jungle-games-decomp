@@ -43,6 +43,22 @@ jg_runtime  *jg_scene_runtime(jg_scene *s);
 /* Number of script-function calls (expr token 0x0D) executed so far. */
 size_t       jg_scene_script_calls(const jg_scene *s);
 
+/* Interpreter faults that mean the port diverged from the original: failed
+   script executions (bad record, stack underflow, the 1,000,000-step cap), the
+   0x1E-deep nesting cap the original treats as fatal error 0x6A, and
+   locals-window exhaustion. Shipped content must stay at 0 for all 13
+   containers -- test_scene asserts it. */
+size_t       jg_scene_script_errors(const jg_scene *s);
+
+/* Calls through a word that is not a type-14 handle. The original no-ops on
+   those (FUN_1008_cfe2 -> FUN_1008_669c(0xE, uid) returns 0), so these are
+   faithful, not faults; shipped JUNGHIPP has two. */
+size_t       jg_scene_script_noops(const jg_scene *s);
+
+/* The first fault, human readable ("fn=2432: exec failed: script: step limit
+   (1000000) exceeded"), or "" when there is none. */
+const char  *jg_scene_script_error(const jg_scene *s);
+
 /* Load slot 3 {u16 uid, u16 init} pairs into the runtime variable store.
    Idempotent; a scene with an empty slot 3 simply loads nothing. */
 jg_status    jg_scene_load_inits(jg_scene *s, jg_error *e);

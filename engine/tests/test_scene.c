@@ -1865,13 +1865,33 @@ static int test_slot3_inits(const char *dir) {
    Script-call and object counts are printed so a change in how far the
    interpreter gets is visible in the log. */
 static int test_all_scenes(const char *dir) {
-    static const char *const names[] = {
-        "JUNGLE.BIN", "JUNGMAIN.BIN", "JUNGBUGD.BIN", "JUNGBURP.BIN",
-        "JUNGHIPP.BIN", "JUNGPINB.BIN", "JUNGSHOT.BIN", "JUNGINT1.BIN",
-        "JUNGINT2.BIN", "JUNGCRED.BIN", "JUNGOPTS.BIN", "JUNGPRTY.BIN",
-        "JUNGSCOR.BIN",
+    /* Pinned per-container totals. They moved when the locals-frame fix landed
+       (2026-12-04) and nothing pinned them before, so a silent interpreter
+       regression could not fail the suite: JUNGHIPP ran 200,127 script calls
+       (a step-cap loop) while the test happily printed the number. Both
+       columns are now assertions -- update them deliberately, in the same
+       commit that changes the behaviour, and say why.
+
+       scripts/objects are measured after run_main + three 20 ms ticks. */
+    static const struct {
+        const char *name;
+        size_t scripts, objects, noops;
+    } scene[] = {
+        { "JUNGLE.BIN",     6,  3, 0 },
+        { "JUNGMAIN.BIN",  36, 43, 0 },
+        { "JUNGBUGD.BIN",  77, 13, 0 },
+        { "JUNGBURP.BIN",  86, 32, 0 },
+        { "JUNGHIPP.BIN", 133,  9, 2 },   /* two non-handle calls: no-ops */
+        { "JUNGPINB.BIN",  71,  1, 0 },
+        { "JUNGSHOT.BIN",  42,  4, 0 },
+        { "JUNGINT1.BIN",  11, 10, 0 },
+        { "JUNGINT2.BIN",   8,  9, 0 },
+        { "JUNGCRED.BIN",   7,  1, 0 },
+        { "JUNGOPTS.BIN",  33,  4, 0 },
+        { "JUNGPRTY.BIN",  28,  6, 0 },
+        { "JUNGSCOR.BIN",  20, 17, 0 },
     };
-    const size_t n = sizeof names / sizeof names[0];
+    const size_t n = sizeof scene / sizeof scene[0];
     const int w = 640, h = 480;
     uint8_t *frame = calloc((size_t)w * h, 1);
     CHECK(frame != NULL);
@@ -1879,14 +1899,14 @@ static int test_all_scenes(const char *dir) {
     size_t booted = 0;
     for (size_t i = 0; i < n; i++) {
         char path[1024];
-        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        snprintf(path, sizeof path, "%s/%s", dir, scene[i].name);
         jg_error e;
         memset(&e, 0, sizeof e);
         jg_scene *s = jg_scene_open(path, &e);
-        if (!s) { fprintf(stderr, "%s: %s\n", names[i], e.msg); return 1; }
+        if (!s) { fprintf(stderr, "%s: %s\n", scene[i].name, e.msg); return 1; }
 
         if (jg_scene_run_main(s, NULL, &e) != JG_OK) {
-            fprintf(stderr, "%s: run_main: %s\n", names[i], e.msg);
+            fprintf(stderr, "%s: run_main: %s\n", scene[i].name, e.msg);
             jg_scene_close(s);
             return 1;
         }
@@ -1897,9 +1917,42 @@ static int test_all_scenes(const char *dir) {
             memset(frame, 0, (size_t)w * h);
             jg_scene_render(s, frame, w, h, w);
         }
-        printf("  %-14s scripts=%zu objects=%zu\n", names[i],
-               jg_scene_script_calls(s),
-               jg_runtime_object_count(jg_scene_runtime(s)));
+        size_t calls = jg_scene_script_calls(s);
+        size_t objects = jg_runtime_object_count(jg_scene_runtime(s));
+        size_t errors = jg_scene_script_errors(s);
+        size_t noops = jg_scene_script_noops(s);
+        printf("  %-14s scripts=%zu objects=%zu errors=%zu noops=%zu\n",
+               scene[i].name, calls, objects, errors, noops);
+
+        /* No shipped container may trip the interpreter: a failed record, a
+           stack underflow, the step cap (an infinite loop the original does
+           not have) or a refused call. Before 2026-12-04 these were silently
+           dropped by the scene layer. */
+        if (errors != 0) {
+            fprintf(stderr, "%s: %zu script error(s), first: %s\n",
+                    scene[i].name, errors, jg_scene_script_error(s));
+            jg_scene_close(s);
+            return 1;
+        }
+        if (objects != scene[i].objects) {
+            fprintf(stderr, "%s: %zu objects, expected %zu (%zu script calls,"
+                    " expected %zu)\n", scene[i].name, objects,
+                    scene[i].objects, calls, scene[i].scripts);
+            jg_scene_close(s);
+            return 1;
+        }
+        if (calls != scene[i].scripts) {
+            fprintf(stderr, "%s: %zu script calls, expected %zu\n",
+                    scene[i].name, calls, scene[i].scripts);
+            jg_scene_close(s);
+            return 1;
+        }
+        if (noops != scene[i].noops) {
+            fprintf(stderr, "%s: %zu non-handle script calls, expected %zu\n",
+                    scene[i].name, noops, scene[i].noops);
+            jg_scene_close(s);
+            return 1;
+        }
         booted++;
         jg_scene_close(s);
     }

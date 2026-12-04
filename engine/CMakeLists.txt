@@ -76,6 +76,20 @@ set_tests_properties(test_walk_corpus PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(jg_dump_frame tools/dump_frame.c)
 target_link_libraries(jg_dump_frame PRIVATE jungle)
 
+# --- oracle gate: engine frame vs a capture of the original game ---
+# Needs the shipped containers (JUNGLE_DATA), a captured reference frame
+# (JUNGLE_ORACLE_REF) and Pillow; exits 77 so ctest reports it as skipped when
+# any of those is missing. See engine/tests/oracle_gate.py and
+# findings/oracle.md.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+  add_test(NAME oracle_menu
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/oracle_gate.py
+            $<TARGET_FILE:jg_dump_frame>
+            ${CMAKE_CURRENT_SOURCE_DIR}/../tools/compare_frames.py)
+  set_tests_properties(oracle_menu PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
 # --- player executable (needs SDL3; auto-skips if absent) ---
 find_package(SDL3 QUIET)
 if(SDL3_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.c" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/sdl3.c")
