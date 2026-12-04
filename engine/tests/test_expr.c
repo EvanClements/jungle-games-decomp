@@ -107,45 +107,95 @@ static int test_shortcircuit(void) {
     asm_t a;
     /* 1 sc.or(skip past "0") 0  -> should short-circuit to 1.
        layout: imm(1) [0x25 skip] imm(0) end
-       skip must jump over the 3-byte imm(0). */
+       The distance counts from the byte after the opcode (FUN_1008_1bf2 case
+       0x25: target = opcode + 1 + skip), so skipping the 2-byte operand plus
+       the 3-byte imm(0) is 5, landing on `end`. */
     memset(&a, 0, sizeof a);
     imm(&a, 1);
-    a.b[a.n++] = 0x25; a.b[a.n++] = 3; a.b[a.n++] = 0;   /* sc.or skip=3 */
+    a.b[a.n++] = 0x25; a.b[a.n++] = 5; a.b[a.n++] = 0;   /* sc.or skip=5 */
     imm(&a, 0);                                          /* right operand (3 bytes) */
     op(&a, 0x00);
     CHECK(eval_ok(&a, 1));
 
-    /* 0 sc.or(3) 7  -> falls through, result 7 */
+    /* 0 sc.or(5) 7  -> falls through, result 7 */
     memset(&a, 0, sizeof a);
     imm(&a, 0);
-    a.b[a.n++] = 0x25; a.b[a.n++] = 3; a.b[a.n++] = 0;
+    a.b[a.n++] = 0x25; a.b[a.n++] = 5; a.b[a.n++] = 0;
     imm(&a, 7);
     op(&a, 0x00);
     CHECK(eval_ok(&a, 7));
 
-    /* 0 sc.and(3) 9 -> short-circuit to 0 */
+    /* 0 sc.and(5) 9 -> short-circuit to 0 */
     memset(&a, 0, sizeof a);
     imm(&a, 0);
-    a.b[a.n++] = 0x26; a.b[a.n++] = 3; a.b[a.n++] = 0;
+    a.b[a.n++] = 0x26; a.b[a.n++] = 5; a.b[a.n++] = 0;
     imm(&a, 9);
     op(&a, 0x00);
     CHECK(eval_ok(&a, 0));
 
-    /* 0 sc.or(4) 1 || -> 0 || 1 = 1. The left operand (0) must survive the
+    /* 0 sc.or(5) 1 || -> 0 || 1 = 1. The left operand (0) must survive the
        non-short-circuit path so the combining `||` can consume it. */
     memset(&a, 0, sizeof a);
     imm(&a, 0);
-    a.b[a.n++] = 0x25; a.b[a.n++] = 4; a.b[a.n++] = 0;   /* skip imm(1)+lor */
+    a.b[a.n++] = 0x25; a.b[a.n++] = 5; a.b[a.n++] = 0;   /* skip imm(1)+lor */
     imm(&a, 1);
     op(&a, 0x1D);
     op(&a, 0x00);
     CHECK(eval_ok(&a, 1));
 
-    /* short-circuit skip jumps past the terminating `end` to buffer end */
+    /* short-circuit skip jumps past the terminating `end` to buffer end
+       (2-byte operand + imm(7) + end = 6 from opcode+1) */
     memset(&a, 0, sizeof a);
     imm(&a, 1);
-    a.b[a.n++] = 0x25; a.b[a.n++] = 4; a.b[a.n++] = 0;   /* skip imm(7)+end */
+    a.b[a.n++] = 0x25; a.b[a.n++] = 6; a.b[a.n++] = 0;
     imm(&a, 7);
+    op(&a, 0x00);
+    CHECK(eval_ok(&a, 1));
+
+    /* Shipped encoding (JUNGHIPP res0463): the skip counts from the byte AFTER
+       the opcode, so it INCLUDES its own 2-byte operand, and the target is the
+       `&&` that recombines the short-circuit constant with the kept operand:
+
+           0 26(+9) [v13FE==0: 7 bytes] 1c 26(+6) [..] 1c 00
+
+       With A = 0 (short-circuit) the result must be 0 with the stack
+       balanced, i.e. no underflow at the first `&&`. The pre-2026-12-04 engine
+       popped the operand, skipped 2 bytes short and pushed the constant, which
+       mis-executed shipped JUNGHIPP streams. */
+    memset(&a, 0, sizeof a);
+    imm(&a, 0);                                       /* A, already on stack */
+    a.b[a.n++] = 0x26;                                /* sc.and            */
+    a.b[a.n++] = 5; a.b[a.n++] = 0;                   /* skip = 2+3 = 5    */
+    imm(&a, 5);                                       /* B (3 bytes)       */
+    a.b[a.n++] = 0x1C;                                /* &&  (target)      */
+    imm(&a, 6);                                       /* C (3 bytes)       */
+    a.b[a.n++] = 0x1C;                                /* &&                */
+    op(&a, 0x00);
+    CHECK(eval_ok(&a, 0));
+
+    /* Same shape with A != 0: the operator falls through, B is evaluated and
+       the trailing `&&` combines them. B == 5 is truthy, so the result is 1. */
+    memset(&a, 0, sizeof a);
+    imm(&a, 1);
+    a.b[a.n++] = 0x26;
+    a.b[a.n++] = 5; a.b[a.n++] = 0;
+    imm(&a, 5);
+    a.b[a.n++] = 0x1C;
+    imm(&a, 6);
+    a.b[a.n++] = 0x1C;
+    op(&a, 0x00);
+    CHECK(eval_ok(&a, 1));
+
+    /* sc.or with the shipped base: A = 1 short-circuits to the constant 1 and
+       lands on the `||`, which combines it with the kept operand: 1. */
+    memset(&a, 0, sizeof a);
+    imm(&a, 1);
+    a.b[a.n++] = 0x25;
+    a.b[a.n++] = 5; a.b[a.n++] = 0;
+    imm(&a, 0);
+    a.b[a.n++] = 0x1D;
+    imm(&a, 0);
+    a.b[a.n++] = 0x1D;
     op(&a, 0x00);
     CHECK(eval_ok(&a, 1));
     return 0;

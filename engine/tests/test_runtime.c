@@ -284,11 +284,12 @@ static int test_script_call(void) {
 
 /* Nested call: the mock callee runs a second stream, which calls a
    grandchild with its own frame. Pins the fp arithmetic -- the callee's own
-   locals survive the inner call, the grandchild sees its own arguments, and
-   the grandchild's frame really is frame_size words (slot frame_size maps
-   back onto the caller's frame base, as the original's overlapping windows
-   do). Also covers frame=0,argc=1: the arguments are copied even when the
-   callee reserves no locals (JUNGBURP res1130 -> res1131 depends on it). */
+   slot 0 survives the inner call, the grandchild sees its own arguments, and
+   the grandchild's window really is frame_size words below the caller's, so
+   its slot k lands on the caller's slot (frame_size + k), as the original's
+   overlapping windows do (findings/script_frames.md). Also covers
+   frame=0,argc=1: the arguments are copied even when the callee reserves no
+   locals (JUNGBURP res1130 -> res1131 depends on it). */
 typedef struct {
     jg_runtime *rt;
     const uint8_t *inner;
@@ -297,8 +298,9 @@ typedef struct {
     int failed;
     int outer_arg0, outer_scratch;   /* callee's uid 0x13FE / 0x1401 */
     int outer_after;                 /* callee's uid 0x13FE after the inner run */
+    int outer_scratch_after;         /* callee's uid 0x1401 after the inner run */
     int grand_arg0, grand_arg1;
-    int grand_alias;                 /* grandchild's uid 0x1400 = caller frame */
+    int grand_slot2;                 /* grandchild's uid 0x1400 */
 } nest_log;
 
 /* Checks inside a call_script hook (which returns void). */
@@ -315,6 +317,7 @@ static void nest_script(void *ctx, uint16_t fn, const int32_t *args,
         l->outer_scratch = (int)jg_runtime_var_get(l->rt, 0x1401);
         CHECK_LOG(l, expr_eval(l->rt, l->inner, l->inner_len, &out) == 0);
         l->outer_after = (int)jg_runtime_var_get(l->rt, 0x13FE);
+        l->outer_scratch_after = (int)jg_runtime_var_get(l->rt, 0x1401);
         jg_runtime_global_set(l->rt, 0x40AE, 7);
         return;
     }
@@ -322,7 +325,7 @@ static void nest_script(void *ctx, uint16_t fn, const int32_t *args,
     CHECK_LOG(l, argc == 2);
     l->grand_arg0 = (int)jg_runtime_var_get(l->rt, 0x13FE);
     l->grand_arg1 = (int)jg_runtime_var_get(l->rt, 0x13FF);
-    l->grand_alias = (int)jg_runtime_var_get(l->rt, 0x1400);
+    l->grand_slot2 = (int)jg_runtime_var_get(l->rt, 0x1400);
     jg_runtime_global_set(l->rt, 0x40AE, 3);
 }
 
@@ -367,11 +370,89 @@ static int test_script_call_nested(void) {
     CHECK(log.grand_arg0 == 11);        /* the grandchild sees its own args */
     CHECK(log.grand_arg1 == 22);
     CHECK(log.outer_after == 555);      /* the inner call did not clobber it */
-    CHECK(log.grand_alias == 555);      /* grandchild slot 2 aliases the caller's
-                                           slot 0: frames overlap by design */
-    /* A slot beyond the callee's 1-argument frame (uid 0x1401) was never
-       written: the frame is exactly as wide as the call says. */
-    CHECK(log.outer_scratch == 0);
+    /* The grandchild's frame is 2 words BELOW the caller's base, and its
+       window descends: slot 2 is 4 words below the caller's slot 0, i.e. the
+       caller's slot 4 -- never written here, so 0. The overlap that does
+       happen is on the far side (slot k <-> caller slot frame_size+k), which
+       the shipped-shape test below pins. */
+    CHECK(log.grand_slot2 == 0);
+    /* Caller slot 3 (uid 0x1401) is exactly where the grandchild's slot 1
+       (uid 0x13FF = argument 22) lands: 2 words below the caller's base. */
+    CHECK(log.outer_scratch == 0);          /* before the inner call */
+    CHECK(log.outer_scratch_after == 22);   /* the documented overlap */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* The shipped shape that broke JUNGHIPP: `callscript(frame=1, argc=2)`, i.e.
+   the callee gets MORE arguments than it declares local words. The original
+   lowers the frame base by frame_size and parks argument k at uid 0x13FE+k,
+   so the callee's slot 1 lands on the caller's slot 2 -- and crucially the
+   caller's slot 0 is untouched. (Before 2026-12-04 the engine copied args
+   ASCENDING from the new base, which put the callee's slot 1 on the caller's
+   slot 0: JUNGHIPP res2432's loop counter was reset every iteration and the
+   scene ran 200,000 script calls into the interpreter's step cap.) */
+typedef struct {
+    jg_runtime *rt;
+    int arg0, arg1;          /* as the callee reads them */
+    int callee_wrote;        /* what it left in its own slot 1 */
+} overlap_log;
+
+static void overlap_script(void *ctx, uint16_t fn, const int32_t *args,
+                           uint16_t argc) {
+    overlap_log *l = ctx;
+    (void)fn; (void)args;
+    if (argc != 2) return;
+    l->arg0 = (int)jg_runtime_var_get(l->rt, 0x13FE);
+    l->arg1 = (int)jg_runtime_var_get(l->rt, 0x13FF);
+    /* A 1-word frame declaring 2 arguments: slot 1 is beyond the declared
+       frame, exactly as shipped content uses it. */
+    jg_runtime_var_set(l->rt, 0x13FF, 99);
+    l->callee_wrote = (int)jg_runtime_var_get(l->rt, 0x13FF);
+    jg_runtime_global_set(l->rt, 0x40AE, 0);
+}
+
+static int test_script_call_frame_overlap(void) {
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    overlap_log log;
+    memset(&log, 0, sizeof log);
+    ops.call_script = overlap_script;
+    ops.ctx = &log;
+
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    log.rt = rt;
+
+    CHECK(jg_runtime_frame_faults(rt) == 0);
+
+    /* The caller's own slot 0 is the loop counter in the shipped stream. */
+    jg_runtime_var_set(rt, 0x13FE, 5);
+    CHECK(jg_runtime_var_get(rt, 0x13FE) == 5);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, 0x52);                      /* callee */
+    e_imm(&b, 1234);                      /* arg 0 -> uid 0x13FE */
+    e_imm(&b, 7);                         /* arg 1 -> uid 0x13FF */
+    put8(&b, 0x0D);
+    put16(&b, 1); put16(&b, 2);           /* frame_size=1, argc=2 */
+    e_end(&b);
+
+    int32_t out = 0;
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(log.arg0 == 1234);
+    CHECK(log.arg1 == 7);
+    CHECK(log.callee_wrote == 99);
+    /* The caller's slot 0 survived the call -- this is the regression. */
+    CHECK(jg_runtime_var_get(rt, 0x13FE) == 5);
+    /* The frame is only 1 word wide, so the callee's slot k aliases the
+       caller's slot (1 + k): slot 0 (arg 1234) sits on uid 0x13FF and slot 1
+       (99) on uid 0x1400. Both are the original's behaviour (FUN_1008_1b5e
+       parks args below the new base), and neither reaches slot 0. */
+    CHECK(jg_runtime_var_get(rt, 0x13FF) == 1234);
+    CHECK(jg_runtime_var_get(rt, 0x1400) == 99);
+    CHECK(jg_runtime_frame_faults(rt) == 0);
 
     jg_runtime_destroy(rt);
     return 0;
@@ -2763,6 +2844,7 @@ int main(void) {
     if (test_if_compare()) return 1;
     if (test_script_call()) return 1;
     if (test_script_call_nested()) return 1;
+    if (test_script_call_frame_overlap()) return 1;
     if (test_objects()) return 1;
     if (test_create_and_bind()) return 1;
     if (test_behaviour_delay_then_move()) return 1;

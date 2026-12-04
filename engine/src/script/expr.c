@@ -138,13 +138,21 @@ jg_status jg_expr_eval(const uint8_t *buf, size_t len,
             if (i + 2 > len) { jg_error_set(e, "expr: truncated short-circuit"); return JG_ERR; }
             uint16_t skip = rd16(buf, i);
             i += 2;
-            if (!pop(&m, &a)) return JG_ERR;
+            /* FUN_1008_1bf2 cases '%' (0x25) / '&' (0x26) PEEK the top of
+               stack -- the left operand is never popped and never
+               re-pushed. When the operator short-circuits, the constant is
+               pushed ON TOP of that operand (net +1) and the jump target is
+               `opcode + 1 + skip`, i.e. the distance counts from the byte
+               after the opcode and therefore INCLUDES the 2-byte operand
+               itself. That target is usually the && / || that recombines the
+               two values. Shipped content: JUNGHIPP res0463
+               `... 26 09 00 ...` jumps back onto the `1c` that follows. */
+            if (m.sp < 1) { jg_error_set(e, "expr: short-circuit underflow"); return JG_ERR; }
+            a = m.s[m.sp - 1];
             int shorts = (opc == 0x25) ? (a != 0) : (a == 0);
             if (shorts) {
                 if (!push(&m, opc == 0x25 ? 1 : 0)) return JG_ERR;
-                i += skip;
-            } else {
-                if (!push(&m, a)) return JG_ERR;   /* left operand stays */
+                i = (i - 2) + skip;              /* opcode + 1 + skip */
             }
             break;
         }

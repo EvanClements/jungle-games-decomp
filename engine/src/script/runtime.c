@@ -39,7 +39,12 @@ typedef struct {
 struct jg_runtime {
     int32_t       *vars;      /* GLOBAL_VARS entries, uid-indexed */
     int32_t        locals[LOCALS_CAP];
-    int32_t        fp;        /* index of local uid 0x13FE's word */
+    /* Index of local uid 0x13FE's word. The locals region DESCENDS: uid
+       0x13FE+k lives at locals[fp - k], mirroring the original's address
+       arithmetic `[DS:0x10AC] + 0x27FC - 2*uid` (FUN_1008_1bf2 case 0x02/0x04,
+       FUN_1008_2020). See jg_runtime_var_read_cb. */
+    int32_t        fp;
+    uint32_t       frame_faults;   /* script calls refused: no locals room */
     int32_t       *globals;   /* GLOBAL_COUNT entries, address-indexed */
     uint32_t       rng;
     uint32_t       now;
@@ -100,10 +105,30 @@ static int16_t rds16(const uint8_t *b, size_t p) {
 
 /* ---- variable store -------------------------------------------------- */
 
+/* The locals window descends from the frame base. Proof (2026-12-04): the
+   original's uid resolver is
+
+       uid <  0x13FE : addr = 2*uid + DS:0x151E            (static/global slot)
+       uid >= 0x13FE : addr = [DS:0x10AC] + 0x27FC - 2*uid  (frame local)
+
+   in FUN_1008_1bf2 (push.var / push.addr) and FUN_1008_2020; the token-0x0D
+   handler FUN_1008_1b5e parks argument k at exactly that address, which is
+   why a callee reads parameter k at uid 0x13FE+k. It also means a callee's
+   slot k aliases the caller's slot (frame_size + k) -- see
+   findings/script_frames.md. The engine keeps the same uid space but indexes
+   its flat window downward, so `uid - LOCAL_BASE` is subtracted. */
+static int32_t local_slot(const jg_runtime *rt, uint16_t uid) {
+    return rt->fp - (int32_t)(uid - LOCAL_BASE);
+}
+
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid) {
     jg_runtime *rt = ctx;
     if (uid >= 0x159F) return (int16_t)(uid + 0x7531); /* handle, 16-bit wrap */
-    if (uid >= LOCAL_BASE) return rt->locals[rt->fp + (uid - LOCAL_BASE)];
+    if (uid >= LOCAL_BASE) {
+        int32_t i = local_slot(rt, uid);
+        if (i < 0 || i >= (int32_t)LOCALS_CAP) return 0;   /* outside window */
+        return rt->locals[i];
+    }
     return rt->vars[uid];
 }
 
@@ -111,7 +136,9 @@ void jg_runtime_var_write_cb(void *ctx, uint16_t uid, int32_t val) {
     jg_runtime *rt = ctx;
     if (uid >= 0x159F) return;                          /* handles are read-only */
     if (uid >= LOCAL_BASE) {
-        rt->locals[rt->fp + (uid - LOCAL_BASE)] = (int16_t)val;
+        int32_t i = local_slot(rt, uid);
+        if (i < 0 || i >= (int32_t)LOCALS_CAP) return;
+        rt->locals[i] = (int16_t)val;
         return;
     }
     rt->vars[uid] = (int16_t)val;                       /* engine word truncation */
@@ -123,6 +150,10 @@ void jg_runtime_var_set(jg_runtime *rt, uint16_t uid, int32_t val) {
 
 int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid) {
     return jg_runtime_var_read_cb((void *)rt, uid);
+}
+
+uint32_t jg_runtime_frame_faults(const jg_runtime *rt) {
+    return rt ? rt->frame_faults : 0;
 }
 
 /* ---- string pool ------------------------------------------------------ */
@@ -898,24 +929,38 @@ size_t jg_runtime_poll_timers(jg_runtime *rt, uint32_t now, uint16_t *fns,
 /* ---- script function calls ------------------------------------------ */
 
 /* Expression token 0x0D (JUNGLE.EXE FUN_1008_1b5e, reached from the case at
-   1008:1bf2+0x160). The token carries {frame_size, argc}: frame_size lowers the
-   frame base DS:0x10AC by that many words, while the argc arguments are popped
-   off the VM stack and parked just below the new base -- the last one popped
-   (argument 0) at the base itself, so the callee reads argument k at uid
-   0x13FE + k. The argument copy does NOT depend on frame_size: shipped streams
-   pass frame=0,argc=1 and the callee still reads its parameter (JUNGBURP
+   1008:1bf2+0x160). Disassembly of that handler:
+
+       frame = word0; argc = word1;
+       if (argc) {
+           BX = DS:0x10AC - 2*(frame + argc) + 2;   -- lowest argument slot
+           do { *BX = pop(); BX += 2; } while (--argc);
+       }
+       DS:0x10AC -= 2*frame;
+
+   and the uid resolver maps uid 0x13FE+k to DS:0x10AC - 2*k, so the popped
+   arguments (last-popped = argument 0 first) fill descending addresses
+   ending at the new base: argument k lands on uid 0x13FE+k. The frame is
+   exactly as wide as `frame`, so a callee that uses more slots than that
+   overlaps the caller's frame from slot (frame_size) upward -- which is the
+   original's behaviour and is relied on by shipped content (JUNGHIPP res2432
+   passes frame=1,argc=2 and its loop counter is the caller's slot 0).
+   The argument copy does NOT depend on frame_size: shipped streams pass
+   frame=0,argc=1 and the callee still reads its parameter (JUNGBURP
    res1130 -> res1131). */
 static int32_t call_script_cb(void *ctx, uint16_t fn, const int32_t *args,
                               uint16_t argc, uint16_t frame_size) {
     jg_runtime *rt = ctx;
-    if (frame_size > LOCAL_RANGE || argc > LOCAL_RANGE ||
-        rt->fp - (int32_t)frame_size < 0)
+    int32_t newfp = rt->fp - (int32_t)frame_size;
+    int32_t lowest = newfp - (int32_t)(argc ? argc - 1u : 0u);
+    if (frame_size > LOCAL_RANGE || argc > LOCAL_RANGE || lowest < 0) {
+        rt->frame_faults++;
         return 0;
+    }
 
-    rt->fp -= (int32_t)frame_size;
+    rt->fp = newfp;
     for (uint16_t k = 0; k < argc; k++)
-        rt->locals[rt->fp + k] = args[k];   /* args -> uids 0x13FE, 0x13FF, ... */
-
+        rt->locals[local_slot(rt, (uint16_t)(LOCAL_BASE + k))] = args[k];
     jg_runtime_global_set(rt, 0x40AE, 0);   /* zero the return register */
     if (rt->ops.call_script)
         rt->ops.call_script(rt->ops.ctx, fn, args, argc);
@@ -1855,7 +1900,7 @@ jg_runtime *jg_runtime_create(const jg_runtime_ops *ops) {
         free(rt->vars); free(rt->globals); free(rt);
         return NULL;
     }
-    rt->fp = LOCAL_RANGE * MAX_FRAMES;
+    rt->fp = (int32_t)LOCALS_CAP - 1;   /* locals descend; see the struct */
     rt->rng = 0x12345678u;
     if (ops) rt->ops = *ops;
 

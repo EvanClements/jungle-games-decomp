@@ -224,9 +224,21 @@ const char *jg_runtime_string_get(const jg_runtime *rt, uint16_t index);
 const char *jg_runtime_string_resolve(const jg_runtime *rt, uint16_t handle);
 
 /* Direct variable access. uids >= 0x159F are object handles and are computed
-   as uid + 0x7531 (read-only; writes are ignored). */
+   as uid + 0x7531 (read-only; writes are ignored).
+
+   The locals region (uid 0x13FE..0x159E) DESCENDS from the frame base: uid
+   0x13FE+k is the k-th word below it, mirroring the original's
+   `[DS:0x10AC] + 0x27FC - 2*uid` (FUN_1008_1bf2 / FUN_1008_2020). A callee's
+   slot k therefore aliases the caller's slot (frame_size + k), which shipped
+   content relies on. Reads/writes outside the window are ignored. */
 void    jg_runtime_var_set(jg_runtime *rt, uint16_t uid, int32_t val);
 int32_t jg_runtime_var_get(const jg_runtime *rt, uint16_t uid);
+
+/* Number of script-function calls refused because the locals window ran out
+   (a nesting/size guard, not original behaviour -- the original would run
+   past its own local area). Non-zero means the interpreter hit a runaway
+   call chain; jg_scene surfaces it through jg_scene_script_errors(). */
+uint32_t jg_runtime_frame_faults(const jg_runtime *rt);
 
 /* Object table accessors (bind/create/destroy records). */
 size_t         jg_runtime_object_count(const jg_runtime *rt);
