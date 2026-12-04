@@ -330,11 +330,15 @@ case 107:
 Return value is unused at all 60 sites (statement position). Do not raise on
 an unknown field; the original silently writes through a field table.
 
-**Open (Ghidra Q3): what reads `chord`.** `FUN_1008_4fde` is documented as
-registering keys into `DS:0x40BA..0x44BA`; whether it expands the 2×6 chord
-records into the event table / key-state table is not proven. The writer can
-be ported now (it is pure data), but action-key behaviour cannot be tested
-until Q3 is answered.
+**Q3 answered (2026-12-04, decompiled).** `FUN_1008_4fde(handler, action)`
+*is* the binding pass: it walks the 256 x 4-byte key table at
+`DS:0x40BA..0x44BA`, clears every entry whose key byte equals `action`, then
+(when `handler != 0`) clears `DS:0x48D1[action]`, reads the 12-byte chord at
+`DS:0x3C + action*12` as six u16 VK codes, writes `{action, handler,
+chord_byte@+1}` into `key*4`, and calls `FUN_1008_4e6e(key)` when
+`GETKEYSTATE(key) < 0`. The chord writer is therefore pure data and portable
+now; the **poller/dispatcher** that turns key state into handler runs is
+`FUN_1008_4e6e` and the message pump, still open (Q2).
 
 ## 5. Builtin 137 — input-device select / attach
 
@@ -353,23 +357,32 @@ All **5** shipped sites are `(v13fe, 1)`:
 if (v13fe == 0) v000b = 1 else v000b = 2;   /* player count */
 ```
 
-So argument 0 = player index, argument 1 = 1 (attach; the only mode used).
+**CORRECTION (2026-12-04, decompiled): the arguments are `(mode, player)`.**
+The wrapper is `FUN_1008_0c52` case 0x89, which pops the top word first and
+calls `FUN_1008_488e(mode, player)`; `137 v13fe 1` therefore means
+mode = 1, player = v13fe. `FUN_1008_488e` sets the type->player byte
+`DS:0x48CA[type+1]` from the device slot's `+0x1FF` byte, and with mode != 0
+first unbinds the *other* player when that slot has a non-zero type and the
+map agrees, then binds the requested player by dispatching on the device
+type byte at slot `+0x1FB`: type 1 -> `FUN_1008_3d06`, type 2 ->
+`FUN_1008_4fde(1, type-1)`, type 5 -> `FUN_1008_73fe`. Argument 0 is the
+mode (1 = attach/init, 0 = release); argument 1 is the player index.
 The device *type* is not passed by the script — it comes from the WIN.INI
 profile (`InputMethod1` / `InputMethod2` names are in every container's name
 table, PROJECT.md / `parse7l info`). 137 stores that into
 `device[slot].type (+0x1FB)` and the current state into `+0x1FF`.
 
-Minimal port:
+Minimal port (corrected argument order):
 ```c
 typedef struct { uint8_t type; uint8_t status; } jg_input_device;
 jg_input_device input[2];
 
 case 137:
     if (argc < 2) return 0;
-    uint16_t player = (uint16_t)args[0];
-    uint8_t  mode   = (uint8_t)args[1];
+    uint8_t  mode   = (uint8_t)args[0];   /* 1 = attach/init, 0 = release */
+    uint16_t player = (uint16_t)args[1];
     if (player > 1) return 0;
-    if (mode == 1) { input[player].status = 1; /* attach, type from profile */ }
+    if (mode == 1) { input[player].status = 1; /* type from the profile */ }
     else           { input[player].status = 0; }   /* 0x488e release */
     return 0;
 ```
@@ -378,8 +391,11 @@ belong in the reader (§2), behind `jg_runtime_ops` so the runtime stays
 platform-free. The shipped minigames only care that the player is attached;
 until a joystick backend exists, type = keyboard is a safe default.
 
-Open (Ghidra Q5): exact argument meaning (player, attach vs type), the
-profile key format, and the return value.
+Q5 mostly answered: the argument meaning is `(mode, player)` per the
+decompile above; the per-type binding dispatch is decoded (3D06/4FDE/73FE).
+Still open: where the device type (`+0x1FB`) is initialised (the profile
+`InputMethod1/2` path) and the exact return value (the shipped sites discard
+it).
 
 ## 6. Builtin 120 (S_076 window/dialog) — bounded analysis
 
