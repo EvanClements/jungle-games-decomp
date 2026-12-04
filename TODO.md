@@ -15,7 +15,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); animation timeline open |
+| Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); timeline trigger wired (focus -> timer 0 -> audio cue); kind-21 callback body open |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
@@ -736,32 +736,36 @@ plays bytes.
       another type-15, binds a behaviour and runs an optional script
       (`test_rebind_record`). Both are primitives of the animation timeline;
       the timeline itself still does not run (next item).
-- [ ] **Menu animation timeline: arm it.** Structural layout is right
-      (viewport + backdrop + gate = 93.0%; 94.2% after 100 ticks); the
-      residual ~5.8% is the scripted animation (birds, logs, branches, Pumbaa,
-      BURPER lettering). The chain is mapped in `findings/scene_viewport.md`
-      §7 (timer 0/1 → res14/res143, `res551(step)` → res556/557 → builtin 91
-      type 21 (fn 559) → res559 switch → tag-0x18 pose swaps). Blocker:
-      `JG_TRACE_SCRIPTS=1` over 1200 ticks shows 26 script calls, all from
-      `run_main` and none from the tick loop — the trigger scripts
-      (res15/16/12/142…) are never reached, so no timer is armed.
-      **The timeline is event-driven.** The scheduler records (`res547/548/
-      549/559`) emit **tag 0x1E**, the `FUN_1008_ea92` poster into the
-      40-record queue at DS:0x5771. That queue is now ported and shared with
-      the mouse-over path (`051729e`): `jg_runtime_post_event` (resolve each
-      word through the store, handler back to its uid), `jg_runtime_event_dispatch`
-      (the 35de drain: uid→handle, args in 0x13FE/0x13FF, live-count
-      re-entrancy), tag 0x1E in `jg_script_exec`, and `jg_scene_tick` draining
-      before timers. Divergence: the original raises fatal 0x70 on overflow,
-      the engine drops the 41st record. Tests: `test_tag1e_queue`,
-      `test_tag1e_scene`; existing cursor tests unchanged.
-      Remaining blockers: (a) **behaviour kind 21** is still inert — it must
-      post to script 559 with the stored step, but Ghidra Q7 is open
-      (`store_bparams` subtracts 0x7531 for fn 91, which turns the stored
-      script handle 559 into a negative number; type 21 should very likely
-      store its two params raw like fn 90); (b) **what starts the res551
-      cycles** (candidates: the res16 global 0x14E6 registration, the tag 0x4E
-      scene-link in res32, or an event the EXE message pump posts).
+- [x] **Menu animation timeline trigger — found and wired 2026-12-04.**
+      The registration is tag 0x1D -> `DS:0x14E6`, operand stored **raw**
+      (`FUN_1008_c724` case 0x1d). res0 registers res16 as the **scene script
+      uid 0x8ADF**: the base is 0x8ACF (the mouse-over bridge's base), not
+      0x7531. The window proc runs it on WM_ACTIVATE / WM_WINDOWPOSCHANGING
+      (`FUN_1008_f1c8` -> `FUN_1008_edbc`), and the engine now models a
+      focused window with `jg_scene_focus()` after `run_main`. Verified with
+      `JG_TRACE_SCRIPTS=1`: focus -> res16 -> res15 -> **timer 0** (tag 0x13,
+      10 s) -> res131 (a 28-byte script whose only record is tag 0x08 for
+      audio handle 532). So this timer is an *audio* cue; the scripted pose
+      timeline is not started by it. Full chain, kind-21 host-callback decode
+      (`FUN_1000_43be` staging at `ctx+0xA84` -> callback at `ctx+0x0C`) and
+      the remaining questions are in `findings/animation_timeline.md`.
+      The oracle is unchanged (94.2% exact at 100 ticks; the timer fires at
+      10 s, and its effect is audio). Tick-to-tick visual movement already
+      comes from the type-1/5 behaviour animation.
+- [ ] **Kind 21 host callback body (JUNGS01 `FUN_1000_43be`).** Staging and
+      dispatch are decoded; open: who installs the JUNGLE callback at
+      `ctx+0x0C`, and whether record word0 (the menu binds literal 559,
+      which is a *variable uid* < 0x159F) resolves through the uid table to a
+      scene script uid or is a handle to offset by 0x8ACF. Do not invent a
+      convention; res556's expression is recorded in the finding. The record
+      keeps its params raw (the constructor copies the pushed words), so
+      `store_bparams`' fn-91 0x7531 subtraction is wrong for type 21.
+- [ ] **What starts the res551(step) cycles** if not timer 0: candidates are
+      the remaining timer registrations (res142 arms a second timer with
+      5000/15000 args), the tag 0x4E scene-link in res32, or an event posted
+      by the EXE pump. The scheduler records (`res547/548/549/559`) emit tag
+      0x1E into the ported 40-record queue (`jg_runtime_post_event` /
+      `jg_runtime_event_dispatch`, shared with the mouse-over path).
 - [ ] Gate the harness as a corpus test once the animation phase is pinned
       (today `--min-coverage 0.93` / `--min-match 0.92` are the floors).
 - [ ] Keep the documented-divergence list current (mesh with `findings/`), so

@@ -68,6 +68,11 @@ bool         jg_scene_find_script(const jg_scene *s, uint32_t slot5_off,
    retval may be NULL. */
 jg_status    jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e);
 
+/* Model the original's WM_ACTIVATE focus gain (JUNGLE.EXE 1008:edbc): run
+   the script registered by the scene's tag-0x1D record. The menu's idle
+   animation begins here; call once after jg_scene_run_main. */
+void         jg_scene_focus(jg_scene *s);
+
 /* Render every visible sprite object into an indexed frame buffer of w x h
    (row pitch = `pitch`). Transparent pixels (index 0) are left untouched.
    Returns the number of sprites drawn. Positions are the v1 defaults

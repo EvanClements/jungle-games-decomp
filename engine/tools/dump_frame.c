@@ -184,6 +184,7 @@ int main(int argc, char **argv) {
         jg_scene_close(s);
         return 1;
     }
+    jg_scene_focus(s);   /* WM_ACTIVATE: starts the registered idle script */
 
     if (!no_viewport) jg_scene_set_viewport(s, (int)w, (int)h);
 
