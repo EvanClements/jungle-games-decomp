@@ -1,0 +1,199 @@
+# The type-13 behaviour layer: records, wrappers and the kind-21 answer
+(2026-12-04, Ghidra 12.2 headless on copies of the analysed projects)
+
+This closes the question that `findings/menu_poses.md` left open ("which word
+does the kind-21 record park in slot 0?") and the note in `runtime.c` that the
+`DS:0x0BCE` size table "could not be recovered". Every address is
+`segment:offset`; JUNGS01 unless marked JUNGLE.
+
+## 1. The size table is initialised by `FUN_1000_4554` (JUNGS01 `1000:4554`)
+
+The table the walker uses at `DS:0x0BCE` is zero in the file image and filled
+at start-up:
+
+| kind | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| size | 10 | 14 | 2 | 2 | 30 | 8 | 10 | 2 | 22 | 8 | 6 | 8 | 4 | 4 | 8 | 6 | 4 | 4 | 2 | 4\* | 14 | 12 |
+
+These match `tools/parse7l.py`'s `TYPE13_SIZES` exactly (the 7L walker was
+right), with one clarification: **kind 20 (0x14) is variable-length** — the
+word at +2 is the total record size, and both the walker and `43be` treat it
+specially, so the table's "4" is only a fallback. Value 14 at kind 21 is why
+`FUN_1000_43be` stages 7 words of a kind-21 behaviour record.
+
+## 2. `FUN_1000_4164` — the record walker
+
+```c
+walk(obj):
+  if (obj->cursor == 0) p = obj->base;            /* first call */
+  else { p = obj->cursor;
+         if (*p != 0x14) goto advance;
+         p += p[1]; }                             /* skip a wrapper by size */
+  loop:
+  if (obj->end <= p) return NULL;                 /* end of block */
+  while (*p == 6) {                               /* repeat record */
+      if (obj->flag5A || p[1] == 1) { p[1] = p[2]; goto advance; }
+      if (p[1]) p[1]--;                           /* decrement counter */
+      p = obj->base + p[3];                       /* jump back (word +6) */
+  }
+  advance:
+  if (*p == 0x14) p += p[2];                      /* dead path, see below */
+  else            p += table[*p];
+  goto loop;
+```
+
+So **kind 6 is a loop record** `{6, count, reload, back_offset}` and a *kind 20
+record is skipped by its size word when it is the current record*.
+
+## 3. Kind 0x14 (20) is a wrapper whose payload is a command stream
+
+* `FUN_1000_45b2` (the enter dispatcher) switches on kinds **1..0x10 only**
+  (`DEC AX; CMP AX,0xF; JBE`) — there is no case for 0x14, so a wrapper that
+  is current does nothing at bind time and stays current.
+* The per-frame dispatcher `FUN_1000_4b16` has
+  `case 0x14: r = FUN_1000_43be(record[1], obj)` — the record's **second word
+  is passed as the staging size**.
+* `FUN_1000_43be` copies `size` bytes from `obj+0x34` (the current record) into
+  `ctx+0xA84` and calls the host callback at `ctx+0x0C` with
+  `(staged_far_ptr, obj+0x3C)`.
+* The host callback is `FUN_1008_c59e` (**JUNGLE**), installed by
+  `FUN_1000_028c` via `S_035(ctx, seg=0x1008, off=0xc59e)`. It switches on the
+  staged record's first word:
+
+  | staged word0 | action |
+  |---|---|
+  | 0x12 | `FUN_1008_e6e6(word1)` — re-run type-15 frame list entries |
+  | 0x13 | `POSTMESSAGE(..., 0x4C8)` |
+  | 0x14 | `FUN_1008_c724(NULL, staged+4)` — **run the payload as a command stream** |
+  | 0x15 | `FUN_1008_c4a6(staged, obj+0x3C)` — the kind-21 script callback (§4) |
+
+* After the callback `FUN_1000_43be` re-enters `FUN_1000_45b2`, which advances
+  past the wrapper through the walker (skip by size).
+
+So a 0x14 record = "execute these command records", length-prefixed. Shipped
+example, JUNGMAIN `res588` (the behaviour bound when the menu re-points object
+`0x8D12` at `res1004`):
+
+```
++0000  14 00 0a 00 | 01 00 db 8a 00 00     ; tag 0x01 call uid 0x8ADB (=res12)
++000a  14 00 0c 00 | 05 00 12 8d 1c 8d 00 00 ; tag 0x05 bind res589 to obj 0x8D12
+```
+
+## 4. Kind-21: what is parked in slot 0 — answered
+
+The chain (decompiled end to end):
+
+```
+builtin 91 (JUNGLE 1008:0fbc) steps
+  -> 52c6 allocate {type, ...}  (APPEND via 5d06 when a block exists)
+  -> 57d6 case 0x15 -> 592e fill
+        *  beh[+0] = 0x15
+        *  beh[+2] = resolve(word1) - 0x7531      ; script uid
+        *  beh[+4] = argc - 3                     ; parameter count
+        *  beh[+6+2k] = resolve(param_k) - 0x7531 ; every parameter, as a uid
+  -> per frame 4b16 case 0x15
+  -> 43be(size = table[0x15] = 14, obj)  copies 14 bytes of the record
+  -> c59e: staged[0] == 0x15 -> c4a6
+  -> c4a6 builds the c63e argument block
+        { uid = staged[1], frame = 0, argc = staged[2], args = staged[3..] }
+  -> c63e (the *tag-0x01* handler)
+        for k: slot_k = (arg_k < 0x159F) ? var_read(arg_k) : arg_k + 0x7531
+        FUN_1008_cfe2(resolve(uid))
+```
+
+**Answer: slot 0 receives the parameter's *value*.** The constructor encodes
+every parameter as a *uid* (`value - 0x7531`, i.e. `0x8ACF + handle`), and
+`c63e` decodes it with the standard resolver, so `res556(581)` → staged
+`0x8D14` → slot 0 = **581** (the step id), not a handle and not the object's
+behaviour resource. The engine's raw-value model is therefore numerically
+right; what it was missing was the *rest of the machine* (§3, §5, §6).
+
+## 5. A behaviour block is a queue: append vs replace
+
+* `FUN_1000_52c6` allocates a block for a *new* behaviour array when
+  `obj+0x32 == 0`. Otherwise it calls `FUN_1000_5d06`, which **reallocates,
+  keeps the existing records and appends the new one**, advancing the end
+  pointer `obj+0x36`.
+* `S_039` (tag 0x05's binder) **replaces**: `S_010` unbinds, `LOCALALLOC`,
+  copy, `obj+0x32/0x36` reset, `45b2` runs the first record.
+
+So builtin 90/91 appends (the pose records stay; the kind-21 record ends up
+after them and fires every frame once the walker reaches it), while tag 0x05
+starts a fresh array. The engine models the two bindings as parallel fields;
+it must tick the behaviour data even when `behavior == 21`, which is what the
+2026-12-04 change does.
+
+## 6. Tag 0x18 field order (`FUN_1008_e7a6`, JUNGLE)
+
+`{tag, u16 word1, u16 word2, u16 word3, u16 word4, u8 flag5, u8 flag6}`
+(12 bytes):
+
+1. `word1` and `word2` must both pass the type-15 gate (`FUN_1008_62cc`);
+   `word1`'s descriptor `+4` (the instantiated object) must be non-zero;
+2. `FUN_1008_e0ca(flag5, word2, word1)` — state transfer from `word1`'s object
+   to `word2`'s object;
+3. if `flag5` and `word1`'s descriptor `+4` survived, `FUN_1008_64b8(0xF,
+   word1)` frees `word1`'s object;
+4. `FUN_1008_a312(flag6, word3, word2)` — bind the behaviour `word3` to the
+   object `word2` (a312's third argument is the object);
+5. `word4` = an optional script run through `FUN_1008_cfe2`.
+
+So **word1 (+2) = new type-15, word2 (+4) = object**. `res557`'s record
+`18 00 fe 13 12 8d ff 13 00 00 01 00` is therefore
+new = v13FE (res1004), object = 0x8D12, behaviour = v13FF.
+
+The engine still maps word1 = object (opposite). With the decompiled order the
+menu oracle *regresses* by 2004 px at tick 0, because step 2 (e0ca) and the
+`v0022` phase selector (§7) are not modelled; the correct order is deferred
+with a dated comment in `runtime.c`.
+
+## 7. `v0022` is the phase selector — the remaining blocker for the menu pose
+
+Two dispatchers read the static-slot variable `v0022` (uid 0x22):
+
+* `res543` (`JUNGMAIN`, the screen script): `v0022 == 1549` → tag 0x19 on
+  object 0x90DB; `v0022 == 1536` → tag 0x19 on 0x90CE; otherwise tag 0x19 on
+  **0x8D12 (res579), 0x8FA4 and 0x9076 (res1447)**.
+* `res578` (`switch` on 0x22): values 1403/1404/1405/1406 → create two menu
+  objects and bind behaviours (`tag 0x05 {0x9076, 0x9077}` = res1447 +
+  behaviour 1448, `v0023 = 1448`); 0 → `res1000` (which creates res1049 and
+  res1004 only when `v0026 == 0`); default → `res556(v0022)`.
+
+`v0022` is a *behaviour/step id* in the same namespace as `v0023`/`v0024`, and
+nothing in the shipped streams writes it (`&v0022`, tag 0x48, tag 0x22 all
+absent). It is therefore set by the host (screen/mode selection) and is the
+reason the engine's boot state is `v0022 == 0` → `res1000` runs → res1004's
+object exists → tag 0x20's gate passes → `res1002` runs → `v0024 = 588`,
+which is not the state the oracle frame was captured in.
+
+The original's menu state is one of 1403..1406: object `res1447` exists, bound
+to behaviour `res1448`, and `tag 0x19` (JUNGLE `FUN_1008_899e`: "if the uid
+names an instantiated type-15, `S_004(object, word2)`") is applied to it.
+
+## 8. Pumbaa's real identity (oracle recapture, 2026-12-04)
+
+The live Win 3.1 oracle was still running the menu, so a fresh 640x480 VESA
+frame was captured (`/tmp/winbox/jungle/JUNGMAIN_menu.{png,raw.bin}`; the
+Windows cursor paints 73 white pixels, masked in
+`JUNGMAIN_menu_nocursor.raw.bin`, md5 `5c7495f4b20eac7b2b120ebb18af9780`).
+`tools/pose_match.py` with `--box 439,326,487,369`:
+
+| pose | score |
+|---|---|
+| **res579 frame 113** = sprite 693 (41x43, hot(147,108)) at box (446,326)-(487,369) | 96.7% |
+| res579 frame 116 = sprite 696 (11x19) at (439,330)-(450,349) | 92.0% |
+| res579 frame 107 = sprite 687 (49x43) at (438,326)-(487,369) | 90.1% |
+
+A composite of res579's frames is the warthog. `res1447` is the 8-entry bank
+`{0x9077, 0x9078, 0x9079, 0x8D85, 0x8D86, 0x8D87, 0x8D84, 0x8D81}` — three
+behaviours (1448/1449/1450) and five sprites (694,695,696,693,690), and
+`res1448` is four `kind 2` records over frames {0,3}/{1,3}/{2,3}/{1,3}
+followed by a kind-6 loop and two wrappers (tag 0x19 on 0x9049; tag 0x05
+binding behaviour 1449). `res559`/`res564` later re-point res1447's object at
+`res579` with behaviour `res1450` (`18 00 12 8d 76 90 79 90`).
+
+So the menu's Pumbaa is **object res1447 ← bank res579 ← behaviour
+1448/1450**, not "res1004 frame 12" (that was the *previous* capture's
+top-scoring match and belongs to a different animation phase). Engine state
+against this reference: 285,351 / 300,960 exact = 94.8 % at tick 0 and
+95.3 % at tick 22, 100.1 % coverage — the numbers now used by `oracle_menu`.

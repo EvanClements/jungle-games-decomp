@@ -159,9 +159,11 @@ typedef struct {
     void (*call_script)(void *ctx, uint16_t fn, const int32_t *args,
                         uint16_t argc);
 
-    /* Resolve frame `frame` of the type-15 object bound to `handle` to a
-       type-1 sprite resource index (JUNGS01's frame bank at obj+0x30). Kind 2
-       builds its part list with this; false when the frame does not exist.
+    /* Resolve frame `frame` of the type-15 bank `res` (the object's current
+       type-15 resource, jg_object.res1 -- tag 0x18 can re-point an object away
+       from the resource its handle names) to a type-1 sprite resource index
+       (JUNGS01's frame bank at obj+0x30). Kind 2 builds its part list with
+       this; false when the frame does not exist.
        May be NULL (then kind 2 aborts and advances, as the original does on a
        bad index). */
     bool (*frame_sprite)(void *ctx, uint16_t handle, uint16_t frame,
@@ -295,6 +297,15 @@ size_t            jg_runtime_poll_timers(jg_runtime *rt, uint32_t now,
    nothing. */
 void              jg_runtime_set_paused(jg_runtime *rt, bool paused);
 bool              jg_runtime_paused(const jg_runtime *rt);
+
+/* Tag 0x20 (FUN_1008_c724 case 0x20): "if the resource named by word1 is
+   ready, run script word2". The implementation is decompile-verified but
+   default-OFF: the shipped JUNGMAIN menu only reaches it in a state the engine
+   cannot reproduce yet, because the v0022 phase selector decides whether
+   res1000 instantiated res1004's object at all (see the record's comment in
+   runtime.c and findings/menu_poses.md). Enable once v0022 is modelled. */
+void              jg_runtime_enable_tag20(jg_runtime *rt, bool on);
+bool              jg_runtime_tag20_enabled(const jg_runtime *rt);
 
 /* RT_035 equivalent: resolve uid to its type-15 behavior object and arm both
    object timers -- S_041(interval_b) then S_036(interval_a) -- at `now_ms`.

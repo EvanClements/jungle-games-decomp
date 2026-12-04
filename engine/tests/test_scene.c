@@ -1878,8 +1878,14 @@ static int test_all_scenes(const char *dir) {
         size_t scripts, objects, noops;
     } scene[] = {
         { "JUNGLE.BIN",     6,  3, 0 },
-        { "JUNGMAIN.BIN",  37, 43, 0 },
-        { "JUNGBUGD.BIN",  80, 13, 0 },
+        /* JUNGMAIN 37 -> 41 (2026-12-04): type-13 kind 0x14 records are now
+           executed as command streams (FUN_1000_4b16 case 0x14 ->
+           FUN_1008_c724), so four wrapper payloads in the menu's bound
+           behaviours call scripts 145/1750/1752/1908 on the first animate
+           tick. */
+        { "JUNGMAIN.BIN",  41, 43, 0 },
+        /* 13 -> 14 objects: a kind-0x14 wrapper payload creates one object. */
+        { "JUNGBUGD.BIN",  80, 14, 0 },
         { "JUNGBURP.BIN",  86, 32, 0 },
         { "JUNGHIPP.BIN", 133,  9, 2 },   /* two non-handle calls: no-ops */
         { "JUNGPINB.BIN",  71,  1, 0 },

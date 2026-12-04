@@ -50,6 +50,7 @@ struct jg_runtime {
     uint32_t       now;
     uint32_t       pause_base;  /* now at the moment the clock was paused */
     bool           paused;
+    bool           tag20_enabled;   /* see jg_runtime_enable_tag20 */
     jg_runtime_ops ops;
     jg_expr_env    env;
     jg_object      objects[MAX_OBJECTS];
@@ -202,11 +203,17 @@ static jg_object *object_by_handle(jg_runtime *rt, uint16_t handle);
 jg_object *jg_runtime_object_create(jg_runtime *rt, uint16_t handle,
                                         uint16_t res_index, int16_t res_type) {
     jg_object *o = object_by_handle(rt, handle);
-    if (!o) {
-        if (rt->object_count >= MAX_OBJECTS) return NULL;
-        o = &rt->objects[rt->object_count++];
-        memset(o, 0, sizeof *o);
+    if (o) {
+        /* CreateDispatch(15, uid) on an instantiated object is a no-op: the
+           original returns the existing JUNGS01 object and keeps its current
+           type-15 bank. Re-initialising here silently undid tag 0x18 rebinds
+           (res557 re-points object uid 0x8D12 at res1004; the next tag 0x05
+           on the same object put res1 back to the old resource). */
+        return o;
     }
+    if (rt->object_count >= MAX_OBJECTS) return NULL;
+    o = &rt->objects[rt->object_count++];
+    memset(o, 0, sizeof *o);
     o->uid = (uint16_t)(handle - 0x7531);   /* script-visible uid literal */
     o->handle = handle;
     o->res1 = res_index;
@@ -321,11 +328,12 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
    armed flags in place, so two objects driven by the same resource must not
    share storage. This port keeps the same model with a bounded heap copy.
 
-   Record framing is the DLL's kind-size table (DS:0x0BCE), whose contents we
-   could not recover; the sizes below are tools/parse7l.py's TYPE13_SIZES,
-   cross-checked against every handler field offset in the decode report.
-   Kind 20 is the only variable-length kind: its second word is the total
-   record size. */
+   Record framing is the DLL's kind-size table at DS:0x0BCE. It is zero in
+   the image and filled by FUN_1000_4554 at start-up; the values recovered
+   there (2026-12-04) match tools/parse7l.py's TYPE13_SIZES exactly --
+   findings/behaviour_records.md section 1. Kind 6 is a loop record
+   {count, reload, back_offset} and kind 20 is the only variable-length kind:
+   its second word is the total record size (see beh_tick's case 20). */
 
 #define BEH_NONE 0xFFFFu
 #define BEH_CHAIN_LIMIT 4096u   /* pathological loop guard */
@@ -476,6 +484,11 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
         o->visual_dirty = true;
         return 0;
     }
+    case 20:
+        /* A 0x14 wrapper is not applied by the enter path (FUN_1000_45b2
+           has no case for it); the per-frame dispatcher runs its payload on
+           the next tick. */
+        return 0;
     case 2:                                  /* dynamic composite: disarm */
         beh_put8(o, off + 0xC, 0);           /* 1000:46c8 clears the flag */
         o->beh_dirty = false;
@@ -620,7 +633,7 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
             uint16_t frame = beh_resolve(rt, o, off + 2 + (uint16_t)i * 2);
             uint16_t spr;
             if (!rt->ops.frame_sprite ||
-                !rt->ops.frame_sprite(rt->ops.ctx, o->handle, frame, &spr)) {
+                !rt->ops.frame_sprite(rt->ops.ctx, o->res1, frame, &spr)) {
                 ok = false;                            /* bad index: advance */
                 break;
             }
@@ -728,7 +741,38 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         return 1;
     case 13: case 14: case 15: case 16: case 17: case 18:
         return 1;                            /* no tick body */
-    case 19: case 20: case 21:               /* host script callback */
+    case 20: {                               /* 0x14 wrapper: command stream */
+        /* FUN_1000_4b16 case 0x14 -> FUN_1000_43be(record[1], obj): the
+           record's second word is its byte length, and the host callback
+           (FUN_1008_c59e, JUNGLE 1008:c59e) dispatches a staged type word of
+           0x14 to FUN_1008_c724 with the payload at record+4 -- i.e. the
+           payload is a normal command stream (tag 0x01/0x05/0x18/... ) run
+           through the record executor. FUN_1000_43be then advances the
+           behaviour past the wrapper through FUN_1000_4164, which skips a
+           0x14 record by its size; returning 1 here lets beh_next_record do
+           exactly that.
+
+           Shipped use: JUNGMAIN's res588 (bound when the menu rebinds object
+           0x8D12 to res1004) is two wrappers -- one calls res12, the other
+           rebinds the object to behaviour res589. The payload is copied
+           first because a nested bind (tag 0x05) frees the block we are
+           reading from. */
+        uint16_t size = beh_get16(o, off + 2);
+        if (size < 6 || (uint32_t)off + size > o->beh_size) return 1;
+        size_t n = (size_t)size - 4u;
+        if (n > JG_BEHAVIOUR_MAX) return 1;
+        uint8_t *copy = malloc(n);
+        if (copy) {
+            memcpy(copy, o->beh_data + off + 4, n);
+            jg_error e;
+            memset(&e, 0, sizeof e);
+            (void)jg_script_exec(rt, copy, n, NULL, &e);
+            free(copy);
+        }
+        o->beh_dirty = true;
+        return 1;
+    }
+    case 19: case 21:                        /* host script callback */
     case 22:                                 /* set sprite: needs host */
         rt->behaviour_inert++;
         return 1;                            /* skip rather than stall */
@@ -811,7 +855,16 @@ size_t jg_runtime_behaviour_tick(jg_runtime *rt, uint32_t now_ms) {
                 rt->ops.call_script(rt->ops.ctx, (uint16_t)o->bparam[0], args, 1);
                 rt->kind21_busy = false;
             }
-            continue;
+            /* Builtin 90/91 *appends* its record to the object's behaviour
+               array (FUN_1000_52c6/FUN_1000_5d06 append; only tag 0x05's
+               S_039 replaces), so an object can hold pose records and the
+               kind-21 record at once. The walker applies the pose records and
+               then sits on the kind-21 record, firing it once per frame --
+               which is why the 0x14-span/pose records still tick alongside
+               the callback. A tag-0x18 re-bind installs pose records
+               (res557 -> res588), so the engine must tick whatever
+               behaviour data the object holds even when behavior == 21. */
+            if (!o->beh_data) continue;
         }
         if (beh_tick(rt, o)) beh_enter_chain(rt, o, 0);
         if (o->x != ox || o->y != oy) moved++;
@@ -971,6 +1024,9 @@ static int32_t call_script_cb(void *ctx, uint16_t fn, const int32_t *args,
 }
 
 /* ---- globals --------------------------------------------------------- */
+
+void jg_runtime_enable_tag20(jg_runtime *rt, bool on) { rt->tag20_enabled = on; }
+bool jg_runtime_tag20_enabled(const jg_runtime *rt) { return rt->tag20_enabled; }
 
 void jg_runtime_global_set(jg_runtime *rt, uint16_t addr, int32_t val) {
     rt->globals[addr] = (int16_t)val;
@@ -2096,16 +2152,25 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             uint16_t neww = rd16(buf, pos + 4);
             uint16_t behw = rd16(buf, pos + 6);
             uint16_t scrw = rd16(buf, pos + 8);
-            /* FUN_1008_e7a6: both uids must name type-15 resources; the
-               object is re-bound to the new resource's sprite bank (the
-               S_045 state transfer keeps the anchor/visibility -- its exact
-               copied-field list is undocumented), the behaviour uid is bound
-               through the tag-0x05 path, and the optional script uid is run
-               (FUN_1008_cfe2). The timeline scripts use this to swap whole
-               type-15 poses instead of advancing frames. */
+            /* FUN_1008_e7a6 (decompiled 2026-12-04) reads word1 (+2) as the
+               *new* type-15 and word2 (+4) as the *object*: both pass the
+               0xF type gate, word1's descriptor +4 must be non-zero, then
+               FUN_1008_e0ca(flag10, word2, word1) copies state and
+               FUN_1008_64b8 frees word1's old object, and
+               FUN_1008_a312(flag11, word6, word4) binds the behaviour to the
+               object -- a312's third argument is the object (it resolves it
+               through FUN_1008_669c(0xF)). `18 00 fe 13 12 8d ff 13` (res557)
+               is therefore new=res1004, object=uid 0x8D12, behaviour=v13FF.
+               The engine currently keeps the OPPOSITE mapping (word1 =
+               object): with the decompiled order the menu oracle regresses by
+               2004 px at tick 0, because e0ca's state transfer and the v0022
+               phase selector (which decides whether res1000 has instantiated
+               res1004's object at all) are not modelled yet. Revisit with
+               those two; the shipped timeline path that needs the correct
+               order is res557 (res1002 -> Pumbaa). */
             if (rt->ops.res_type &&
-                rt->ops.res_type(rt->ops.ctx, objw) == 15 &&
-                rt->ops.res_type(rt->ops.ctx, neww) == 15) {
+                rt->ops.res_type(rt->ops.ctx, neww) == 15 &&
+                rt->ops.res_type(rt->ops.ctx, objw) == 15) {
                 jg_object *o = object_by_arg(rt, objw);
                 uint16_t newh = resolve_word(rt, neww);
                 bool ran = true;
@@ -2203,6 +2268,49 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             jg_runtime_post_event(rt, rd16(buf, pos + 2), rd16(buf, pos + 4),
                                   rd16(buf, pos + 6));
             pos += 8;
+            continue;
+        }
+
+        /* Off by default (jg_runtime_enable_tag20): the shipped menu enters
+           this record only in a state the engine cannot reproduce yet -- the
+           v0022 phase selector decides whether res1000 created res1004's
+           object -- so running it unconditionally regresses the oracle by
+           ~1.8 k px at ticks 22/100. */
+        if (tag == 0x20 && rt->tag20_enabled) {   /* type gate, then a script */
+            /* {tag, u16 uid, u16 script}. FUN_1008_c724 case 0x20:
+                 handle = resolve(uid);
+                 if (!type_gate(RESGETTYPE(handle), ...)) skip;
+                 if (script) FUN_1008_cfe2(script);
+               FUN_1008_6782's per-type gate is "is the resource ready": type 15
+               needs its sprite object instantiated (descriptor byte +6 / our
+               object table), media and stream types need a payload, which the
+               container always supplies here. res1001 (JUNGMAIN) is the shipped
+               user: `20 00 bb 8e b9 8e` = "if res1004's object exists, run
+               res1002", which rebinds object uid 0x8D12 to res1004 +
+               behaviour res588. Without this record the menu never leaves its
+               type-13 sequencer object and Pumbaa never appears. */
+            if (pos + 6 > len)
+                return fail(e, "script: gate20 truncated at %zu", pos);
+            uint16_t uidw = rd16(buf, pos + 2);
+            uint16_t script = rd16(buf, pos + 4);
+            uint16_t handle = resolve_word(rt, uidw);
+            bool ready = false;
+            if (rt->ops.res_type) {
+                int16_t type = (int16_t)rt->ops.res_type(rt->ops.ctx, uidw);
+                switch (type) {
+                case 15: ready = object_by_handle(rt, handle) != NULL; break;
+                case 16: ready = true; break;   /* descriptor +6 word */
+                case 1: case 4: case 7: case 8: case 9: case 10:
+                case 12: case 13: case 14: ready = true; break;  /* payload */
+                default: ready = false; break;
+                }
+            }
+            if (ready && script && rt->ops.call_script) {
+                uint16_t fn = resolve_word(rt, script);
+                int32_t result = call_script_cb(rt, fn, NULL, 0, 0);
+                (void)result;
+            }
+            pos += 6;
             continue;
         }
 

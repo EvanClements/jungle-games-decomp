@@ -686,6 +686,135 @@ static int test_behaviour_delay_then_move(void) {
     return 0;
 }
 
+/* Type-13 kind 0x14 (20) is a wrapper: its second word is the record's byte
+   length and the bytes after it are a *command stream*, run through the
+   record executor by FUN_1000_43be -> FUN_1008_c59e type 0x14 ->
+   FUN_1008_c724. The enter path (FUN_1000_45b2) has no case for it, so the
+   payload runs on the next animate tick, and FUN_1000_4164 then advances by
+   the wrapper's size.
+
+   Shipped shape: res588 = `14 00 0a 00 01 00 db 8a 00 00` (call script uid
+   0x8ADB = handle 12) followed by a second wrapper. */
+static uint16_t g_calls[8];
+static size_t g_call_n;
+static void record_script_calls(void *ctx, uint16_t fn, const int32_t *args,
+                                uint16_t argc) {
+    (void)ctx; (void)args; (void)argc;
+    if (g_call_n < 8) g_calls[g_call_n++] = fn;
+}
+
+static int test_type13_wrapper(void) {
+    /* wrapper 1: payload = tag 0x01 {uid 0x8AD6 (= handle 7), frame 0, argc 0} */
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 20); put16(&blk, 10);
+    tag(&blk, 0x01); put16(&blk, 0x8AD6); put8(&blk, 0); put8(&blk, 0);
+    /* wrapper 2: payload = tag 0x05 bind behaviour uid 0x8B17 to object uid
+       0x8B16 -- the second shipped wrapper's shape, but with a move record
+       after it so the chain can be observed. */
+    tag(&blk, 20); put16(&blk, 10);
+    tag(&blk, 0x01); put16(&blk, 0x8AD7); put8(&blk, 0); put8(&blk, 0);
+    tag(&blk, 12); put16(&blk, 0x21); put16(&blk, 0x22); put16(&blk, 0);
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.call_script = record_script_calls;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x21, 100);
+    jg_runtime_var_set(rt, 0x22, 200);
+    g_call_n = 0;
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_object_count(rt) == 1);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_data != NULL);
+    CHECK(o[0].beh_kind == 20);              /* the wrapper is current */
+    CHECK(g_call_n == 0);                    /* not run at bind time */
+
+    CHECK(jg_runtime_behaviour_tick(rt, 16) == 0);
+    CHECK(g_call_n == 1 && g_calls[0] == 7); /* first payload: handle 7 */
+    CHECK(o[0].beh_kind == 20);              /* now the second wrapper */
+    CHECK(o[0].beh_cursor == 11);              /* record 2 at +10 */
+
+    CHECK(jg_runtime_behaviour_tick(rt, 32) == 1);
+    CHECK(g_call_n == 2 && g_calls[1] == 8); /* second payload: handle 8 */
+    CHECK(o[0].x == 100 && o[0].y == 200);   /* chained onto the move */
+
+    /* The wrapper's lengths are honoured by the walker: the move record ends
+       exactly at blk.n, so the block is consumed and S_010 unbinds. */
+    CHECK(o[0].beh_data == NULL);
+    CHECK(jg_runtime_behaviour_bound(rt) == 0);
+    CHECK(jg_runtime_behaviour_inert(rt) == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* CreateDispatch(15, uid) on an existing object is a no-op in the original
+   (FUN_1008_669c -> 5e9a returns the instantiated object). It must not
+   re-point the object's type-15 bank: tag 0x18 re-binds object 0x8D12 to
+   res1004, and the following tag 0x05 on the same object used to undo it. */
+static int test_create_keeps_bank(void) {
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+
+    jg_object *o = jg_runtime_object_create(rt, 0x243, 0x243, 15);
+    CHECK(o != NULL && o->res1 == 0x243);
+    o->res1 = 1004;                          /* the tag-0x18 re-bind */
+    jg_object *again = jg_runtime_object_create(rt, 0x243, 0x243, 15);
+    CHECK(again == o);
+    CHECK(again->res1 == 1004);              /* bank survives */
+    CHECK(jg_runtime_object_count(rt) == 1);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Tag 0x20 (c724 case 0x20): {tag, uid, script}. The script runs only when
+   the resource the uid names is ready -- for type 15 that means its sprite
+   object exists (FUN_1008_6782's descriptor +4 gate). Default off; enabled
+   through jg_runtime_enable_tag20. */
+static int test_tag20_gate(void) {
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.call_script = record_script_calls;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    CHECK(jg_runtime_tag20_enabled(rt) == false);
+    g_call_n = 0;
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x20); put16(&b, 0x8EBB); put16(&b, 0x8EB9);   /* res1004 -> 1002 */
+    end(&b);
+    jg_error e;
+    /* Disabled: the record is a side effect and runs nothing. */
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(g_call_n == 0);
+
+    jg_runtime_enable_tag20(rt, true);
+    CHECK(jg_runtime_tag20_enabled(rt) == true);
+    /* Enabled but the target object does not exist -> gate fails. */
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(g_call_n == 0);
+
+    /* Create the type-15 object the uid names: resolve(0x8EBB) = 1004. */
+    CHECK(jg_runtime_object_create(rt, 1004, 1004, 15) != NULL);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(g_call_n == 1 && g_calls[0] == 1002);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Type-13 kind 2 = dynamic composite: the record names up to 4 frames of the
    object's own type-15 frame bank, 0xFFFF entries are skipped, the part set is
    replaced when it changes, and the record advances once evaluated (return 1
@@ -2851,6 +2980,9 @@ int main(void) {
     if (test_behaviour_timed_curve()) return 1;
     if (test_behaviour_unknown_inert()) return 1;
     if (test_behaviour_kind2_parts()) return 1;
+    if (test_type13_wrapper()) return 1;
+    if (test_create_keeps_bank()) return 1;
+    if (test_tag20_gate()) return 1;
     if (test_behaviour_large_steps()) return 1;
     if (test_behaviour_interval_kind14()) return 1;
     if (test_behaviour_kind7_tail()) return 1;
