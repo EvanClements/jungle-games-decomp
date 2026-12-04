@@ -650,10 +650,16 @@ at the output stage. Decode side is done and byte-exact.
       type 21 (fn 559) → res559 switch → tag-0x18 pose swaps). Blocker:
       `JG_TRACE_SCRIPTS=1` over 1200 ticks shows 26 script calls, all from
       `run_main` and none from the tick loop — the trigger scripts
-      (res15/16/12/142…) are never reached, so no timer is armed. Next: find
-      the post-load step the EXE message pump performs (candidates: the tag
-      0x4E scene-link in res32, the tag 0x1F/res13/17 chains, or an event
-      that the engine never posts), then wire behaviour 21's host callback.
+      (res15/16/12/142…) are never reached, so no timer is armed.
+      **The timeline is event-driven:** the scheduler records (`res547/548/
+      549/559`) emit **tag 0x1E**, which the executor routes to
+      `FUN_1008_ea92` — the event poster (type, object, value) used by the
+      mouse-over path — and the engine's effect hook ignores it. Next: wire
+      tag 0x1E into a script event queue, drain it in the per-frame pass, and
+      wire behaviour 21's host callback (`ctx+0x0C` -> run the stored script
+      with the stored argument); then find what starts the res551 cycles
+      (candidates: the res16 global 0x14E6 registration, the tag 0x4E
+      scene-link in res32, or the EXE message pump).
 - [ ] Gate the harness as a corpus test once the animation phase is pinned
       (today `--min-coverage 0.93` / `--min-match 0.92` are the floors).
 - [ ] Keep the documented-divergence list current (mesh with `findings/`), so

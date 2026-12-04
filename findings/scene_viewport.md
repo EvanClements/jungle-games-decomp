@@ -179,6 +179,11 @@ the script records and the decompiled handlers:
   (`0x18 12 8d <type15> <behaviour> <script>`), e.g. swapping obj `0x8D12`
   between res579 and Pumbaa, or obj `0x8EBB` back to res579. So the characters
   are not frame animations at all: the timeline swaps whole type-15 resources.
+- **Events.** The scheduler records also emit **tag 0x1E**, which the
+  executor routes to `FUN_1008_ea92` — the same event poster the mouse-over
+  path uses — with `(resolve(+4), resolve(+6), resolve(+2) - 0x7531)`. The
+  engine's effect hook ignores 0x1E, so these cross-script events are lost;
+  wiring them into a script event queue is the missing plumbing.
 - **Tag 0x18** (`1008:e7a6`) is now ported in the runtime: both uids must be
   type 15, the object is re-bound to the new resource (anchor/visibility
   kept — the S_045 copied-field list is undocumented), the behaviour uid is
