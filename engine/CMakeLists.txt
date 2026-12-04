@@ -19,6 +19,7 @@ add_library(jungle STATIC
   src/res/blit.c
   src/res/palette.c
   src/res/audio.c
+  src/res/mixer.c
   src/res/container.c
   src/res/sprite.c
   src/res/res.c

@@ -33,6 +33,11 @@ void     plat_quit(void);
 /* --- audio playback (22050 Hz mono 16-bit) --------------------------- */
 bool     plat_audio_init(void);
 void     plat_audio_play(const int16_t *pcm, size_t bytes);
+
+/* Bytes queued in the sink but not played yet. The caller paces the scene's
+   mixer by this backlog, so the sink itself never produces audio. */
+size_t   plat_audio_queued(void);
+
 void     plat_audio_quit(void);
 
 #endif

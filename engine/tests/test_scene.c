@@ -439,18 +439,29 @@ static int test_render_pixels(const char *dir) {
     return 0;
 }
 
-static int audio_plays = 0;
-static void audio_cb(void *ctx, const int16_t *pcm, size_t bytes) {
-    (void)ctx; (void)pcm; (void)bytes;
-    audio_plays++;
-}
-
 static void put16(uint8_t *p, size_t *n, uint16_t v) {
     p[(*n)++] = v & 0xFF; p[(*n)++] = v >> 8;
 }
 
 static uint16_t rd16(const uint8_t *p) {
     return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+/* Run a one-statement stream `fn(1, arg)` -- the shape shipped scripts use for
+   builtin 112 (A_025). */
+static int run_builtin(jg_scene *s, uint16_t fn, int16_t arg) {
+    jg_error e;
+    uint8_t b[64]; size_t n = 0;
+    size_t stmt = n;
+    put16(b, &n, 0x4C); put16(b, &n, 0);
+    b[n++] = 0x01; put16(b, &n, fn);
+    b[n++] = 0x01; put16(b, &n, (uint16_t)arg);
+    b[n++] = 0x0C; put16(b, &n, 0); put16(b, &n, 1);
+    b[n++] = 0x00;
+    b[stmt + 2] = (uint8_t)((n - stmt) & 0xFF);
+    b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
+    put16(b, &n, 0x2C);
+    return jg_script_exec(jg_scene_runtime(s), b, n, NULL, &e) == JG_OK ? 0 : 1;
 }
 
 static int test_audio_play(const char *dir) {
@@ -460,11 +471,9 @@ static int test_audio_play(const char *dir) {
     jg_error e;
     jg_scene *s = jg_scene_open(path, &e);
     CHECK(s != NULL);
-    audio_plays = 0;
-    jg_scene_set_audio_play(s, audio_cb, NULL);
 
-    /* tag 0x08 -> active audio = resource 208 (handle 0x8b9f), then
-       builtin 112(1) -> play it. */
+    /* tag 0x08 -> A_029 selects resource 208 (handle 0x8b9f) and starts its
+       voice through the 0x4032 gate; builtin 112(1) then A_025-resumes it. */
     uint8_t b[256]; size_t n = 0;
     put16(b, &n, 0x08); put16(b, &n, 0x8b9f);
     for (int i = 0; i < 12; i++) put16(b, &n, 0);
@@ -478,8 +487,38 @@ static int test_audio_play(const char *dir) {
     b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
     put16(b, &n, 0x2C);
 
+    /* Nothing plays before the channel exists, and the scene's mixer yields
+       no data while idle. */
+    int16_t pcm[64];
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 0);
+
     CHECK(jg_script_exec(jg_scene_runtime(s), b, n, NULL, &e) == JG_OK);
-    CHECK(audio_plays == 1);
+
+    /* The selected channel is a real 16-bit stream: non-silent mixed PCM. */
+    memset(pcm, 0, sizeof pcm);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 64);
+    size_t nonz = 0;
+    for (size_t i = 0; i < 64; i++) if (pcm[i] != 0) nonz++;
+    CHECK(nonz > 0);
+
+    /* A_025's operand: 0 pauses (waveOutPause), 1 resumes (waveOutRestart). */
+    CHECK(run_builtin(s, 112, 0) == 0);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 0);
+    CHECK(run_builtin(s, 112, 1) == 0);
+    memset(pcm, 0, sizeof pcm);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 64);
+    nonz = 0;
+    for (size_t i = 0; i < 64; i++) if (pcm[i] != 0) nonz++;
+    CHECK(nonz > 0);
+
+    /* A rewrite of the channel with an unresolvable uid (A_029 null) drops it
+       and stops the voice. */
+    uint8_t clr[64]; size_t cn = 0;
+    put16(clr, &cn, 0x08); put16(clr, &cn, 0x1234);
+    for (int i = 0; i < 12; i++) put16(clr, &cn, 0);
+    put16(clr, &cn, 0x2C);
+    CHECK(jg_script_exec(jg_scene_runtime(s), clr, cn, NULL, &e) == JG_OK);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 0);
 
     jg_scene_close(s);
     return 0;

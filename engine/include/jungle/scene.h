@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "jungle/audio.h"
 #include "jungle/container.h"
 #include "jungle/error.h"
 #include "jungle/runtime.h"
@@ -15,11 +16,23 @@
 
 typedef struct jg_scene jg_scene;
 
-typedef void (*jg_audio_play_cb)(void *ctx, const int16_t *pcm, size_t bytes);
+/* Audio. A scene owns a jg_mixer: tag 0x08 (A_029) points the channel global
+   at one type-7 resource and takes the 0x4032 start path (which applies the
+   playback-priority gate), builtin 112 (A_025) pauses/resumes it through the
+   operand -- 1 = waveOutRestart, 0 = waveOutPause -- and the A_037/A_039/A_008
+   records stop it. The scene only produces PCM; the caller paces it against
+   the platform sink. */
 
-/* Set the sink for builtin 112 (A_025 play). The scene decodes the active
-   type-7 resource and hands 16-bit PCM to this callback. May be NULL. */
-void jg_scene_set_audio_play(jg_scene *s, jg_audio_play_cb cb, void *ctx);
+/* Mix up to `frames` frames of 22050 Hz mono 16-bit PCM from the scene's
+   mixer. Returns the frame count actually written (0 when nothing is
+   playing). */
+size_t       jg_scene_audio_mix(jg_scene *s, int16_t *dst, size_t frames);
+
+/* Stop/free the active channel's voice (A_012). */
+void         jg_scene_audio_stop(jg_scene *s);
+
+/* Rewind the active channel to byte 0 and zero its decoder state (chan+0x5C). */
+void         jg_scene_audio_rewind(jg_scene *s);
 
 jg_scene    *jg_scene_open(const char *path, jg_error *e);
 void         jg_scene_close(jg_scene *s);

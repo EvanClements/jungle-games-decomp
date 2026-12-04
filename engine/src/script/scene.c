@@ -19,7 +19,12 @@ struct jg_scene {
     jg_runtime     *runtime;
     size_t          script_calls;
     size_t          script_depth;   /* current script nesting (DS:0x1514) */
+    /* Audio: the channel global (A_029, tag 0x08) points at one type-7
+       resource, whose A_011 voice is open in the mixer; A_025 (builtin 112)
+       triggers it. `active_voice` is a jg_mixer handle, 0 when none is open. */
+    jg_mixer        mixer;
     int32_t         active_audio;   /* type-7 resource index, or -1 */
+    unsigned        active_voice;
     /* World->screen origin. The 7L world is centred: an object at anchor
        (0,0) draws at the centre of the playfield, and a full-screen backdrop
        (frame width W, hot spot 0) at anchor 0 lands exactly at screen (0,0).
@@ -42,8 +47,6 @@ struct jg_scene {
     uint8_t        *bd_px;
     jg_sprite_hdr   bd_hdr;
     size_t          bd_res;
-    jg_audio_play_cb play_cb;
-    void           *play_ctx;
 };
 
 static uint16_t rd16(const uint8_t *p) {
@@ -73,6 +76,56 @@ static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
     s->script_depth--;
 }
 
+/* A_011: construct the streaming voice for one type-7 resource. JUNGA01's
+   fcn.00002D16 turns the resource's 28-byte header into the channel fields the
+   mixer gates and decodes on (chan+0x72 priority, chan+0x7B gate override,
+   chan+0x7F coded, chan+0x80 the coded->decoded shift); jg_audio_source is
+   that constructor, and jg_mixer_open is A_011's channel allocation. The
+   priority gate belongs to the start path (JUNGA01 0x4032, reached through
+   A_029 / tag 0x08), i.e. jg_mixer_start. */
+static unsigned scene_audio_voice(jg_scene *s, size_t res_index) {
+    jg_blob res;
+    jg_audio_hdr h;
+    jg_audio_src src;
+    jg_error e;
+    if (jg_container_resource(&s->container, res_index, &res, &e) != JG_OK)
+        return 0;
+    if (jg_audio_source(&res, &src, &h, &e) != JG_OK) return 0;
+    return jg_mixer_open(&s->mixer, &src);
+}
+
+void jg_scene_audio_stop(jg_scene *s) {
+    if (s->active_voice) jg_mixer_stop(&s->mixer, s->active_voice);
+    s->active_voice = 0;
+}
+
+void jg_scene_audio_rewind(jg_scene *s) {
+    if (s->active_voice) jg_mixer_rewind(&s->mixer, s->active_voice);
+}
+
+size_t jg_scene_audio_mix(jg_scene *s, int16_t *dst, size_t frames) {
+    return jg_mixer_mix(&s->mixer, dst, frames);
+}
+
+/* A_029 (tag 0x08): point the channel global at `res_index` and take the
+   0x4032 start path for its voice. Re-selecting the channel that is already
+   active restarts it from the top -- a fresh A_011 channel has zeroed state,
+   which is the rewind that zeroes chan+0x5C. A voice the gate refuses is
+   freed: nothing is queued, so nothing can be resumed later. */
+static void scene_audio_select(jg_scene *s, size_t res_index) {
+    if (s->active_voice && (size_t)s->active_audio == res_index) {
+        jg_scene_audio_rewind(s);
+        jg_mixer_start(&s->mixer, s->active_voice);
+        return;
+    }
+    s->active_audio = (int32_t)res_index;
+    s->active_voice = scene_audio_voice(s, res_index);
+    if (s->active_voice && !jg_mixer_start(&s->mixer, s->active_voice)) {
+        jg_mixer_stop(&s->mixer, s->active_voice);
+        s->active_voice = 0;
+    }
+}
+
 /* Enrich bound objects with the container type of their res1 resource, and
    track the active audio channel (tag 0x08 -> A_029). */
 static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
@@ -94,13 +147,28 @@ static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
     }
     if (tag == 0x08 && len >= 4) {
         /* word[1] is a uid that resolves (via the handle convention) to a
-           type-7 resource index; other values clear the channel. */
+           type-7 resource index; a null/unresolvable uid drops the channel
+           (A_029), which leaves nothing playing. */
         int32_t val = jg_runtime_var_get(s->runtime, rd16(rec + 2));
         if (val >= 0 && (size_t)val < s->container.index_count &&
-            s->container.index[val].type == 7)
-            s->active_audio = val;
-        else
+            s->container.index[val].type == 7) {
+            scene_audio_select(s, (size_t)val);
+        } else {
+            jg_scene_audio_stop(s);
             s->active_audio = -1;
+        }
+        return;
+    }
+    if (tag == 0x0E || tag == 0x0F) {
+        /* A_037 / A_039: channel teardown on the active channel. */
+        jg_scene_audio_stop(s);
+        return;
+    }
+    if (tag == 0x12) {
+        /* A_008: stop/reset the audio context. */
+        jg_mixer_stop_all(&s->mixer);
+        s->active_voice = 0;
+        s->active_audio = -1;
         return;
     }
     if ((tag != 0x3B && tag != 0x3C) || len < 10) return;
@@ -207,9 +275,8 @@ static bool scene_hit_builtin(jg_scene *s, uint16_t fn, const int32_t *args,
                               uint16_t argc, int32_t *out);
 static uint16_t scene_hit_test(void *ctx, int32_t x, int32_t y);
 
-/* Builtin 112 (A_025 play): decode the active type-7 resource and hand PCM
-   to the audio sink. Builtins 138 (S_080) and 134 (S_048) are the pixel
-   hit/collision tests. */
+/* Builtin 112 (A_025 play/trigger on the active channel). Builtins 138
+   (S_080) and 134 (S_048) are the pixel hit/collision tests. */
 static bool scene_builtin(void *ctx, uint16_t fn, const int32_t *args,
                           uint16_t argc, int32_t *out) {
     jg_scene *s = ctx;
@@ -217,18 +284,16 @@ static bool scene_builtin(void *ctx, uint16_t fn, const int32_t *args,
     if (fn == 134 || fn == 138)
         return scene_hit_builtin(s, fn, args, argc, out);
     if (fn != 112) return false;
-    if (argc < 1 || args[0] == 0 || s->active_audio < 0) return true;
+    if (argc < 1) return true;
 
-    jg_blob res;
-    jg_audio_hdr h;
-    int16_t *pcm = NULL;
-    size_t pcm_len = 0;
-    jg_error e;
-    if (jg_container_resource(&s->container, (size_t)s->active_audio, &res, &e) == JG_OK &&
-        jg_audio_decode(&res, &pcm, &pcm_len, &h, &e) == JG_OK) {
-        if (s->play_cb) s->play_cb(s->play_ctx, pcm, pcm_len);
-        free(pcm);
-    }
+    /* A_025 (JUNGA01 seg 0x0EDE): the operand is the channel's play flag --
+       `cmp 1 / sbb / inc` turns it into 0 or 1, chan+4 remembers it, and the
+       helper at seg 0x349C calls waveOutRestart when it is 1 and waveOutPause
+       when it is 0. Shipped enter/exit script pairs use exactly this: 112 1
+       on press, 112 0 on release. */
+    if (s->active_voice == 0) return true;
+    if (args[0] == 0) jg_mixer_pause(&s->mixer, s->active_voice);
+    else              jg_mixer_resume(&s->mixer, s->active_voice);
     return true;
 }
 
@@ -243,6 +308,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
 
     s->active_audio = -1;
     s->bd_res = SIZE_MAX;
+    jg_mixer_init(&s->mixer);
     /* Index the type-10 hot-spot overrides once. */
     for (size_t i = 0; i < s->container.index_count; i++) {
         if (s->container.index[i].type != 10) continue;
@@ -300,11 +366,6 @@ void jg_scene_close(jg_scene *s) {
 jg_container *jg_scene_container(jg_scene *s) { return &s->container; }
 jg_runtime  *jg_scene_runtime(jg_scene *s)  { return s->runtime; }
 size_t       jg_scene_script_calls(const jg_scene *s) { return s->script_calls; }
-void         jg_scene_set_audio_play(jg_scene *s, jg_audio_play_cb cb,
-                                     void *ctx) {
-    s->play_cb = cb;
-    s->play_ctx = ctx;
-}
 
 jg_status jg_scene_load_inits(jg_scene *s, jg_error *e) {
     uint32_t off = s->container.slot_off[3];

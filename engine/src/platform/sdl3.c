@@ -107,6 +107,12 @@ void plat_audio_play(const int16_t *pcm, size_t bytes) {
     SDL_PutAudioStreamData(g_astream, pcm, (int)bytes);
 }
 
+size_t plat_audio_queued(void) {
+    if (!g_astream) return 0;
+    int queued = SDL_GetAudioStreamQueued(g_astream);
+    return queued > 0 ? (size_t)queued : 0;
+}
+
 void plat_audio_quit(void) {
     if (g_astream) { SDL_DestroyAudioStream(g_astream); g_astream = NULL; }
 }

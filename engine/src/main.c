@@ -5,9 +5,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void audio_cb(void *ctx, const int16_t *pcm, size_t bytes) {
-    (void)ctx;
-    plat_audio_play(pcm, bytes);
+/* Audio: the scene's mixer produces 22050 Hz mono 16-bit PCM and the platform
+   sink only plays it. Keep about 100 ms queued so a slow frame cannot starve
+   the device, in bounded chunks so one iteration never mixes a huge block. */
+#define AUDIO_TARGET_BYTES ((size_t)JG_MIX_RATE / 10 * sizeof(int16_t))
+#define AUDIO_CHUNK_FRAMES 1024
+
+static void audio_pump(jg_scene *s) {
+    size_t queued = plat_audio_queued();
+    if (queued >= AUDIO_TARGET_BYTES) return;
+    size_t frames = (AUDIO_TARGET_BYTES - queued) / sizeof(int16_t);
+    if (frames > AUDIO_CHUNK_FRAMES) frames = AUDIO_CHUNK_FRAMES;
+    int16_t buf[AUDIO_CHUNK_FRAMES];
+    size_t got = jg_scene_audio_mix(s, buf, frames);
+    if (got) plat_audio_play(buf, got * sizeof(int16_t));
 }
 
 int main(int argc, char **argv) {
@@ -44,8 +55,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     jg_scene_set_viewport(s, w, h);
-    if (plat_audio_init())
-        jg_scene_set_audio_play(s, audio_cb, NULL);
+    bool audio_on = plat_audio_init();
 
     for (;;) {
         jg_event ev;
@@ -60,6 +70,7 @@ int main(int argc, char **argv) {
                 jg_scene_set_mouse(s, ev.x, ev.y);
         }
         if (quit) break;
+        if (audio_on) audio_pump(s);
         jg_scene_tick(s, plat_ticks_ms());
         jg_scene_animate(s, plat_ticks_ms());
         memset(frame, 0, (size_t)w * h);

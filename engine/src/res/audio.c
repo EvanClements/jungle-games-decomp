@@ -30,6 +30,29 @@ static int32_t ima_delta(int32_t step, int32_t magnitude) {
     return d;
 }
 
+void jg_ima_reset(jg_ima_state *st) {
+    st->pred = 0;
+    st->index = 0;
+}
+
+/* One nibble through JUNGA01's decoder loop (file offset 0x4590): the delta is
+   looked up by step and magnitude, applied with the nibble's sign bit, clamped
+   *before* the index moves, and the index advances by the pre-multiplied
+   *8 adjustment and clamps to [0, 0x2C0]. */
+int16_t jg_ima_sample(jg_ima_state *st, uint8_t nibble) {
+    int32_t step = IMA_STEP[st->index / 8];
+    int32_t d = ima_delta(step, nibble & 7);
+    st->pred += (nibble & 8) ? -d : d;
+    if (st->pred > 32767) st->pred = 32767;
+    else if (st->pred < -32768) st->pred = -32768;
+
+    int32_t index = (int32_t)st->index + IMA_INDEX_ADJ[nibble & 7] * 8;
+    if (index < 0) index = 0;
+    else if (index > 0x2C0) index = 0x2C0;
+    st->index = (uint16_t)index;
+    return (int16_t)st->pred;
+}
+
 jg_status jg_audio_parse_header(const jg_blob *res, jg_audio_hdr *h,
                                 jg_blob *payload, jg_error *e) {
     if (res->size < 28) {
@@ -73,22 +96,12 @@ jg_status jg_audio_decode(const jg_blob *res, int16_t **pcm, size_t *pcm_len,
     if (!out) { jg_error_set(e, "audio: out of memory"); return JG_ERR; }
 
     if (h->coded) {
-        int32_t pred = 0, index = 0;
+        jg_ima_state st;
+        jg_ima_reset(&st);
         size_t o = 0;
         for (size_t i = 0; i < payload.size; i++) {
-            for (int k = 0; k < 2; k++) {
-                int32_t nib = (k == 0) ? (payload.data[i] & 0xF)
-                                       : (payload.data[i] >> 4);
-                int32_t step = IMA_STEP[index / 8];
-                int32_t d = ima_delta(step, nib & 7);
-                pred += (nib & 8) ? -d : d;
-                if (pred > 32767) pred = 32767;
-                else if (pred < -32768) pred = -32768;
-                index += IMA_INDEX_ADJ[nib & 7] * 8;
-                if (index < 0) index = 0;
-                else if (index > 0x2C0) index = 0x2C0;
-                out[o++] = (int16_t)pred;
-            }
+            out[o++] = jg_ima_sample(&st, (uint8_t)(payload.data[i] & 0xF));
+            out[o++] = jg_ima_sample(&st, (uint8_t)(payload.data[i] >> 4));
         }
         samples = o;
     } else {
@@ -97,5 +110,33 @@ jg_status jg_audio_decode(const jg_blob *res, int16_t **pcm, size_t *pcm_len,
 
     *pcm = out;
     *pcm_len = samples * sizeof *out;
+    return JG_OK;
+}
+
+jg_status jg_audio_source(const jg_blob *res, jg_audio_src *src,
+                          jg_audio_hdr *h, jg_error *e) {
+    jg_blob payload;
+    if (jg_audio_parse_header(res, h, &payload, e) != JG_OK)
+        return JG_ERR;
+    if (h->format != 1 || h->channels != 1 ||
+        (h->bits != 8 && h->bits != 16)) {
+        jg_error_set(e, "audio: unsupported source format (%u ch, %u bit)",
+                     h->channels, h->bits);
+        return JG_ERR;
+    }
+    if (payload.size == 0) {
+        jg_error_set(e, "audio: empty payload");
+        return JG_ERR;
+    }
+
+    src->data = payload.data;
+    src->len = payload.size;
+    src->bits = h->bits;
+    src->coded = h->coded != 0;
+    /* fcn.00002D16: hdr+5 (the high flag byte) sets chan+0x7B, the gate
+       override, and also forces chan+0x72 to 0 instead of hdr+8. 400 of the
+       628 shipped resources carry a priority, 10 of them negative. */
+    src->forced = (h->flags >> 8) != 0;
+    src->priority = src->forced ? 0 : h->param;
     return JG_OK;
 }
