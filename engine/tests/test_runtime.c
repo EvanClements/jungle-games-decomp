@@ -1138,6 +1138,19 @@ static int32_t builtin1(jg_runtime *rt, int32_t fn, int32_t a0) {
     return out;
 }
 
+/* Call builtin `fn` with `argc` immediate arguments, the way a script pushes
+   them (function word first, then the arguments left to right). */
+static int32_t builtin_n(jg_runtime *rt, int32_t fn, const int32_t *args,
+                         uint16_t argc) {
+    buf_t b; memset(&b, 0, sizeof b);
+    e_imm(&b, fn);
+    for (uint16_t i = 0; i < argc; i++) e_imm(&b, args[i]);
+    e_call(&b, argc); e_end(&b);
+    int32_t out = -1;
+    if (expr_eval(rt, b.b, b.n, &out) != 0) return -1;
+    return out;
+}
+
 static int test_builtin_cursor(void) {
     cursor_log c;
     memset(&c, 0, sizeof c);
@@ -1287,6 +1300,128 @@ static int test_builtin_cursor_reentrant(void) {
     CHECK(jg_runtime_cursor_script(rt) == c.second);
     CHECK(jg_runtime_cursor_hover(rt) == c.hit);
     CHECK(jg_runtime_cursor_dispatch(rt) == 0);      /* nothing left */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Builtin 107 (FUN_1008_5066): `107(slot, field, vk)` writes one u16 VK word
+   of an action chord at DS:0x3C + slot*12. The shipped sites always walk the
+   fields in the order 3,5,7,6,1,2, which is record word 0..5. */
+static int test_builtin_107(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+
+    /* Nothing is bound yet. */
+    for (unsigned slot = 0; slot < JG_CHORD_SLOTS; slot++)
+        for (unsigned w = 0; w < JG_CHORD_WORDS; w++)
+            CHECK(jg_runtime_chord_word(rt, slot, w) == 0);
+
+    /* The shipped walk for both players: field order 3,5,7,6,1,2 with the
+       distinct VK values of each player's key config (BUGD res449 shape). */
+    static const int32_t field[6] = { 3, 5, 7, 6, 1, 2 };
+    static const int32_t vk[2][6] = {
+        { 0x25, 0x26, 0x27, 0x28, 0x58, 0x5A },   /* arrows, X, Z */
+        { 0x25, 0x26, 0x27, 0x28, 0x43, 0x31 },   /* arrows, C, 1 */
+    };
+    for (uint16_t slot = 0; slot < JG_CHORD_SLOTS; slot++) {
+        for (int i = 0; i < 6; i++) {
+            const int32_t args[3] = { slot, field[i], vk[slot][i] };
+            CHECK(builtin_n(rt, 107, args, 3) == 0);   /* all sites discard */
+        }
+        for (unsigned w = 0; w < JG_CHORD_WORDS; w++)
+            CHECK(jg_runtime_chord_word(rt, slot, w) == (uint16_t)vk[slot][w]);
+    }
+
+    /* Position 4 is unused by the original (it falls out of the if-chain and
+       writes nothing); neither is any other field number. */
+    const int32_t field4[3] = { 0, 4, 0x3B };
+    CHECK(builtin_n(rt, 107, field4, 3) == 0);
+    for (unsigned w = 0; w < JG_CHORD_WORDS; w++)
+        CHECK(jg_runtime_chord_word(rt, 0, w) == (uint16_t)vk[0][w]);
+    const int32_t field_hi[3] = { 1, 8, 0x3B };
+    CHECK(builtin_n(rt, 107, field_hi, 3) == 0);
+    for (unsigned w = 0; w < JG_CHORD_WORDS; w++)
+        CHECK(jg_runtime_chord_word(rt, 1, w) == (uint16_t)vk[1][w]);
+
+    /* Slot 2 (and any other) is not a chord record: ignored, cells unchanged. */
+    const int32_t slot2[3] = { 2, 3, 0x41 };
+    CHECK(builtin_n(rt, 107, slot2, 3) == 0);
+    CHECK(jg_runtime_chord_word(rt, 0, 0) == (uint16_t)vk[0][0]);
+    CHECK(jg_runtime_chord_word(rt, 1, 0) == (uint16_t)vk[1][0]);
+
+    /* The chord word is a word: the wrapper pops a word and stores it, so a
+       value with high bits set keeps its low 16 only. */
+    const int32_t trunc[3] = { 1, 5, 0x10041 };
+    CHECK(builtin_n(rt, 107, trunc, 3) == 0);
+    CHECK(jg_runtime_chord_word(rt, 1, 1) == 0x0041);
+
+    /* Fewer than three arguments is a no-op (the original pops three words
+       unconditionally; no shipped site passes fewer). */
+    const int32_t two[2] = { 0, 3 };
+    CHECK(builtin_n(rt, 107, two, 2) == 0);
+    CHECK(jg_runtime_chord_word(rt, 0, 0) == (uint16_t)vk[0][0]);
+
+    /* Out-of-range reads never fault. */
+    CHECK(jg_runtime_chord_word(rt, 2, 0) == 0);
+    CHECK(jg_runtime_chord_word(rt, 0, 6) == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Builtin 137 (1008:1a3a -> FUN_1008_488e(mode, player)): `137(player, mode)`
+   attaches (mode != 0) or releases (mode 0) one player's input device. All 5
+   shipped sites pass (player, 1). */
+static int test_builtin_137(void) {
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+
+    /* No device is attached before the first call, for either player. */
+    for (unsigned p = 0; p < JG_INPUT_SLOTS; p++) {
+        jg_input_device d = jg_runtime_input_device(rt, p);
+        CHECK(d.status == 0);
+        CHECK(d.type == 0);
+    }
+
+    /* Attach both players the way the minigames do (mode 1). The device kind
+       is the keyboard stub: the original reads it from the WIN.INI profile. */
+    const int32_t attach0[2] = { 0, 1 };
+    CHECK(builtin_n(rt, 137, attach0, 2) == 0);
+    const int32_t attach1[2] = { 1, 1 };
+    CHECK(builtin_n(rt, 137, attach1, 2) == 0);
+    for (unsigned p = 0; p < JG_INPUT_SLOTS; p++) {
+        jg_input_device d = jg_runtime_input_device(rt, p);
+        CHECK(d.status == 1);
+        CHECK(d.type == JG_INPUT_TYPE_KEYBOARD);
+    }
+
+    /* Release player 0 only: player 1 stays attached (each player has its own
+       slot, DS:0x44BA + player*0x200). */
+    const int32_t release0[2] = { 0, 0 };
+    CHECK(builtin_n(rt, 137, release0, 2) == 0);
+    CHECK(jg_runtime_input_device(rt, 0).status == 0);
+    CHECK(jg_runtime_input_device(rt, 1).status == 1);
+
+    /* Any non-zero mode attaches, exactly as the original tests mode != 0. */
+    const int32_t reattach[2] = { 0, 2 };
+    CHECK(builtin_n(rt, 137, reattach, 2) == 0);
+    CHECK(jg_runtime_input_device(rt, 0).status == 1);
+
+    /* Player 2 has no device slot: ignored, and the two real slots are
+       untouched. */
+    const int32_t player2[2] = { 2, 0 };
+    CHECK(builtin_n(rt, 137, player2, 2) == 0);
+    CHECK(jg_runtime_input_device(rt, 0).status == 1);
+    CHECK(jg_runtime_input_device(rt, 1).status == 1);
+    jg_input_device none = jg_runtime_input_device(rt, 2);
+    CHECK(none.type == 0 && none.status == 0);
+
+    /* Fewer than two arguments is a no-op (release would otherwise read an
+       absent mode word). */
+    const int32_t one[1] = { 0 };
+    CHECK(builtin_n(rt, 137, one, 1) == 0);
+    CHECK(jg_runtime_input_device(rt, 0).status == 1);
 
     jg_runtime_destroy(rt);
     return 0;
@@ -2421,6 +2556,8 @@ int main(void) {
     if (test_iskeydown()) return 1;
     if (test_builtin_cursor()) return 1;
     if (test_builtin_cursor_reentrant()) return 1;
+    if (test_builtin_107()) return 1;
+    if (test_builtin_137()) return 1;
     if (test_tag1e_queue()) return 1;
     if (test_builtin_strcmp()) return 1;
     if (test_strcmp_pool_bounds()) return 1;

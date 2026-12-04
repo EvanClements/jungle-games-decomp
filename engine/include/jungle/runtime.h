@@ -295,6 +295,40 @@ jg_object         *jg_runtime_arm_timers(jg_runtime *rt, uint16_t uid,
 void              jg_runtime_set_key(jg_runtime *rt, uint16_t vk, bool pressed);
 bool              jg_runtime_key_down(const jg_runtime *rt, uint16_t vk);
 
+/* Action-key chords (builtin 107, JUNGLE.EXE FUN_1008_5066): the 12-byte
+   record at DS:0x3C + slot*12 holds six u16 VK codes, two slots (players).
+   The builtin writes one word per call through a field number; the field ->
+   word map is 3->0, 5->1, 7->2, 6->3, 1->4, 2->5 (field 4 is unused), which
+   is the +0/+2/+4/+6/+8/+10 record order. Nothing consumes the table yet:
+   FUN_1008_4fde (the pass that expands a chord into the 256 x 4-byte key-state
+   table at DS:0x40BA) and the FUN_1008_4e6e key poller behind it are not
+   ported. jg_runtime_chord_word() returns 0 for a slot/word outside the
+   table. */
+#define JG_CHORD_SLOTS 2u
+#define JG_CHORD_WORDS 6u
+uint16_t          jg_runtime_chord_word(const jg_runtime *rt, unsigned slot,
+                                        unsigned word);
+
+/* Per-player input device (builtin 137, JUNGLE.EXE 1008:1a3a ->
+   FUN_1008_488e(mode, player)). The original keeps two 0x200-byte device
+   slots at DS:0x44BA + player*0x200: the device kind byte at +0x1FB (values
+   1/2/5 dispatch to the per-kind binder) and a key-config/action byte at
+   +0x1FF, which keys the DS:0x48CA kind -> player map. The engine models only
+   what the shipped call sites need -- which kind, attached or released, for
+   two players. Nothing polls the device yet: the joySetCapture/GetKeyState
+   backend belongs to the platform reader. */
+typedef struct { uint8_t type; uint8_t status; } jg_input_device;
+
+/* Keyboard device kind written by builtin 137. The original reads the kind
+   from the WIN.INI profile (InputMethod1/InputMethod2); until that path
+   exists every attach is a keyboard attach (deliberate stub: no shipped site
+   attaches anything else). */
+#define JG_INPUT_TYPE_KEYBOARD 1u
+#define JG_INPUT_SLOTS 2u
+
+/* Device of player 0/1; a player outside 0..1 yields {0, 0}. */
+jg_input_device   jg_runtime_input_device(const jg_runtime *rt, unsigned player);
+
 /* Mouse-over handler (builtin 111, JUNGLE.EXE FUN_1008_3604). The builtin
    registers a type-14 command stream (a handle; 0 detaches) and returns the
    previously registered one. Nothing is drawn: registration only turns mouse

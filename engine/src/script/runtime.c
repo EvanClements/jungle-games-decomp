@@ -48,6 +48,15 @@ struct jg_runtime {
     size_t         timer_count;
     jg_event_slot  events[EVENT_COUNT];
     uint8_t        keys[256];
+    /* Builtin 107 (FUN_1008_5066): the two action-key chords, DS:0x3C +
+       slot*12 -- six u16 VK codes per player. Written by the script, not yet
+       consumed: the binding pass FUN_1008_4fde and the FUN_1008_4e6e key
+       poller it feeds are unported. */
+    uint16_t       chord[JG_CHORD_SLOTS][JG_CHORD_WORDS];
+    /* Builtin 137 (1008:1a3a -> FUN_1008_488e): the two player input-device
+       slots at DS:0x44BA, reduced to kind + attached state. The polling
+       backend (joySetCapture/GetKeyState) is a platform concern. */
+    jg_input_device input_device[JG_INPUT_SLOTS];
     /* The string pool (DS:0x10A0 descriptor's 128-byte slots). The original
        keeps one table per resource file; the engine keeps a single pool per
        runtime, which reproduces every shipped strcmp site (all intra-scene). */
@@ -792,6 +801,18 @@ bool jg_runtime_key_down(const jg_runtime *rt, uint16_t vk) {
     return rt->keys[vk & 0xFF] != 0;
 }
 
+uint16_t jg_runtime_chord_word(const jg_runtime *rt, unsigned slot,
+                               unsigned word) {
+    if (!rt || slot >= JG_CHORD_SLOTS || word >= JG_CHORD_WORDS) return 0;
+    return rt->chord[slot][word];
+}
+
+jg_input_device jg_runtime_input_device(const jg_runtime *rt, unsigned player) {
+    if (rt && player < JG_INPUT_SLOTS) return rt->input_device[player];
+    jg_input_device none = {0, 0};
+    return none;
+}
+
 size_t jg_runtime_timer_count(const jg_runtime *rt) { return rt->timer_count; }
 const jg_timer *jg_runtime_timers(const jg_runtime *rt) { return rt->timers; }
 const jg_event_slot *jg_runtime_events(const jg_runtime *rt) { return rt->events; }
@@ -1501,6 +1522,72 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
             return prev;
         cursor_attach(rt, handle);
         return prev;
+    }
+    case 107: {                       /* FUN_1008_5066(value, position, slot):
+                                         write one word of the action chord at
+                                         DS:0x3C + slot*12, six u16 VK codes.
+                                         The wrapper pushes (slot, field, vk),
+                                         i.e. slot is the first argument and
+                                         the value the last. The position ->
+                                         record-word map is the helper's
+                                         if-chain, 3/5/7/6/1/2 ->
+                                         +0/+2/+4/+6/+8/+10; position 4 and
+                                         any other value write nothing (the
+                                         original falls out silently, it has
+                                         no error path). All 60 shipped sites
+                                         are statement position and discard
+                                         the result. The original indexes the
+                                         record with the 8-bit slot; only slots
+                                         0/1 are the shipped player chords, so
+                                         the engine ignores the rest rather
+                                         than writing outside its table. */
+        if (argc < 3) return 0;
+        uint16_t slot = (uint16_t)args[0];
+        uint16_t field = (uint16_t)args[1];
+        if (slot > 1) return 0;
+        unsigned word;
+        switch (field) {
+        case 3:  word = 0; break;
+        case 5:  word = 1; break;
+        case 7:  word = 2; break;
+        case 6:  word = 3; break;
+        case 1:  word = 4; break;
+        case 2:  word = 5; break;
+        default: return 0;            /* field 4 is unused by the original */
+        }
+        rt->chord[slot][word] = (uint16_t)args[2];
+        return 0;                     /* the helper returns nothing */
+    }
+    case 137: {                       /* 1008:1a3a, wrapper case 0x89 ->
+                                         FUN_1008_488e(mode, player): attach /
+                                         release one player's input device.
+                                         Case 0x89 pops the top word as the
+                                         mode, so the script's first argument
+                                         is the player index and the second
+                                         the mode; mode != 0 attaches, 0
+                                         releases. All 5 shipped sites are
+                                         `137 v13fe 1` -- player = the caller's
+                                         player argument, mode = 1. The
+                                         original then unbinds the other player
+                                         and dispatches on the device kind byte
+                                         (+0x1FB: 1/2/5 -> 3d06/4fde/73fe),
+                                         keyed into the DS:0x48CA kind->player
+                                         map by the +0x1FF byte; neither that
+                                         dispatch nor the joySetCapture /
+                                         GetKeyState backend is modelled here
+                                         (the latter belongs to the platform
+                                         reader), so an attach records the
+                                         keyboard stub kind. */
+        if (argc < 2) return 0;
+        uint16_t player = (uint16_t)args[0];
+        if (player > 1) return 0;
+        if (args[1] != 0) {
+            rt->input_device[player].type = JG_INPUT_TYPE_KEYBOARD;
+            rt->input_device[player].status = 1;
+        } else {
+            rt->input_device[player].status = 0;
+        }
+        return 0;
     }
     case 112:                         /* A_025: audio play; not wired yet */
         return 0;
