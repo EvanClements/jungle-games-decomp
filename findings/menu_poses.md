@@ -95,28 +95,64 @@ Interpretation:
    13, ...** (`0x8ADA..`), i.e. binding it and letting it tick lands on the
    pose the reference shows.
 
+## The record form of a script call: tag 0x01 (found and implemented)
+
+`res 2` is six bytes: `01 00 07 8b 00 00`. That is tag **0x01**, and
+`FUN_1008_c63e` (handler for it) is a **script call with inline arguments**:
+
+```
+uid   = word at +2                 ; resolved like any script word
+argc  = byte at +5                 ; (the record's size is (argc+3)*2)
+frame = byte at +4                 ; locals in words
+ptr   = [DS:0x10AC] - 2*frame      ; the future frame base
+for k in 0..argc-1: *ptr-- = resolve(arg_k)   ; arg k lands on uid 0x13FE+k
+DS:0x10AC -= 2*frame
+FUN_1008_cfe2(handle)              ; run the callee
+DS:0x10AC += 2*frame
+```
+
+It is the *record* twin of expression token 0x0D and it is used 206 times in
+shipped content (counts 0..2). The engine never implemented it, so the calls
+were dropped by the side-effect path. One of them is the menu's whole
+animation half:
+
+```
+WM_ACTIVATE -> res16 -> res15 -> res2  `01 00 07 8b 00 00`
+             -> res56 -> res534 -> the step setters 536..542
+```
+
+After implementing it, JUNGMAIN runs 37 script calls instead of 36 (JUNGBUGD
+80 vs 77, INT1 12 vs 11, INT2 9 vs 8) and res534's pose re-application runs
+each frame. **The menu pixel score is unchanged (93.0% / 94.2%)**, so this was
+necessary but not sufficient: the state variables it writes (`v0024`) still
+never leave the first step.
+
 ## The open question, precisely
 
-`res559` switches on **v13FE**, the parameter the kind-21 record parks in
-frame slot 0, and its match table holds `581, 587, 590, 593, 596, 599, 604,
-602, 616, 606, 608, 610, 611, 614`. The step ids the shipped scripts pass are
-`583, 585, 588, 591, 594, 597, 600, 1005, 1006, 582, 1450, 1510, 1525`.
-**The two sets are disjoint**, and the recorded parameter in the engine's run
-is `603` (`res559` case 604 is the nearest neighbour).
+Two numbers travel through the state machine and they are easy to confuse:
 
-So one of these is wrong, and it is a small, checkable question:
+- **v13FE** — the kind-21 parameter, parked in frame slot 0 by
+  `jg_runtime_behaviour_tick` (the original's `ctx+0xA84` staging), and the key
+  `res559` switches on.
+- **v0024** — the animation step, set by `res536..542` and read by res543 /
+  res551 / res559.
 
-- the switch key is not `v13FE` — e.g. the original's `0x2B` handler compares
-  `DS:0x1512` (the *currently running* uid, set by `FUN_1008_cfe2`) rather
-  than the uid operand, which would make the cases behaviour-resource ids; or
-- builtin 90/91 records its 4 arguments differently than
-  `(handle, kind, script, param)` — e.g. `param` may be split into two words,
-  or `script`/`param` swapped, so what lands in `v13FE` is not `res556`'s
-  argument; or
-- the step ids are uids, not handles, and need `+0x8ACF` before comparing.
+`FUN_1008_9fee` (tag 0x2B) is now decompiled and the engine matches it
+exactly: the handler *resolves* the uid operand to a value and compares it
+against each table entry's word at +2, taking the entry's word at +4 as the
+distance (`{0x71, value, dist}`, and the default distance from +6 when no
+entry matches). So the switch implementation is not the problem — the value
+in v13FE is.
 
-Each is a single decompile of `FUN_1008_cfe2`/the `0x2B` handler/S_069, all of
-which are already located. Answer it before touching the animation code:
-`findings/cycle_sweep.md` showed a global phase sweep cannot substitute for
-knowing which pose the reference is in, and this note now provides that pose
-(`res 1004` frame 12, `res 71` frames 1/5/6).
+`res559`'s table holds `581, 587, 590, 593, 596, 599, 604, 602, 616, 606, 608,
+610, 611, 614`; the scripts pass `583, 585, 588, 591, 594, 597, 600, 1005,
+1006, 582, 1450, 1510, 1525`. The two sets are disjoint, but the *cases*
+show a consistent mapping (587 -> 588, 590 -> 591, ..., 599 -> 600, 604 ->
+605), i.e. the table keys look like "the step before the one this case
+produces". The remaining question is therefore **which value the kind-21
+record parks in slot 0** — the argument res556 passes (a step id) or the
+object's behaviour resource — i.e. builtin 90/91's argument order and what
+`store_bparams` keeps. Settle it by decompiling `S_069` (the builtin-91 body)
+and the kind-21 staging at `FUN_1000_43be`; `res1005`'s kind-1 frame windows
+start at frame 11/12, i.e. binding it to `res 1004` lands on exactly the pose
+the reference shows, so the payoff is known.

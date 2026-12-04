@@ -1878,14 +1878,14 @@ static int test_all_scenes(const char *dir) {
         size_t scripts, objects, noops;
     } scene[] = {
         { "JUNGLE.BIN",     6,  3, 0 },
-        { "JUNGMAIN.BIN",  36, 43, 0 },
-        { "JUNGBUGD.BIN",  77, 13, 0 },
+        { "JUNGMAIN.BIN",  37, 43, 0 },
+        { "JUNGBUGD.BIN",  80, 13, 0 },
         { "JUNGBURP.BIN",  86, 32, 0 },
         { "JUNGHIPP.BIN", 133,  9, 2 },   /* two non-handle calls: no-ops */
         { "JUNGPINB.BIN",  71,  1, 0 },
         { "JUNGSHOT.BIN",  42,  4, 0 },
-        { "JUNGINT1.BIN",  11, 10, 0 },
-        { "JUNGINT2.BIN",   8,  9, 0 },
+        { "JUNGINT1.BIN",  12, 10, 0 },
+        { "JUNGINT2.BIN",   9,  9, 0 },
         { "JUNGCRED.BIN",   7,  1, 0 },
         { "JUNGOPTS.BIN",  33,  4, 0 },
         { "JUNGPRTY.BIN",  28,  6, 0 },

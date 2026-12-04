@@ -2206,6 +2206,42 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             continue;
         }
 
+        if (tag == 0x01) {   /* call script with inline args (FUN_1008_c63e) */
+            /* {tag, u16 uid, u8 frame, u8 argc, u16 args[argc]} -- size
+               (argc+3)*2. The handler resolves the uid, writes argument k to
+               the address uid 0x13FE+k maps to (descending from the new frame
+               base, exactly like token 0x0D), lowers DS:0x10AC by frame words,
+               runs the callee through FUN_1008_cfe2 and pops the frame. It is
+               the *record* form of the call token, and shipped JUNGMAIN's
+               whole menu-animation half hangs off one of them: res0151
+               (WM_ACTIVATE chain) -> res0002 `01 00 07 8b 00 00` -> res0056
+               -> res0534 -> the step setters 536..542.
+
+               Not implementing it left that chain dead (the engine ran
+               res0 -> 55 -> 533 only), which is why the animation steps
+               v0023/v0024 never advanced and Pumbaa never appeared. */
+            if (pos + 6 > len)
+                return fail(e, "script: call01 truncated at %zu", pos);
+            uint16_t uidw = rd16(buf, pos + 2);
+            uint16_t frame = buf[pos + 4];
+            uint16_t count = buf[pos + 5];
+            size_t size = (size_t)(count + 3u) * 2u;
+            if (pos + size > len)
+                return fail(e, "script: call01 size %zu at %zu", size, pos);
+            if (count > 8)
+                return fail(e, "script: call01 argc %u at %zu",
+                            (unsigned)count, pos);
+            int32_t args[8];
+            for (uint16_t k = 0; k < count; k++)
+                args[k] = jg_runtime_var_get(rt, rd16(buf, pos + 6 + 2 * (size_t)k));
+            /* Same path as token 0x0D: the frame push, the argument copy and
+               the callee run all live in call_script_cb. */
+            (void)call_script_cb(rt, (uint16_t)resolve_word(rt, uidw),
+                                 args, count, frame);
+            pos += size;
+            continue;
+        }
+
         /* Side-effect record: frame it, forward it, advance. */
         uint16_t size = jg_record_size_raw(buf, len, pos);
         if (size < 2 || pos + size > len)

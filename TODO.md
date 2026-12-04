@@ -12,7 +12,7 @@ the quick status board. Dates are completion dates.
 | Area | State |
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
-| Script VM (records + RPN + uid store + timers/events) | running; **0 interpreter faults in all 13 containers** (asserted) |
+| Script VM (records + RPN + uid store + timers/events) | running; **0 interpreter faults in all 13 containers** (asserted); tag 0x01 (record-form script call, 206 records) implemented |
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
@@ -509,6 +509,19 @@ Do the ones shipped content actually calls first.
       short, which underflowed the expression stack 6x per corpus run
       (JUNGHIPP res0463 `... 16 26 09 00 ...`). `test_expr` now uses the
       shipped encoding plus a verbatim res0463 shape.
+- [x] **Tag 0x01: the record form of a script call -- implemented 2026-12-04.**
+      `FUN_1008_c63e` takes `{tag, u16 uid, u8 frame, u8 argc, u16 args[]}`
+      (size `(argc+3)*2`), resolves the uid, parks argument k on uid 0x13FE+k
+      exactly like token 0x0D (descending from the new frame base), lowers
+      `DS:0x10AC`, runs the callee through `FUN_1008_cfe2` and pops. 206 such
+      records in shipped content (argc 0..2); the engine dropped them all via
+      the side-effect path. `jg_script_exec` now routes them through the same
+      frame machinery as token 0x0D. It reconnects JUNGMAIN's animation half
+      (`res15 -> res2 "01 00 07 8b 00 00" -> res56 -> res534 -> 536..542`) and
+      moves the pinned corpus counts: JUNGMAIN 36 -> 37, JUNGBUGD 77 -> 80,
+      INT1 11 -> 12, INT2 8 -> 9. Pixel score unchanged (93.0 / 94.2): the
+      state variables still stop at the first step, see the fidelity item
+      below.
 - [x] **Script nesting guard.** `FUN_1008_cfe2` refuses to run a type-14
       stream more than 0x1E deep (`DS:0x1514`, fatal error 0x6A); the scene
       stops descending instead. Needed because the argument fix exposed deep
@@ -890,13 +903,19 @@ must not be built on.
       (Pumbaa = type-15 `res 1004` frame 12 at 100.0%; waterfall = `res 71`
       frames 1 + 5 + 6, draw order 73 -> 78 -> 77), lists the full menu
       animation chain (res543 -> 551 -> 556 -> builtin 91 kind 21 -> res559
-      per frame) and narrows the blocker to one question: **`res559` switches
-      on `v13FE` against a table of {581,587,590,593,596,599,604,602,616,
-      606,608,610,611,614} while the scripts pass step ids
-      {583,585,588,591,594,597,600,1005,1006,...} — the sets are disjoint.
-      Either the 0x2B switch key is `DS:0x1512` (current uid) rather than the
-      operand, or builtin 90/91's argument order differs, or the step ids are
-      uids. One decompile of the 0x2B handler / S_069 settles it.**
+      per frame) and records the tag-0x01 decode that reconnects it. The 0x2B
+      switch handler is decompiled too (`FUN_1008_9fee`: resolve the uid
+      operand, compare `{0x71, value, dist}`, default distance at +6) and the
+      engine matches it exactly, so the switch is not the blocker.
+      **Remaining question: what does the kind-21 record park in slot 0 --
+      the step id res556 passes, or the object's behaviour resource?**
+      `res559`'s table keys are {581,587,590,593,596,599,604,602,616,606,608,
+      610,611,614} and the scripts pass {583,585,588,591,594,597,600,1005,
+      1006,...}; the cases map key K -> step K+1, so the key looks like the
+      *previous* step. Decompile S_069 (the builtin-91 body) and the kind-21
+      staging at `FUN_1000_43be` to see which word is stored. Payoff known:
+      binding `res 1005` to `res 1004` lands on frame 11/12, i.e. the
+      reference's Pumbaa pose (6,892 px).
 - [ ] `S_017` (2964) real role; how clip helper `0x2f1e` flags reach the RLE
       loop; the unresolved allocator call inside `0x3d5e`.
 - [ ] Which resource type (if any) carries MIDI (JUNGA01 has `midiOut*`).
