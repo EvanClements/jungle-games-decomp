@@ -473,13 +473,19 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
 
     switch (kind) {
     case 1: {                                /* frame window + wait count */
+        /* FUN_1000_6364(first, last, current, obj): the window is [first,last]
+           in either direction (obj+0x53 = first <= last), the current frame
+           (obj+0x46) is kept when it already lies inside the window and is
+           clamped to `first` otherwise, and the count is |last-first|+1. */
         uint16_t first = beh_resolve(rt, o, off + 2);
         uint16_t last  = beh_resolve(rt, o, off + 4);
+        uint16_t lo = first <= last ? first : last;
+        uint16_t hi = first <= last ? last : first;
         o->beh_frame_first = first;
         o->beh_frame_last = last;
-        o->frame = first;
-        beh_put16(o, off + 6, (uint16_t)((last >= first ? last - first
-                                                          : first - last) + 1));
+        o->beh_frame_ascending = first <= last;
+        if (o->frame < lo || o->frame > hi) o->frame = first;
+        beh_put16(o, off + 6, (uint16_t)(hi - lo + 1));
         o->beh_animated = true;
         o->visual_dirty = true;
         return 0;
@@ -608,6 +614,19 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         o->visual_dirty = true;
         uint16_t count = beh_get16(o, off + 6);
         if (count) beh_put16(o, off + 6, (uint16_t)(count - 1));
+        /* FUN_1000_63ee step, reached from the redraw helper 36a2 whenever
+           35cc set obj+0x51: step one frame in the window's direction and
+           wrap to `first` past the far end. This is the "who advances
+           obj+0x46" answer -- the window is not just a clamp. */
+        if (o->beh_frame_last != o->beh_frame_first) {
+            if (o->beh_frame_ascending) {
+                o->frame = (uint16_t)(o->frame + 1);
+                if (o->frame > o->beh_frame_last) o->frame = o->beh_frame_first;
+            } else {
+                o->frame = (uint16_t)(o->frame - 1);
+                if (o->frame < o->beh_frame_last) o->frame = o->beh_frame_first;
+            }
+        }
         return (count <= 1 && o->interval_a == 0) ? 1 : 0;
     }
     case 2: {                                /* dynamic composite parts (0d3c) */
@@ -2234,6 +2253,10 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             } else {                                      /* literal 32-bit */
                 delay = (uint32_t)rd16(buf, pos + 6) | ((uint32_t)rd16(buf, pos + 8) << 16);
             }
+            if (getenv("JG_TRACE_TIMER"))
+                fprintf(stderr, "TIMER set idx=%u uid=%04x delay=%u flags=%u now=%u\n",
+                        (unsigned)idx, (unsigned)val, (unsigned)delay,
+                        (unsigned)buf[pos + 11], (unsigned)rt->now);
             jg_runtime_set_timer(rt, idx, val, delay, buf[pos + 11]);
             pos += 12;
             continue;

@@ -119,6 +119,7 @@ typedef struct {
     bool     beh_moved;     /* +0x4F: a mover ran during the current chain */
     bool     beh_loop_break;/* +0x5A: kind-6 loop control break */
     uint16_t beh_frame_first, beh_frame_last; /* kind 1/15 frame window */
+    bool     beh_frame_ascending;             /* obj+0x53: first <= last */
     bool     hidden;        /* +0x5C: 1 = hidden */
     bool     hit_when_hidden; /* +0x5D: hit-test even when status is 0 */
     bool     hit_rect_only;   /* +0x5E: always hit inside the rect */

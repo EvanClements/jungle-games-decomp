@@ -328,3 +328,44 @@ res60** (`res13`/`res55`: the 10 s idle timer, script 13), and res559's
 case-596 rebind being evaluated with `v0024 == 1450`. `pose_match` says the
 reference warthog is res1447 frames {5,6} (§9.1); the engine reproduces that
 exactly when bound, so once the timer fires the pixel cluster should close.
+
+
+## 11. Kind 1 advances the frame (the `obj+0x46` question closed)
+
+`FUN_1000_6364(first, last, current, obj)` (JUNGS01) is the kind-1 window
+setter:
+
+```c
+obj+0x48 = first;  obj+0x4A = last;
+obj+0x53 = first <= last;              /* direction */
+obj+0x55 = first != last;
+obj+0x51 = 1;                          /* needs a redraw */
+obj+0x46 = (current inside [min,max]) ? current : first;
+return |last-first| + 1;               /* the count stored at record+6 */
+```
+
+and the redraw helper `FUN_1000_36a2` calls `FUN_1000_63ee(obj)` when
+`obj+0x51` is set:
+
+```c
+obj+0x44 = obj+0x46;                   /* previous frame */
+if (ascending) { obj+0x46++; if (obj+0x46 > last) obj+0x46 = first; }
+else          { obj+0x46--; if (obj+0x46 < last) obj+0x46 = first; }
+```
+
+So the window is stepped one frame per interval in its direction, wrapping to
+`first`; the current frame is *kept* if the new record's window already
+contains it. The engine now does both (`beh_enter`/`beh_tick` case 1), pinned
+by `test_frame_window_advance` (ascending and descending, wrap included).
+
+**Confirmed against the reference:** binding res599 (which has windows
+112..114, 115..115, 116..117 over the res579 bank) to object `0x8D12` *and*
+stepping makes the warthog land on frame 113 — box **(446,326)-(487,369)**,
+exactly the pose `pose_match` reports — and the 1056-px cluster disappears:
+**288,204 (95.8 %)** at tick 2 and **290,982 (96.7 %)** at tick 8.
+
+The engine's *default* state still binds res581/res603 to that object (the
+res559 step machine's dead end), whose windows are 118..122 and 129..135 —
+scenery frames that paint at the warthog's anchor. With the frame advance on,
+that costs ~2.2 k px at tick 22, which is why the tick-22 oracle floor stays
+at the shipped 0.940 until the binding is fixed. Next: reach `556(599)`.

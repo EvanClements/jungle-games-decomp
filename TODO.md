@@ -915,10 +915,19 @@ must not be built on.
       at load in JUNGMAIN (4), JUNGHIPP (2) and JUNGPRTY (builds 14 objects);
       oracle 94.81 -> **94.97 %** / 95.27 -> **95.42 %**, floors raised.
       `findings/behaviour_records.md` §10.
+- [x] **Kind 1 advances `obj+0x46` (2026-12-04).** `FUN_1000_6364` sets the
+      window + direction and keeps a current frame inside it;
+      `FUN_1000_63ee` (via the redraw helper 36a2) steps one frame per
+      interval and wraps to `first`. Implemented + `test_frame_window_advance`.
+      This closes the long-standing "who advances the frame" question. With
+      the step in place, binding res599 to object 0x8D12 lands on frame 113 at
+      box (446,326)-(487,369) — the reference pose — and the warthog cluster
+      disappears: 95.8 % at tick 2, **96.7 %** at tick 8.
 - [ ] **The warthog (new top fidelity item).** `pose_match` pins it:
       res1447 (bank) kind-2 `{5,6}` = sprites 696 + 693 at
       (439,326)-(487,369); forcing that binding closes the 1056-px cluster
-      (test_reference_warthog). The shipped driver is decoded end to end:
+      (test_reference_warthog, and §11 for the frame stepping it needs). The
+      shipped driver is decoded end to end:
       res55 arms a 10 s timer for **res60** -> tag 0x22 over **res61** (v0011)
       -> res544 -> tag 0x22 over **res545** (v0027) -> res546 creates res1447
       and calls 551(1450) -> res559 case 596 re-points it at res579 +

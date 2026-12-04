@@ -779,6 +779,76 @@ static int test_create_keeps_bank(void) {
     return 0;
 }
 
+/* Type-13 kind 1 is a frame *window*, not a clamp: FUN_1000_6364 records
+   first/last (obj+0x48/0x4A), the direction (obj+0x53), keeps the current
+   frame when it is already inside the window and returns |last-first|+1; the
+   redraw helper 36a2 then calls FUN_1000_63ee, which steps obj+0x46 one frame
+   in that direction and wraps to `first` past the far end. This is the
+   "who advances obj+0x46" answer, and the reference warthog's pose depends on
+   it (res599's window 112..114 steps to 113). */
+static int test_frame_window_advance(void) {
+    /* kind 1 {1, first, last, 0, interval}; frames are uid-form indices. */
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 1); put16(&blk, 0x8AD2); put16(&blk, 0x8AD4); /* 3 .. 5 */
+    put16(&blk, 0); put16(&blk, 0x8ACF);                    /* interval = 0 */
+    tag(&blk, 12); put16(&blk, 0x8ACF); put16(&blk, 0x8ACF); put16(&blk, 0);
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_frame_first == 3 && o[0].beh_frame_last == 5);
+    CHECK(o[0].beh_frame_ascending == true);
+    CHECK(o[0].frame == 3);
+
+    /* interval 0: every tick is due, so each tick steps one frame. */
+    CHECK(jg_runtime_behaviour_tick(rt, 0) == 0);
+    CHECK(o[0].frame == 4);
+    CHECK(jg_runtime_behaviour_tick(rt, 16) == 0);
+    CHECK(o[0].frame == 5);
+    CHECK(jg_runtime_behaviour_tick(rt, 32) == 0);
+    CHECK(o[0].frame == 3);                    /* wraps to first */
+
+    /* Descending window: 5 .. 3 steps down and wraps up to first. */
+    buf_t blk2; memset(&blk2, 0, sizeof blk2);
+    tag(&blk2, 1); put16(&blk2, 0x8AD4); put16(&blk2, 0x8AD2);
+    put16(&blk2, 0); put16(&blk2, 0x8ACF);
+    payload_ctx pc2 = { blk2.b, blk2.n, 0x8B19 };
+    jg_runtime_ops ops2; memset(&ops2, 0, sizeof ops2);
+    ops2.res_type = all_type15_cb;
+    ops2.res_data = payload_cb;
+    ops2.ctx = &pc2;
+    jg_runtime *rt2 = jg_runtime_create(&ops2);
+    CHECK(rt2 != NULL);
+    buf_t b2; memset(&b2, 0, sizeof b2);
+    tag(&b2, 0x05); put16(&b2, 0x8B18); put16(&b2, 0x8B19); put16(&b2, 0);
+    end(&b2);
+    CHECK(jg_script_exec(rt2, b2.b, b2.n, NULL, &e) == JG_OK);
+    jg_object *o2 = jg_runtime_objects_mut(rt2);
+    CHECK(o2[0].beh_frame_ascending == false);
+    CHECK(o2[0].frame == 5);
+    CHECK(jg_runtime_behaviour_tick(rt2, 0) == 0);
+    CHECK(o2[0].frame == 4);
+    CHECK(jg_runtime_behaviour_tick(rt2, 16) == 0);
+    CHECK(o2[0].frame == 3);
+    CHECK(jg_runtime_behaviour_tick(rt2, 32) == 0);
+    CHECK(o2[0].frame == 5);                   /* wraps to first */
+
+    jg_runtime_destroy(rt);
+    jg_runtime_destroy(rt2);
+    return 0;
+}
+
 /* Tag 0x22 (FUN_1008_9f30): run one record of a **type-9** script table.
    n = var[counter]; run the n-th table record when n < count, else the `alt`
    script; then increment the counter. JUNGMAIN's menu idle sequence rides on
@@ -3052,6 +3122,7 @@ int main(void) {
     if (test_create_keeps_bank()) return 1;
     if (test_tag20_gate()) return 1;
     if (test_table22_step()) return 1;
+    if (test_frame_window_advance()) return 1;
     if (test_behaviour_large_steps()) return 1;
     if (test_behaviour_interval_kind14()) return 1;
     if (test_behaviour_kind7_tail()) return 1;
