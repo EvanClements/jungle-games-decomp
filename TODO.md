@@ -111,9 +111,11 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
       128-byte slots of a 24-byte-entry descriptor block at
       `[0x10A0]:[0x10A2]`. Port still needs a runtime string table plus its
       populator.
-- [x] 124 (COLLIDE) decoded end-to-end — a two-body collision response over
-      four DS object-field pointers. **Port pending**; needs the DS addresses
-      the scripts pass and the `0x1726` fixed-point multiply.
+- [x] 124 (COLLIDE) decoded and **ported 2026-12-04** — a two-body collision
+      response over the scripts' own speed/angle/x/y variables (the DS
+      "pointers" are plain `&v` addresses, not object fields; the `0x1726`
+      multiply is a JUNGU01 trig helper, not a data dependency). See
+      `findings/collide.md` and the P0 entry.
 - [x] Toolchain/repo hygiene: GPL-3.0-or-later, linux/amd64 devcontainer,
       MSVC `/W4 /WX` cleanups, libm link, build docs.
 
@@ -443,6 +445,13 @@ Do the ones shipped content actually calls first.
       aliasing, negative wrap, scalar word truncation and `argc < 8`.
       Documented divergence: the original's early return hands back its DS
       selector `0x107B`; the port returns 0 (all 8 sites discard the result).
+      Review follow-ups (2026-12-04): the `base + atan2` rewrite now wraps in
+      16 bits like the original's `add` (spec §3.8 corrected); the stale
+      "32-bit cosine table at seg1 0x7C10" comment is fixed; tests added for
+      the negative/wrapping sqrt sum, 16-bit wrapping deltas, the sentinel
+      overflow, `&m1 == &a1` aliasing, and three vectors that pin the
+      four-digit `PI = 3.1415` (table entry 106 -> magnitude 2093; angle 57
+      -> heading 448; atan2 pair (-200,-182) -> magnitudes 9999).
 - [x] **131/132** — the object scratch word `+0x3E` (S_078/S_079) — done
       2026-12-03 (`test_object_attr`).
 - [x] **134 (27 sites) and 138 (8 sites).** Both are pixel tests: 134 is
@@ -739,6 +748,17 @@ plays bytes.
 - [ ] Menu hover/click handlers firing (needs P3 mouse slots).
 - [ ] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
+
+- [ ] **Verify the expression VM's array stride against the original.** The
+      124 port (and 121/122/123) treats `args[k]` as a uid and indexes the
+      store with `expr.c`'s `idx.addr` = `uid + idx*2`; `collide.md` §11 reads
+      the original token as `DS-byte-address + idx*2`, i.e. one uid-word per
+      element, which would make the engine's element twice as far out for the
+      same index expression. `collide.md` §1.1 independently says the entity
+      arrays stride 2 uid words, so the two readings disagree. Dump res0724's
+      raw token stream (does the index expression carry an explicit `*2`?)
+      before relying on the slot mapping; the port is internally consistent
+      either way, and no shipped consumer reads the words unindexed.
 
 ### Loose analysis ends (low priority; nothing depends on them)
 - [ ] Type-1 sprite header field B meaning.

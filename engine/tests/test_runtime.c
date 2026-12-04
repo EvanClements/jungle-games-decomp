@@ -1896,6 +1896,115 @@ static int test_builtin_collide(void) {
         CHECK(jg_runtime_var_get(rt, D) == 7);
     }
 
+    /* The 32-bit sum goes negative: cC = +32768, sA = -32768 makes
+       cC^2 + sA^2 == 0x80000000. FSQRT of the negative value is invalid and
+       FISTPL stores 0x80000000, whose low word is 0; a port that took the
+       sum as a C int32 would instead produce 46341 -> 46341 & 0xFFFF. */
+    {
+        const int32_t pos[4] = {0, 30000, 0, 0};    /* sentinel: base = x1 = 0 */
+        jg_runtime_var_set(rt, A, -32768);
+        jg_runtime_var_set(rt, B, 900);             /* sin = 10000 */
+        jg_runtime_var_set(rt, C, -32768);
+        jg_runtime_var_set(rt, D, 1800);            /* cos = -10000 */
+        CHECK(collide_call(rt, pos, A, B, C, D) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 0);
+        CHECK(jg_runtime_var_get(rt, B) == 3150);
+        CHECK(jg_runtime_var_get(rt, C) == 0);
+        CHECK(jg_runtime_var_get(rt, D) == 0);
+    }
+
+    /* 16-bit wrapping deltas: x2-x1 = 32767-(-32768) wraps to -1, so the
+       base is atan2(0,-1) = 1800. A 32-bit delta would give base 0 and a
+       different angle pair (450/1350 instead of 1350/450). */
+    {
+        const int32_t pos[4] = { -32768, 0, 32767, 0 };
+        jg_runtime_var_set(rt, A, 1000);
+        jg_runtime_var_set(rt, B, 450);
+        jg_runtime_var_set(rt, C, 1000);
+        jg_runtime_var_set(rt, D, 1350);
+        CHECK(collide_call(rt, pos, A, B, C, D) == 450);
+        CHECK(jg_runtime_var_get(rt, A) == 999);
+        CHECK(jg_runtime_var_get(rt, B) == 1350);
+        CHECK(jg_runtime_var_get(rt, C) == 999);
+        CHECK(jg_runtime_var_get(rt, D) == 450);
+    }
+
+    /* Sentinel with an unnormalised base near the int16 limit: base x1 =
+       32767, and the rewrite adds the base with a 16-bit wrap (0x103D/0x1063)
+       before normalising. Without the wrap this vector yields different
+       angles (a spec-inherited edge, fixed in the port). */
+    {
+        const int32_t pos[4] = { 32767, 30000, 0, 0 };
+        jg_runtime_var_set(rt, A, 1000);
+        jg_runtime_var_set(rt, B, 450);
+        jg_runtime_var_set(rt, C, 1000);
+        jg_runtime_var_set(rt, D, 900);
+        CHECK(collide_call(rt, pos, A, B, C, D) == 21);
+        CHECK(jg_runtime_var_get(rt, A) == 614);
+        CHECK(jg_runtime_var_get(rt, B) == 3366);
+        CHECK(jg_runtime_var_get(rt, C) == 1272);
+        CHECK(jg_runtime_var_get(rt, D) == 21);
+    }
+
+    /* Aliased magnitude/heading (aA == aB): the heading decrement writes the
+       shared cell before the magnitude is read, so m1 becomes 1000-900. The
+       later heading store overwrites *m1, leaving the new angle there. */
+    {
+        const int32_t pos[4] = { 900, 30000, 0, 0 };   /* base = x1 = 900 */
+        jg_runtime_var_set(rt, A, 1000);               /* m1 == a1 */
+        jg_runtime_var_set(rt, C, 1000);
+        jg_runtime_var_set(rt, D, 500);
+        CHECK(collide_call(rt, pos, A, A, C, D) == 87);
+        CHECK(jg_runtime_var_get(rt, A) == 912);       /* last store: ang1 */
+        CHECK(jg_runtime_var_get(rt, C) == 649);
+        CHECK(jg_runtime_var_get(rt, D) == 87);
+    }
+
+    /* Four-digit pi pinning, three ways.
+       (a) Table: T[106] = 1839 under floor(10000*sin(i*3.1415/1800)+0.5) but
+           1840 under exact pi, so the first magnitude is 2093 (2094 with
+           M_PI).
+       (b) atan2 scale: atan2(sin 57, 1000) truncates to 448 with 3.1415 and
+           447 with exact pi.
+       (c) atan2 scale again through a wrapping-ish pair: (-200,-182) gives
+           magnitudes 9999 with 3.1415 and 10000 with exact pi. */
+    {
+        const int32_t pos[4] = { 0, 30000, 0, 0 };     /* base 0 */
+        jg_runtime_var_set(rt, A, 10000);
+        jg_runtime_var_set(rt, B, 106);
+        jg_runtime_var_set(rt, C, 1000);
+        jg_runtime_var_set(rt, D, 0);
+        CHECK(collide_call(rt, pos, A, B, C, D) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 2093);
+        CHECK(jg_runtime_var_get(rt, B) == 614);
+        CHECK(jg_runtime_var_get(rt, C) == 9829);
+        CHECK(jg_runtime_var_get(rt, D) == 0);
+    }
+    {
+        const int32_t pos[4] = { 0, 30000, 0, 0 };
+        jg_runtime_var_set(rt, A, 10000);
+        jg_runtime_var_set(rt, B, 57);
+        jg_runtime_var_set(rt, C, 1000);
+        jg_runtime_var_set(rt, D, 0);
+        CHECK(collide_call(rt, pos, A, B, C, D) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 1409);
+        CHECK(jg_runtime_var_get(rt, B) == 448);
+        CHECK(jg_runtime_var_get(rt, C) == 9951);
+        CHECK(jg_runtime_var_get(rt, D) == 0);
+    }
+    {
+        const int32_t pos[4] = { 0, 0, -200, -182 };
+        jg_runtime_var_set(rt, A, 10000);
+        jg_runtime_var_set(rt, B, 0);
+        jg_runtime_var_set(rt, C, 10000);
+        jg_runtime_var_set(rt, D, 0);
+        CHECK(collide_call(rt, pos, A, B, C, D) == 0);
+        CHECK(jg_runtime_var_get(rt, A) == 9999);
+        CHECK(jg_runtime_var_get(rt, B) == 0);
+        CHECK(jg_runtime_var_get(rt, C) == 9999);
+        CHECK(jg_runtime_var_get(rt, D) == 0);
+    }
+
     jg_runtime_destroy(rt);
     return 0;
 }

@@ -895,10 +895,13 @@ static void store_bparams(jg_object *o, uint16_t fn, const int32_t *args,
 /* ---- math builtins (JUNGU01 x87 helpers) ----------------------------- */
 
 /* JUNGU01 represents angles as degrees * 10 (a full circle is 3600) and
-   cos/sin as fixed-point * 10000 (so 1.0 == 10000). Verified against the
-   COSINE/SINE wrappers: they subtract 900 (90 deg) and normalize against
-   3600 before a table/FPU lookup; the cosine table at seg1 0x7C10 stores
-   32-bit values around +-10000. */
+   cos/sin as fixed-point * 10000 (so 1.0 == 10000). The 49/65/66/126/128/133
+   helpers below use the host libm with exact pi (llround); builtin 124 needs
+   the DLL's own 16-bit table and four-digit pi instead (see the COLLIDE block
+   and findings/collide.md section 4: DGROUP 0x38 holds 901 int16 entries,
+   T[i] = floor(10000*sin(i*3.1415/1800)+0.5), not a 32-bit cosine table at
+   seg1 0x7C10 -- that was a file-offset misreading). A follow-up may repoint
+   these helpers at the table; until then the two rounding models coexist. */
 static int32_t jg_cos_deg10(int32_t angle) {
     double rad = angle * (3.14159265358979323846 / 1800.0);
     return (int32_t)llround(cos(rad) * 10000.0);
@@ -996,11 +999,14 @@ static int32_t jg_sqrt_trunc(uint32_t x) {
    args are (x1, y1, x2, y2, &m1, &a1, &m2, &a2): the scalars are script
    values, word-truncated here as the wrapper's 16-bit pushes are, and the
    four pointers are uid-space words -- the expression VM's push.addr pushes
-   the uid and idx.addr adds 2*idx, so the uid store is exactly the address
-   space the original dereferences (as for 121/122/123). m is the speed
-   (magnitude), a the heading in degrees*10. Nothing here resolves an object
-   handle or touches a descriptor: the pointers are the script's own
-   position/speed/angle arrays. */
+   the uid and idx.addr adds 2*idx, so the uid store is the address space the
+   original dereferences (as for 121/122/123). m is the speed (magnitude), a
+   the heading in degrees*10. Nothing here resolves an object handle or
+   touches a descriptor: the pointers are the script's own
+   position/speed/angle arrays. Documented uid-store divergences (collide.md
+   section 6): a pointer >= 0x159F is dropped on write and synthesised on
+   read (handle space), and an index crossing 0x13FE lands in the local
+   window; no shipped site does either. */
 static int32_t collide(jg_runtime *rt, const int32_t *args) {
     int16_t x1 = (int16_t)args[0], y1 = (int16_t)args[1];
     int16_t x2 = (int16_t)args[2], y2 = (int16_t)args[3];
@@ -1047,9 +1053,12 @@ static int32_t collide(jg_runtime *rt, const int32_t *args) {
     int32_t n1 = jg_sqrt_trunc((uint32_t)(cC * cC) + (uint32_t)(sA * sA));
     int32_t n2 = jg_sqrt_trunc((uint32_t)(sC * sC) + (uint32_t)(cA * cA));
 
-    /* 1026..1069: rotate the new vectors back into the world frame. */
-    int32_t ang1 = jg_norm3600(base + jg_atan2_deg10_trunc(sA, cC));
-    int32_t ang2 = jg_norm3600(base + jg_atan2_deg10_trunc(sC, cA));
+    /* 1026..1069: rotate the new vectors back into the world frame. The
+       original adds the base with a 16-bit `add`, so wrap before normalising
+       (only reachable through the y1==30000 sentinel with |x1| near 32000;
+       shipped sites pass small angles). */
+    int32_t ang1 = jg_norm3600((int16_t)(base + jg_atan2_deg10_trunc(sA, cC)));
+    int32_t ang2 = jg_norm3600((int16_t)(base + jg_atan2_deg10_trunc(sC, cA)));
 
     /* Store order is the original's (0fdf, 1023, 1049, 106f): the second
        magnitude lands last, so a site that passes one address for both

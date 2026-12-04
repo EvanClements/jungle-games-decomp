@@ -298,8 +298,9 @@ static void collide(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2,
     int32_t s2 = sC * sC + cA * cA;
     *ptrA = (int16_t)(int32_t)sqrt_trunc((double)s1);      /* FSQRT + FISTPL truncate */
     *ptrC = (int16_t)(int32_t)sqrt_trunc((double)s2);
-    *ptrB = (int16_t)norm3600(base + atan2_deg10_trunc(sA, cC));
-    *ptrD = (int16_t)norm3600(base + atan2_deg10_trunc(sC, cA));
+    /* The original adds the base with a 16-bit `add`, so wrap first. */
+    *ptrB = (int16_t)norm3600((int16_t)(base + atan2_deg10_trunc(sA, cC)));
+    *ptrD = (int16_t)norm3600((int16_t)(base + atan2_deg10_trunc(sC, cA)));
 }
 ```
 
@@ -374,6 +375,8 @@ interpolation** (quantisation up to 1 unit, i.e. 0.0001).
 | case | original behaviour | port |
 |---|---|---|
 | `*ptrA == 0 && *ptrC == 0` | return, **no writes** | same |
+| sentinel `y1 == 30000` with \|x1\| near 32000 | `base + atan2` wraps in 16 bits before NORMALIZEANGLE | the engine wraps; unreachable from the 8 shipped sites (they pass 900/2700/`v1401`), and the earlier §3.8 text had missed the wrap |
+| pointer word >= 0x159F / an index crossing 0x13FE | unreachable | engine uid store: handle-space writes are dropped, reads synthesised, and the local window starts at 0x13FE -- documented divergences, no shipped site does either |
 | only one magnitude 0 | runs; the 0 side yields `cA/sA = 0`, `atan2(0,0) = 0` (x87 FPATAN of (0,0) = 0) | `atan2(0,0)` must yield 0, not NaN (C `atan2(0,0)` is 0 — OK) |
 | `y1 == 30000` | base = `x1` raw; `x2`,`y2` never read | same |
 | base out of `0..3599` (sentinel misuse) | `*ptrB/ *ptrD` wrap mod 65536; cos/sin normalise internally; the final angles add the raw base and then normalise | keep base as `int16_t` and normalise only at the end |
