@@ -151,3 +151,61 @@ Port consequence: the "mouse-button slots" item is a phantom. Buttons need
 (a) `jg_runtime_set_key(1/2/4)` (already done; proven reachable through
 builtin 47 `GetKeyState`) and (b) a click event to the hit object's click
 script, using the existing event queue. No chord binding for buttons.
+
+## 7. The action layer, fully decoded and ported (2026-12-04)
+
+Three image-data constants settle the semantics:
+
+**Chord defaults (`DS:0x3C`, 12 bytes/slot)** -- the state bytes are *not*
+written by any script; only the VK byte is remapped (builtin 107 writes just
+that byte). Shipped image:
+
+```
+slot 0: 46 10  56 20  43 80  42 40  31 01  32 02    F V C B 1 2
+slot 1: 26 10  28 20  25 80  27 40  39 01  30 02    arrows 9 0
+        vk    state
+```
+
+Record order 0..5 = script field order 3,5,7,6,1,2 = up, down, left, right,
+button1, button2. So 0x10/0x20/0x80/0x40 are the four direction bits and
+0x01/0x02 the two buttons. B/C sit on 0x80/0x40 (left/right), F/V on
+0x10/0x20 (up/down).
+
+**Mask decoder (`DS:0x54`, 16 bytes)** -- verbatim:
+
+```
+00 03 05 88 07 0a 0c 88 06 09 0b 88 88 88 88 88
+```
+
+Index = held-direction mask (bit 1 = 0x10 key, 2 = 0x20, 4 = 0x40, 8 = 0x80).
+Codes: 3=up, 5=down, 7=right, 6=left, 9=up-left, 10=up-right, 11=down-left,
+12=down-right, 0=neutral, **0x88 = suppress** (opposites, or 3+ directions).
+
+**Per-player machine (`FUN_1008_3fe4(code, action+1)`)** -- param order is
+code first (4e6e pushes action+1 then the code, so the code lands at `[bp+4]`).
+`DS:0x48CB[action+1]` selects the player; the block is
+`DS:0x44BA + player*0x200`:
+
+```
++0x00  u16 history = history*16 + code      (rolling direction nibbles)
++0x02  u16 current code
++0x04  u16 held button mask   (codes 1/2/4/8 OR in; 0xF7/0xFB..0xFE AND out)
++0x06  u16 change-script handle
++0x1FB u8 kind (1/2/5, from 488e)
++0x1FC u8 remap flag -> code = DS:0x1C + code
++0x1FF u8 action+1            (so the action id is sb-1)
+```
+
+On every event it posts `ea92(code+0x8ACF, player+0x8ACF, change_script)`;
+after the drain the script sees (player, code) in its two frame slots. When
+`history == 0` it arms the auto-repeat timer (`FUN_1008_debe`, callback
+0x3EA2, delay `DS:0x48F7` -- zero in the image).
+
+Ported in `runtime.c`: `jg_runtime_input_bind/key_down/key_up/input_tick`
+plus `input_player_dispatch`, with `jg_runtime_ops.key_is_down` and
+`.input_timer_group` as the two seams. `jg_scene_tick` services the 200-unit
+release-settle timers (`1008:4fae`) before the script timers.
+
+Documented divergences: auto-repeat is not modelled (only its history
+nibble); VK 0x100 is rejected (the original indexes past the table into the
+first device block); chord VK 0 is treated as unbound.

@@ -538,6 +538,8 @@ size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
        queued script events (tag-0x1E posts and the mouse-over notifications)
        before this frame's timer handlers. */
     jg_runtime_event_dispatch(s->runtime);
+    /* 1008:4fae: release-settle timers (200 units), before the script timers. */
+    jg_runtime_input_tick(s->runtime, now_ms);
     uint16_t fns[MAX_TIMERS_HINT];
     size_t n = jg_runtime_poll_timers(s->runtime, now_ms, fns, MAX_TIMERS_HINT);
     for (size_t i = 0; i < n; i++)

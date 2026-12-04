@@ -679,10 +679,14 @@ builtin-107 chord record (`DS:0x3C + slot*12`, six `{vk,state}` pairs), with
 ties 107 and 137 together. The older §2/§13 model in `input_path.md` (4-slot
 `0x4ADB` table with a 4×256 poller, joystick buttons 1..4) is contradicted and
 must not be built on.
-- [ ] Port the key-action layer: table + latch + held-mask + code table +
-      settle timer, `jg_runtime_input_bind/key_down/key_up`, and the two
-      unresolved hooks (`dda6` normalise, `3fe4` dispatch) as documented
-      no-ops until Q2 is answered. Full plan in `findings/input_path_p3.md` §4.
+- [x] **Key-action layer ported 2026-12-04.** `jg_runtime_input_bind/
+      key_down/key_up/input_tick` + the per-player `3fe4` machine; the shipped
+      chord state bytes (`DS:0x3C`) and the 16-byte mask decoder (`DS:0x54`)
+      are image data, now constants in `runtime.c`; `dda6` and the
+      GetKeyState seed are ops hooks. Auto-repeat is not modelled (history
+      nibble only); VK 0x100 rejected (original overruns into the device
+      block); chord VK 0 = unbound. Test: `test_input_action_layer`.
+      Detail: `findings/input_path_p3.md` §7.
 - [ ] Fix builtin 137 to real `488e` semantics (owner map `DS:0x48CB`,
       mode 0 = release only, other-player guard, kind 2 → unbind the other
       slot). Today it only flips `status`, so player switches leave stale

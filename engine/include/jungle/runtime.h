@@ -193,6 +193,16 @@ typedef struct {
        means nothing is ever under the pointer. */
     uint16_t (*hit_test)(void *ctx, int32_t x, int32_t y);
 
+    /* Is the physical key `vk` currently down? Used by the key-action bind
+       pass (FUN_1008_4fde's GetKeyState step) to catch keys held while a
+       chord is installed. NULL = nothing is held. */
+    bool (*key_is_down)(void *ctx, uint16_t vk);
+
+    /* Select the timer group tied to an input action (FUN_1008_dda6: it
+       searches the DS:0x5711 table for the action id and enables that group).
+       Called on every action-layer event. May be NULL. */
+    void (*input_timer_group)(void *ctx, uint8_t action);
+
     void *ctx;
 } jg_runtime_ops;
 
@@ -306,6 +316,42 @@ bool              jg_runtime_key_down(const jg_runtime *rt, uint16_t vk);
    table. */
 #define JG_CHORD_SLOTS 2u
 #define JG_CHORD_WORDS 6u
+
+/* --- P3 key-action layer (JUNGLE.EXE 1008:4fde / 4e6e / 4efc / 3fe4) ----
+   DS:0x40BA holds 256 stride-4 entries {action, latch, state} keyed by VK,
+   derived from the builtin-107 chord at DS:0x3C + slot*12. The chord's six
+   {vk,state} pairs only have their *vk* byte remapped (107 writes that byte
+   alone); the state bytes are the fixed codes in the shipped image:
+   0x10/0x20/0x80/0x40 = the four direction keys (record order = script field
+   order 3,5,7,6) and 0x01/0x02 = the two buttons. `FUN_1008_4e6e` folds a
+   direction key's bit into DS:0x48D1[action] and decodes the mask through the
+   shipped 16-byte table DS:0x54 into an 8-way direction code:
+   bits 1/2/4/8 -> 3/5/7/6 (single), 9/10/11/12 (diagonals), 0x88 = suppress.
+   `FUN_1008_3fe4` then feeds the per-player block (DS:0x44BA + player*0x200:
+   history at +0, current code at +2, held buttons at +4, change-script at
+   +6) and posts an event to the change script with the player and code. */
+#define JG_INPUT_ACTIONS 256u
+#define JG_INPUT_PLAYERS 2u
+#define JG_INPUT_SETTLE  8u
+
+void     jg_runtime_input_bind(jg_runtime *rt, uint8_t handler, uint8_t action);
+int      jg_runtime_input_key_down(jg_runtime *rt, uint16_t vk);
+int      jg_runtime_input_key_up(jg_runtime *rt, uint16_t vk);
+/* Service the 200-unit release-settle timers (FUN_1008_4fae). */
+void     jg_runtime_input_tick(jg_runtime *rt, uint32_t now_ms);
+/* DS:0x5A5D: input and frame logic off (the pause/ESC handler flips it). */
+void     jg_runtime_input_set_disabled(jg_runtime *rt, bool disabled);
+/* Per-player change script (DS:0x44BA+p*0x200 + 6, handle; 0 = none). */
+void     jg_runtime_input_set_script(jg_runtime *rt, unsigned player,
+                                     uint16_t script);
+/* DS:0x48CB[action+1] = player (FUN_1008_488e). */
+void     jg_runtime_input_set_owner(jg_runtime *rt, uint8_t action_plus_1,
+                                    uint8_t player);
+/* Current direction code / held-button mask / rolling history of a player. */
+uint16_t jg_runtime_input_state(const jg_runtime *rt, unsigned player);
+uint16_t jg_runtime_input_buttons(const jg_runtime *rt, unsigned player);
+uint16_t jg_runtime_input_history(const jg_runtime *rt, unsigned player);
+
 uint16_t          jg_runtime_chord_word(const jg_runtime *rt, unsigned slot,
                                         unsigned word);
 

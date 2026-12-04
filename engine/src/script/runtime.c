@@ -30,6 +30,12 @@ typedef struct {
     uint16_t arg2;      /* resolved arg 1, parked in uid 0x13FF */
 } jg_script_event;
 
+typedef struct { uint8_t action, latch, state; } jg_keyact;
+typedef struct {
+    uint16_t history, current, buttons, script;
+    uint8_t  remap;
+} jg_input_player;
+
 struct jg_runtime {
     int32_t       *vars;      /* GLOBAL_VARS entries, uid-indexed */
     int32_t        locals[LOCALS_CAP];
@@ -54,6 +60,16 @@ struct jg_runtime {
        consumed: the binding pass FUN_1008_4fde and the FUN_1008_4e6e key
        poller it feeds are unported. */
     uint16_t       chord[JG_CHORD_SLOTS][JG_CHORD_WORDS];
+    /* P3 key-action layer (see runtime.h). The state bytes come from the
+       shipped image, not from scripts: record order 0..5 -> field order
+       3,5,7,6,1,2 -> up,down,left,right,button1,button2. */
+    jg_keyact      keyact[JG_INPUT_ACTIONS];
+    uint8_t        action_mask[JG_INPUT_ACTIONS];   /* DS:0x48D1 */
+    uint8_t        input_owner[256];                /* DS:0x48CB */
+    jg_input_player input_player[JG_INPUT_PLAYERS];
+    struct { uint8_t action; uint32_t due; bool live; }
+                   input_settle[JG_INPUT_SETTLE];
+    bool           input_disabled;                  /* DS:0x5A5D */
     /* Builtin 137 (1008:1a3a -> FUN_1008_488e): the two player input-device
        slots at DS:0x44BA, reduced to kind + attached state. The polling
        backend (joySetCapture/GetKeyState) is a platform concern. */
@@ -1166,6 +1182,155 @@ static void event_append(jg_runtime *rt, uint16_t target, uint16_t arg1,
    uid (the original keeps DS:0x5771 records in uid form and resolves them
    again at drain time), which also covers a handler held in a local or a
    static global. */
+/* ---- P3 key-action layer ------------------------------------------------ */
+
+/* DS:0x54: 16-byte mask -> direction-code table, verbatim from the image.
+   0x88 suppresses the event (opposite keys, or three-plus directions). */
+static const uint8_t k_mask_code[16] = {
+    0x00, 0x03, 0x05, 0x88, 0x07, 0x0A, 0x0C, 0x88,
+    0x06, 0x09, 0x0B, 0x88, 0x88, 0x88, 0x88, 0x88
+};
+/* DS:0x3C pair state bytes (record order): up, down, left, right, button1,
+   button2. Builtin 107 rewrites only the vk byte of each pair. */
+static const uint8_t k_chord_state[6] = { 0x10, 0x20, 0x80, 0x40, 0x01, 0x02 };
+
+/* FUN_1008_3fe4(code, action+1): the per-player direction/button machine. */
+static void input_player_dispatch(jg_runtime *rt, uint8_t code,
+                                  uint8_t action_plus_1) {
+    if (action_plus_1 == 0) return;
+    unsigned p = rt->input_owner[action_plus_1];
+    if (p >= JG_INPUT_PLAYERS) p = 0;
+    jg_input_player *pl = &rt->input_player[p];
+    switch (code) {
+    case 0x00: pl->current = 0; break;
+    case 0x01: case 0x02: case 0x04: case 0x08: pl->buttons |= code; break;
+    case 0xF7: case 0xFB: case 0xFC: case 0xFD: case 0xFE:
+        pl->buttons &= code; break;
+    default:
+        pl->current = code;
+        if (pl->remap) code = (uint8_t)jg_runtime_global_get(rt, code + 0x1C);
+        break;
+    }
+    if (pl->script)
+        /* The original posts raw uid words (player+0x8ACF, code+0x8ACF);
+           the drain resolves them to the values below. */
+        event_append(rt, (uint16_t)(pl->script + 0x8ACF),
+                     (uint16_t)p, (uint16_t)code);
+    if (pl->history == 0) {
+        /* FUN_1008_debe arms the auto-repeat timer (callback 0x3EA2, delay
+           DS:0x48F7 -- zero in the shipped image). The port keeps only the
+           history nibble; auto-repeat is not modelled (documented). */
+    }
+    pl->history = (uint16_t)(pl->history * 16 + code);
+    pl->remap = 0;  /* block+1 is cleared by the original */
+}
+
+static void input_timer_group(jg_runtime *rt, uint8_t action) {
+    if (rt->ops.input_timer_group)
+        rt->ops.input_timer_group(rt->ops.ctx, action);
+}
+
+void jg_runtime_input_bind(jg_runtime *rt, uint8_t handler, uint8_t action) {
+    if (!rt) return;
+    for (unsigned vk = 0; vk < JG_INPUT_ACTIONS; vk++)
+        if (rt->keyact[vk].action == action) {
+            rt->keyact[vk].latch = 0;
+            rt->keyact[vk].state = 0;
+        }
+    if (handler == 0) return;
+    rt->action_mask[action] = 0;
+    for (unsigned i = 0; i < JG_CHORD_WORDS; i++) {
+        uint16_t vk = rt->chord[action][i];
+        if (vk == 0 || vk >= JG_INPUT_ACTIONS) continue;  /* unbound slot */
+        rt->keyact[vk].action = action;
+        rt->keyact[vk].latch = handler;
+        rt->keyact[vk].state = k_chord_state[i];
+        if (rt->ops.key_is_down && rt->ops.key_is_down(rt->ops.ctx, vk))
+            jg_runtime_input_key_down(rt, vk);
+    }
+}
+
+int jg_runtime_input_key_down(jg_runtime *rt, uint16_t vk) {
+    if (!rt || rt->input_disabled) return 1;
+    if (vk > 0xFF) return 1;      /* the original accepts 0x100 and writes
+                                     into the device block; we reject it */
+    jg_keyact *e = &rt->keyact[vk];
+    if (e->latch == 0) return 1;  /* consumed, or not bound */
+    e->latch = 0;
+    uint8_t state = e->state, action = e->action;
+    if (state == 0x10 || state == 0x20 || state == 0x40 || state == 0x80) {
+        rt->action_mask[action] |= (uint8_t)(state >> 4);
+        input_timer_group(rt, action);
+        state = k_mask_code[rt->action_mask[action]];
+        if (state == 0x88) return 0;
+    }
+    input_player_dispatch(rt, state, (uint8_t)(action + 1));
+    return 0;
+}
+
+int jg_runtime_input_key_up(jg_runtime *rt, uint16_t vk) {
+    if (!rt) return 1;
+    if (vk > 0xFF) return 1;
+    jg_keyact *e = &rt->keyact[vk];
+    if (e->state == 0) return 1;
+    e->latch = 1;                 /* re-arm */
+    uint8_t state = e->state, action = e->action;
+    if (state == 0x10 || state == 0x20 || state == 0x40 || state == 0x80) {
+        rt->action_mask[action] &= (uint8_t)~(state >> 4);
+        if (rt->action_mask[action] != 0) {
+            /* FUN_1008_debe: 0xC8 units, callback 1008:3dce. */
+            for (size_t i = 0; i < JG_INPUT_SETTLE; i++)
+                if (!rt->input_settle[i].live) {
+                    rt->input_settle[i].live = true;
+                    rt->input_settle[i].action = action;
+                    rt->input_settle[i].due = rt->now + 200;
+                    break;
+                }
+        }
+        input_timer_group(rt, action);
+        state = k_mask_code[rt->action_mask[action]];
+    } else {
+        state = (uint8_t)~state;  /* non-modifier release dispatches ~state */
+    }
+    if (state != 0x88)
+        input_player_dispatch(rt, state, (uint8_t)(action + 1));
+    return 0;
+}
+
+void jg_runtime_input_tick(jg_runtime *rt, uint32_t now_ms) {
+    if (!rt) return;
+    for (size_t i = 0; i < JG_INPUT_SETTLE; i++) {
+        if (!rt->input_settle[i].live) continue;
+        if ((int32_t)(now_ms - rt->input_settle[i].due) < 0) continue;
+        rt->input_settle[i].live = false;
+        uint8_t action = rt->input_settle[i].action;
+        uint8_t state = k_mask_code[rt->action_mask[action]];
+        if (state != 0x88)
+            input_player_dispatch(rt, state, (uint8_t)(action + 1));
+    }
+}
+
+void jg_runtime_input_set_disabled(jg_runtime *rt, bool disabled) {
+    if (rt) rt->input_disabled = disabled;
+}
+void jg_runtime_input_set_script(jg_runtime *rt, unsigned player,
+                                 uint16_t script) {
+    if (rt && player < JG_INPUT_PLAYERS) rt->input_player[player].script = script;
+}
+void jg_runtime_input_set_owner(jg_runtime *rt, uint8_t action_plus_1,
+                                uint8_t player) {
+    if (rt) rt->input_owner[action_plus_1] = player;
+}
+uint16_t jg_runtime_input_state(const jg_runtime *rt, unsigned player) {
+    return (rt && player < JG_INPUT_PLAYERS) ? rt->input_player[player].current : 0;
+}
+uint16_t jg_runtime_input_buttons(const jg_runtime *rt, unsigned player) {
+    return (rt && player < JG_INPUT_PLAYERS) ? rt->input_player[player].buttons : 0;
+}
+uint16_t jg_runtime_input_history(const jg_runtime *rt, unsigned player) {
+    return (rt && player < JG_INPUT_PLAYERS) ? rt->input_player[player].history : 0;
+}
+
 void jg_runtime_post_event(jg_runtime *rt, uint16_t target_word,
                            uint16_t arg1_word, uint16_t arg2_word) {
     uint16_t target =

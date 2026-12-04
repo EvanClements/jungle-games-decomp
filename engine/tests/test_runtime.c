@@ -2239,6 +2239,79 @@ static int test_builtin_type21(void) {
     return 0;
 }
 
+
+/* P3 key-action layer: FUN_1008_4fde bind, 4e6e key-down, 1008:4efc key-up,
+   1008:4fae settle and 3fe4's per-player machine. The chord's state bytes
+   are the shipped image's fixed direction codes (0x10/0x20/0x80/0x40 then
+   0x01/0x02); 0x54 decodes the held-direction mask. */
+static int test_input_action_layer(void) {
+    call_log log;
+    memset(&log, 0, sizeof log);
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.call_script = mock_script;
+    ops.ctx = &log;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    log.rt = rt;
+
+    static const int32_t field[6] = { 3, 5, 7, 6, 1, 2 };
+    static const int32_t vk[6] = { 0x46, 0x56, 0x43, 0x42, 0x31, 0x32 };
+    for (int i = 0; i < 6; i++) {
+        const int32_t a[3] = { 0, field[i], vk[i] };
+        CHECK(builtin_n(rt, 107, a, 3) == 0);
+    }
+
+    /* Nothing is bound until 4fde runs. */
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 1);
+    jg_runtime_input_bind(rt, 1, 0);
+
+    /* Up (state 0x10 -> bit 1 -> code 3). */
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 0);
+    CHECK(jg_runtime_input_state(rt, 0) == 3);
+    CHECK(jg_runtime_input_history(rt, 0) == 3);
+    /* The latch is one-shot until a release re-arms it. */
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 1);
+    /* Up+Down = mask 3 -> 0x88, suppressed: the current code stays. */
+    CHECK(jg_runtime_input_key_down(rt, 0x56) == 0);
+    CHECK(jg_runtime_input_state(rt, 0) == 3);
+    /* Button 1 (state 0x01) is not a direction: it ORs the button mask. */
+    CHECK(jg_runtime_input_key_down(rt, 0x31) == 0);
+    CHECK(jg_runtime_input_buttons(rt, 0) == 1);
+    /* The original accepts 0x100 and writes into the device block; rejected. */
+    CHECK(jg_runtime_input_key_down(rt, 0x100) == 1);
+
+    /* Releases re-arm and clear; the last one (mask 0 -> code 0) fires. */
+    CHECK(jg_runtime_input_key_up(rt, 0x42) == 0);
+    CHECK(jg_runtime_input_key_up(rt, 0x56) == 0);   /* mask 1 -> code 3 */
+    CHECK(jg_runtime_input_key_up(rt, 0x46) == 0);   /* mask 0 -> settle */
+    jg_runtime_input_tick(rt, 200);
+    CHECK(jg_runtime_input_state(rt, 0) == 0);
+
+    /* Unbind sweeps every entry of that action and arms nothing. */
+    jg_runtime_input_bind(rt, 0, 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 1);
+
+    /* Change script: FUN_1008_3fe4 posts (player uid, code uid) to it. */
+    jg_runtime_input_bind(rt, 1, 0);
+    jg_runtime_input_set_script(rt, 0, 559);
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 0);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    CHECK(log.fn == 559 && log.argc == 2);
+    CHECK(log.arg0 == 0 && log.arg1 == 3);   /* player 0, code 3 */
+
+    /* Owner map: 0x48CB[action+1] selects the player block. */
+    jg_runtime_input_set_owner(rt, 1, 1);
+    jg_runtime_input_set_script(rt, 1, 570);
+    CHECK(jg_runtime_input_key_up(rt, 0x46) == 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x56) == 0);
+    CHECK(jg_runtime_input_state(rt, 1) == 5);
+    CHECK(jg_runtime_event_dispatch(rt) >= 1);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 static int test_builtin_collide(void) {
     jg_runtime *rt = jg_runtime_create(NULL);
     CHECK(rt != NULL);
@@ -2717,6 +2790,7 @@ int main(void) {
     if (test_builtin_fixed_point()) return 1;
     if (test_builtin_path_builtin()) return 1;
     if (test_builtin_type21()) return 1;
+    if (test_input_action_layer()) return 1;
     if (test_builtin_collide()) return 1;
     if (test_iskeydown()) return 1;
     if (test_builtin_cursor()) return 1;
