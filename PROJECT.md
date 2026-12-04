@@ -314,6 +314,20 @@ Three call namespaces behind the two call tokens:
   handles are first-class values — scripts do `v = builtin_140(...)` then
   call through the variable.
 
+  Two details that decide the interpreter (decode in
+  `findings/script_frames.md`, 2026-12-04). **The locals window descends**:
+  `addr(uid) = [DS:0x10AC] + 0x27FC - 2*uid`, so uid 0x13FE+k is the k-th
+  word *below* the frame base, and the call handler parks argument k exactly
+  there. Because the frame is only `frame_size` words wide, a callee's slot k
+  aliases the caller's slot `frame_size + k` — shipped JUNGHIPP res2432
+  passes `frame=1, argc=2` and depends on its own slot 0 surviving. **Tokens
+  0x25/0x26 peek the top of stack** (never pop), push the short-circuit
+  constant on top of it (net +1), and jump to `opcode + 1 + skip`, i.e. the
+  distance includes their own 2-byte operand and the target is normally the
+  `&&`/`||` that recombines the pair. Both were inverted in the engine until
+  2026-12-04, which cost JUNGHIPP 200,127 bogus script calls and six
+  expression-stack underflows per corpus run.
+
 Named from pseudocode (in `stream_builtins`): 46 = random(min,max), 98 =
 abs, 135/136 = min/max, 110/130 = boolean-global setters, 105/129 =
 current-object get/swap on the `0x14E2`-family globals, 118 = string copy.

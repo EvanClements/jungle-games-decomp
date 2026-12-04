@@ -41,9 +41,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 The corpus tests (`test_corpus`, `test_scene`, `test_audio`,
-`test_walk_corpus`) self-skip unless `JUNGLE_DATA` points at a directory
-holding the original `.BIN` files. Those files are copyrighted and are not
-in this repo:
+`test_walk_corpus`, `oracle_menu`) self-skip unless `JUNGLE_DATA` points at a
+directory holding the original `.BIN` files. Those files are copyrighted and
+are not in this repo:
 
 ```bash
 export JUNGLE_DATA=/path/to/JUNGLE
@@ -53,8 +53,17 @@ mkdir -p "$JUNGLE_DATA/traces"
 for f in "$JUNGLE_DATA"/*.BIN; do
   python3 tools/parse7l.py dis --trace --quiet "$f" > "$JUNGLE_DATA/traces/$(basename "$f").trace"
 done
+# optional: the oracle gate also needs a captured frame of the original
+# (copyrighted; capture recipe in findings/oracle.md)
+export JUNGLE_ORACLE_REF=/path/to/JUNGMAIN_menu.raw.bin
 ctest --test-dir build --output-on-failure
 ```
+
+`test_scene` asserts, for all 13 containers, that the interpreter raises no
+faults (failed records, expression underflows, step-cap loops, nesting) and
+pins the per-container script-call and object counts. `oracle_menu` runs the
+frame comparison below and fails when menu agreement drops below the pinned
+floors -- it is the only test that measures the rewrite against the original.
 
 ### Comparing the engine against the original
 
@@ -70,9 +79,12 @@ python3 tools/compare_frames.py \
     --diff-png /tmp/menu_diff.png
 ```
 
-It reports coverage, exact positional agreement, palette-index overlap and a
-per-tile layout report; `--ticks`/`--mouse` drive the scene before rendering
-and `--min-coverage`/`--min-match` make it exit non-zero for gating. The
+It reports coverage, exact positional agreement, palette-index overlap, a
+per-tile layout report, and the largest **clusters** of wrong-index pixels
+(`--clusters N`, connected regions with their box and dominant reference
+palette entries -- a big solid cluster is an absent or frozen sprite, not
+noise). `--ticks`/`--mouse` drive the scene before rendering and
+`--min-coverage`/`--min-match` make it exit non-zero for gating. The
 centred 7L world origin and the tag-0x06 page backdrop
 (`findings/scene_viewport.md`) are applied automatically, as the player does;
 `--no-viewport` reproduces the pre-viewport placement and `--ticks N` drives

@@ -130,10 +130,17 @@ jmp  1008:2CAB          ; shared "push AX as result" exit
   `1008:1CDC`) produced, and `1008:1CDC` pushes a **DS address**, not a raw
   uid: `uid < 0x13FE → uid*2 + 0x151E`, else `[0x10AC] + 0x27FC - 2*uid`.
   **The engine's equivalent address space is the uid itself**
-  (`expr.c` push.addr pushes the uid; `idx.addr` adds `2*idx`), so a pointer
-  argument dereferences with `jg_runtime_var_get(rt, (uint16_t)args[k])` /
+  (`expr.c` push.addr pushes the uid), so a pointer argument dereferences
+  with `jg_runtime_var_get(rt, (uint16_t)args[k])` /
   `jg_runtime_var_set(...)` — exactly what builtins 121/122/123 already do
   in `pair_at`/`pair_split` (`engine/src/script/runtime.c:900-937`).
+
+  Two corrections from the 2026-12-04 frame decode
+  (`findings/script_frames.md`): the local case **descends**, which the engine
+  now mirrors (uid 0x13FE+k = the k-th word below the frame base), and
+  `idx.addr` must therefore add `2*idx` bytes = **one uid word**, sign-flipped
+  inside the locals region — `expr.c`'s `a + b*2` is wrong but currently
+  unobservable (every shipped writer and reader shares the token pair).
 - COLLIDE's prologue saves `AX` into `DS` (`mov $0x107B,%ax; mov %ax,%ds`);
   `AX` is never cleared, so the early `return` hands the caller the DLL's DS
   value (`0x107B`). On the normal path `AX` ends up holding the last

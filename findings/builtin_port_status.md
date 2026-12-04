@@ -242,23 +242,31 @@ v13FF, ... and **zero** reads of v159E).
   object the switch does not dispatch on changes the hover but not v0012; a
   point outside every object clears both).
 
-**Local-frame mapping fixed in the same change** (it blocked the shipped
-chain): the engine mapped uid -> `locals[fp + (0x159E - uid)]` and copied
-arguments only while `k < frame_size`, so a callee read its parameter at uid
-0x159E and a `frame=0,argc=1` call delivered nothing (JUNGBURP res1130 ->
-res1131 then recursed through handle 0). `1008:1b5e` lowers `DS:0x10AC` by
-`frame_size` and parks all `argc` arguments against the new base regardless of
-it, argument 0 at the base itself: the callee reads argument k at uid
-0x13FE + k. The engine now does the same (`fp` = index of uid 0x13FE,
-`locals[fp + (uid - 0x13FE)]`, all `argc` arguments copied).
+**Local-frame mapping fixed twice.** The 2026-12-03 change mapped uid ->
+`locals[fp + (0x159E - uid)]` and copied arguments only while
+`k < frame_size`, so a callee read its parameter at uid 0x159E and a
+`frame=0,argc=1` call delivered nothing (JUNGBURP res1130 -> res1131 then
+recursed through handle 0). `1008:1b5e` lowers `DS:0x10AC` by `frame_size`
+and parks all `argc` arguments against the new base regardless of it,
+argument 0 at the base itself: the callee reads argument k at uid
+0x13FE + k. That part was right.
 
-One divergence follows from the fix. The original's local *addresses* descend
-from the frame base (`addr(0x13FE) + 2` addresses uid 0x13FD, which is outside
-the local range), while the engine's local uids ascend with its array index
-(uid 0x13FE + k). Nothing in shipped content computes a byte pointer into the
-locals region, so this is unreachable today -- but a later port that does
-(address-of a local slot, pointer walks inside a frame) must translate
-direction, not just offset.
+The *direction* was still wrong. The original's local addresses **descend**
+from the frame base (`addr = [DS:0x10AC] + 0x27FC - 2*uid`, spelled out in
+`FUN_1008_2020`), so uid 0x13FE+k is the k-th word **below** the base. With
+the engine ascending, a callee's slot k aliased the caller's slot
+`(k - frame_size)`: JUNGHIPP res2432's `frame=1, argc=2` call put the callee's
+slot 1 on the caller's loop counter (slot 0), which reset it every iteration
+and ran 200,127 script calls into the 1,000,000-step cap. The engine now
+indexes the window downward (`locals[fp - (uid - 0x13FE)]`) and the scene
+counts interpreter faults instead of dropping them. Full decode, numbers and
+the `0x25/0x26` short-circuit correction: `findings/script_frames.md`.
+
+That same decode fixes the array stride question: `0x06 idx.addr` adds
+`2*idx` to a byte address, i.e. **one uid word**, and the local region's
+direction flips the sign. `expr.c` still uses `a + b*2`; no shipped site
+observes it yet (writer and reader share the token pair), so it is a separate
+tested change, not a drive-by edit.
 
 **125 is dead code.** The decode (`1008:632a`) is a destructive overlap blit
 between two bitmap resources (669c/S_077/INTERSECTRECT/S_019 -> the RLE decoder

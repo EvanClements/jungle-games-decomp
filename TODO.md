@@ -4,18 +4,19 @@ Working checklist for the Jungle Games reverse-engineering effort.
 Companion to PROJECT.md (which holds the detailed findings); this file is
 the quick status board. Dates are completion dates.
 
-**Reconciled 2026-12-03 against `da90c3f` (branch `dev`, working tree clean,
-CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
-(13/13 containers match the `dis --trace` goldens).
+**Reconciled 2026-12-04 against `6a15f75` + the frame/token fixes on `dev`
+(working tree clean, CI green).** Build + all 17 tests pass locally with
+`JUNGLE_DATA` set (13/13 containers match the `dis --trace` goldens; the
+`oracle_menu` gate runs when `JUNGLE_ORACLE_REF` points at a capture).
 
 | Area | State |
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
-| Script VM (records + RPN + uid store + timers/events) | running |
+| Script VM (records + RPN + uid store + timers/events) | running; **0 interpreter faults in all 13 containers** (asserted) |
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); timeline trigger wired (focus -> timer 0 -> audio cue) and kind 21 implemented; what starts res551 still open |
+| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test**: menu 93.0% (94.2% w/ ticks). Residual is **absent/frozen sprites**, not phase: 6,892 px Pumbaa (no object paints there), 5,844 px waterfall (object 0 stuck on a type-13 frame), 1,644 px frog. Next: who advances `obj+0x46` in kind 1/15, and kinds 19/20/22 |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
@@ -486,27 +487,53 @@ Do the ones shipped content actually calls first.
       when `frame_size == 0`), which broke every shipped script-to-script call
       chain. Fixed with `fp` = the index of uid 0x13FE; nested-call and
       frame-width regressions in `test_script_call`/`test_script_call_nested`.
-      One documented divergence: uid-space *pointers* into the locals region
-      now ascend instead of descending (unreachable in shipped content).
+- [x] **The locals window descends (2026-12-04).** The argument fix above had
+      the *direction* wrong: the original's local address is
+      `[DS:0x10AC] + 0x27FC - 2*uid` (`FUN_1008_2020` spells it out), so uid
+      0x13FE+k is the k-th word **below** the frame base, and a callee's slot k
+      aliases the caller's slot `(frame_size + k)`. With the ascending copy a
+      `frame=1, argc=2` call put the callee's slot 1 on the caller's slot 0:
+      JUNGHIPP res2432's loop counter was reset every iteration and the scene
+      ran **200,127 script calls** into the 1,000,000-step cap. Fixed;
+      JUNGHIPP 133 calls / 9 objects, JUNGOPTS 195 -> 33. Decode, numbers and
+      the token-0x25/0x26 correction: `findings/script_frames.md`. Tests:
+      `test_script_call_nested` (pins the overlap) and
+      `test_script_call_frame_overlap` (replays the shipped shape).
+- [x] **Tokens 0x25/0x26 are peeks with an opcode-relative distance
+      (2026-12-04).** `FUN_1008_1bf2` cases `'%'`/`'&'`: the top of stack is
+      peeked (never popped), the short-circuit constant is pushed on top of it
+      (net +1), and the jump target is `opcode + 1 + skip` -- the distance
+      includes the token's own 2-byte operand and normally lands on the
+      `&&`/`||` that recombines the pair. The engine popped and skipped 2 bytes
+      short, which underflowed the expression stack 6x per corpus run
+      (JUNGHIPP res0463 `... 16 26 09 00 ...`). `test_expr` now uses the
+      shipped encoding plus a verbatim res0463 shape.
 - [x] **Script nesting guard.** `FUN_1008_cfe2` refuses to run a type-14
       stream more than 0x1E deep (`DS:0x1514`, fatal error 0x6A); the scene
       stops descending instead. Needed because the argument fix exposed deep
-      recursion in shipped content (see the open item below).
-- [ ] **JUNGOPTS's option menu recurses through handle 0.** After the
-      argument fix, JUNGOPTS res0085 calls `v0667[v13fe]` (a static
-      resource-id table entry, uid < 0x13FE); the engine fills that uid region
-      only from slot 3, so the entry is 0 and `callscript` re-enters resource 0
-      (scene init) until the nesting guard stops it (run_main: 22 calls before
-      the fix, 171 now). The original fills `DS:0x151E` from the resource
-      manager, so the entry is a real handle there. Needs the static-id table
-      model (uid < 0x13FE = resource id -> handle) rather than reusing the
-      script variable store.
-- [ ] **Per-container object/script counts moved with the argument fix** and
-      nothing pins them yet (run_main: JUNGBUGD 22 -> 20 objects, JUNGBURP
-      24 -> 42, JUNGOPTS 22 -> 171 script calls). `test_all_scenes` only prints
-      them. Verify against the original before treating any of them as
-      correct; the argument fix is independent evidence (1008:1b5e + the
-      corpus reads of v13FE).
+      recursion in shipped content.
+- [x] **Interpreter faults are counted (2026-12-04).** `scene_call_script`
+      dropped `jg_script_exec`'s status, so the JUNGHIPP step-cap loop and the
+      JUNGOPTS recursion were invisible to every test. Now:
+      `jg_scene_script_errors` (bad record, underflow, step cap, nesting cap,
+      locals exhaustion -- **0 in all 13 containers, asserted**) and
+      `jg_scene_script_noops` (a call through a word that is not a type-14
+      handle, which the original also no-ops: JUNGHIPP 2, e.g. fn 0xA63E =
+      uid of res 7023).
+- [x] **JUNGOPTS's option menu recursed through handle 0 -- CLOSED by the
+      frame-direction fix (195 -> 33 calls, 0 faults).** The runaway was the
+      clobbered recursion counter, not the static-id table. The
+      `v0667[v13fe]` static-slot read (uid < 0x13FE = resource-id table) is
+      still not modelled -- the engine fills that region only from slot 3, so
+      such an entry reads 0 -- but no shipped scene loops on it any more.
+      Keep it as a documented divergence to revisit when a scene misbehaves
+      (the original fills `DS:0x151E` from the resource manager).
+- [x] **Per-container object/script counts are pinned (2026-12-04).**
+      `test_all_scenes` now asserts scripts/objects/noops for all 13 containers
+      instead of printing them: JUNGLE 6/3, JUNGMAIN 36/43, JUNGBUGD 77/13,
+      JUNGBURP 86/32, JUNGHIPP 133/9 (2 no-ops), JUNGPINB 71/1, JUNGSHOT 42/4,
+      JUNGINT1 11/10, JUNGINT2 8/9, JUNGCRED 7/1, JUNGOPTS 33/4, JUNGPRTY
+      28/6, JUNGSCOR 20/17. Change them deliberately, with a reason.
 - [x] **107 (60 sites) — ported 2026-12-04.** `case 107` writes one of the
       six VK words of an action chord (runtime `chord[2][6]`, DS:0x3C mirror)
       with the verified field map 3/5/7/6/1/2 -> word 0..5; unknown fields
@@ -810,8 +837,20 @@ must not be built on.
       (100 calls / 100 ticks). Oracle unchanged at 94.2% (the first step only
       re-binds the pose; the step cycle itself is res559's own frame table).
       Analysis and the full call graph: `findings/timeline_start.md`.
-- [ ] Gate the harness as a corpus test once the animation phase is pinned
-      (today `--min-coverage 0.93` / `--min-match 0.92` are the floors).
+- [x] **Harness gated as a corpus test (2026-12-04).** `oracle_menu`
+      (`engine/tests/oracle_gate.py`) runs `jg_dump_frame` through
+      `tools/compare_frames.py` and fails below the floors, for tick 0
+      (coverage >= 0.99, match >= 0.928) and tick 22 (>= 0.940). It exits 77 --
+      ctest "skipped" -- unless `JUNGLE_DATA`, a captured reference (auto-found
+      under `JUNGLE_DATA`, or `JUNGLE_ORACLE_REF`) and Pillow are all present,
+      because the reference frame is copyrighted content. The floors are a
+      ratchet: raise with an improvement, never lower.
+- [x] **`--clusters N` in `compare_frames.py` (2026-12-04).** Connected
+      regions of wrong-index pixels, largest first, with each region's box and
+      dominant reference palette entries; also in the `--json` report. This is
+      what showed the menu residual is absent sprites (6,892 px Pumbaa, 5,844
+      px waterfall, 1,644 px frog), not animation phase -- see
+      `findings/script_frames.md` §4.
 - [ ] Keep the documented-divergence list current (mesh with `findings/`), so
       drift stays visible now that the comparison is index-for-index.
 
@@ -823,23 +862,30 @@ must not be built on.
 - [ ] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 
-- [ ] **Verify the expression VM's array stride against the original.** The
-      124 port (and 121/122/123) treats `args[k]` as a uid and indexes the
-      store with `expr.c`'s `idx.addr` = `uid + idx*2`; `collide.md` §11 reads
-      the original token as `DS-byte-address + idx*2`, i.e. one uid-word per
-      element, which would make the engine's element twice as far out for the
-      same index expression. `collide.md` §1.1 independently says the entity
-      arrays stride 2 uid words, so the two readings disagree. Dump res0724's
-      raw token stream (does the index expression carry an explicit `*2`?)
-      before relying on the slot mapping; the port is internally consistent
-      either way, and no shipped consumer reads the words unindexed.
+- [ ] **Fix the expression VM's array stride (answered 2026-12-04, not yet
+      patched).** `0x06 idx.addr` computes `base_byte + 2*idx` on a *byte*
+      address, so the element stride is **one uid word**, and the local
+      region's descending direction flips the sign: `uid + idx` for a global
+      base, `uid - idx` for a local one. `expr.c` uses `a + b*2` in both cases.
+      It is currently unobservable -- every shipped writer and reader goes
+      through the same token pair, so the two errors cancel, and no shipped
+      site indexes a window that overlaps a live variable -- but it will
+      corrupt JUNGHIPP's entity arrays (`res0463` fills `&v072e`..`&v072e+3`
+      and hands the buffer to builtin 90) once anything else touches those
+      uids. Do it as its own change: `test_expr` pins the current `*2`
+      behaviour and must be rewritten with the fix. Decode:
+      `findings/script_frames.md` §1 "Corollary: the array stride".
 
 ### Loose analysis ends (low priority; nothing depends on them)
 - [ ] Type-1 sprite header field B meaning.
 - [ ] Media types 2/4/8 have no converter and no round-trip test.
 - [ ] Remaining type-13 semantics: kind 2 trigger internals, kind 20/22 host
       callbacks, and who advances the current frame (`obj+0x46`) inside kind
-      1/15's configured window.
+      1/15's configured window. **Now the top fidelity item**, not a loose
+      end: it is worth 5,844 px of the menu (object 0 = type-15 `res 71`,
+      stuck on frame 0, which is a type-13 resource and so draws nothing;
+      frame 10 is the 101x159 waterfall sprite). Data and the cluster report:
+      `findings/script_frames.md` §4.
 - [ ] `S_017` (2964) real role; how clip helper `0x2f1e` flags reach the RLE
       loop; the unresolved allocator call inside `0x3d5e`.
 - [ ] Which resource type (if any) carries MIDI (JUNGA01 has `midiOut*`).
