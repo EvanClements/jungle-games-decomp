@@ -79,6 +79,11 @@ size_t       jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed);
    enter/leave notifications that jg_scene_tick dispatches. */
 void         jg_scene_set_mouse(jg_scene *s, int16_t x, int16_t y);
 
+/* Topmost live object under a screen point (JUNGS01 S_029, the same walk
+   builtin 111's hover tracking uses), or 0. The point is in screen
+   coordinates, i.e. after the viewport offset. */
+uint16_t     jg_scene_hit_object(jg_scene *s, int32_t x, int32_t y);
+
 /* World->screen origin for the centred 7L world: world (0,0) maps to screen
    ((w-1)/2, (h-1)/2). Verified against the original: with a 640x480 frame the
    JUNGMAIN menu's sign sprites match the captured frame pixel-for-pixel at

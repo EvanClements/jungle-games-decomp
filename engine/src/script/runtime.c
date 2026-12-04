@@ -1472,6 +1472,46 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             pos += 4;
             continue;
         }
+        if (tag == 0x18) {         /* re-bind object to another type-15: 12 B */
+            if (pos + 12 > len)
+                return fail(e, "script: rebind truncated at %zu", pos);
+            uint16_t objw = rd16(buf, pos + 2);
+            uint16_t neww = rd16(buf, pos + 4);
+            uint16_t behw = rd16(buf, pos + 6);
+            uint16_t scrw = rd16(buf, pos + 8);
+            /* FUN_1008_e7a6: both uids must name type-15 resources; the
+               object is re-bound to the new resource's sprite bank (the
+               S_045 state transfer keeps the anchor/visibility -- its exact
+               copied-field list is undocumented), the behaviour uid is bound
+               through the tag-0x05 path, and the optional script uid is run
+               (FUN_1008_cfe2). The timeline scripts use this to swap whole
+               type-15 poses instead of advancing frames. */
+            if (rt->ops.res_type &&
+                rt->ops.res_type(rt->ops.ctx, objw) == 15 &&
+                rt->ops.res_type(rt->ops.ctx, neww) == 15) {
+                jg_object *o = object_by_arg(rt, objw);
+                uint16_t newh = resolve_word(rt, neww);
+                bool ran = true;
+                if (o && newh != o->handle) {
+                    o->res1 = newh;
+                    o->res1_type = 15;
+                    o->frame = 0;
+                    beh_unbind(o);
+                    o->behaviour_res = resolve_word(rt, behw);
+                    const uint8_t *payload = NULL;
+                    size_t plen = 0;
+                    if (behw && rt->ops.res_data &&
+                        rt->ops.res_data(rt->ops.ctx, behw, &payload, &plen))
+                        behaviour_bind(rt, o, payload, plen);
+                    o->visual_dirty = true;
+                }
+                if (ran && scrw && rt->ops.call_script)
+                    rt->ops.call_script(rt->ops.ctx, resolve_word(rt, scrw),
+                                        NULL, 0);
+            }
+            pos += 12;
+            continue;
+        }
         if (tag == 0x24 || tag == 0x3F) {                 /* sprite move: 8 bytes */
             if (pos + 8 > len)
                 return fail(e, "script: sprite move truncated at %zu", pos);

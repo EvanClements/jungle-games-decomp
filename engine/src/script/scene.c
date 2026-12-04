@@ -2,6 +2,7 @@
 #include "jungle/audio.h"
 #include "jungle/blit.h"
 #include "jungle/sprite.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -30,6 +31,12 @@ struct jg_scene {
        record loads a full-screen type-1 page behind everything; JUNGMAIN's
        640x480 page alone explains 87.85% of the captured menu's pixels. The
        decoded copy is cached; bd_res == SIZE_MAX means "none decoded". */
+    /* Type-10 hot-spot overrides: 6-byte resources {u16 uid, i16 dx, i16 dy}
+       whose uid references a type-1 sprite. A type-15 frame may name one, in
+       which case the sprite is drawn with the override hot spot (1008:5a66).
+       Built once at open: uid -> (sprite resource index, dx, dy). */
+    struct { uint16_t uid, res; int16_t dx, dy; } *t10;
+    size_t          t10_count;
     bool            bd_bound;
     uint16_t        bd_uid[2];
     uint8_t        *bd_px;
@@ -57,6 +64,10 @@ static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
     jg_error e;
     if (jg_container_resource(&s->container, fn, &b, &e) != JG_OK) return;
     s->script_calls++;
+    /* JG_TRACE_SCRIPTS=1: log every script call (debug aid for tracing the
+       shipped event/timer chains, e.g. the menu animation scheduler). */
+    if (getenv("JG_TRACE_SCRIPTS"))
+        fprintf(stderr, "script call fn=%u depth=%zu\n", fn, s->script_depth);
     s->script_depth++;
     jg_script_exec(s->runtime, b.data, b.size, NULL, &e);   /* sets DS:0x40AE */
     s->script_depth--;
@@ -112,6 +123,31 @@ static int16_t scene_res_type(void *ctx, uint16_t uid) {
     return (int16_t)s->container.index[res].type;
 }
 
+/* Resolve a type-15 frame entry's uid to a drawable type-1 sprite. A frame may
+   name a type-10 hot-spot override instead of a sprite; then the referenced
+   type-1 is drawn with the override hot spot. Returns false when the entry is
+   not drawable (audio/behaviour timeline entries are skipped by the caller). */
+static int frame_sprite_resolve(const jg_scene *s, uint16_t uid, size_t *sprite,
+                                int16_t *hot_x, int16_t *hot_y) {
+    if (jg_container_find_uid(&s->container, 1, uid, sprite)) return 1;
+    for (size_t i = 0; i < s->t10_count; i++) {
+        if (s->t10[i].uid != uid) continue;
+        jg_blob b;
+        jg_error e;
+        if (jg_container_resource(&s->container, s->t10[i].res, &b, &e) != JG_OK)
+            return 0;
+        if (b.size < 6) return 0;
+        size_t si;
+        if (!jg_container_find_uid(&s->container, 1, rd16(b.data), &si))
+            return 0;
+        *sprite = si;
+        *hot_x = (int16_t)rd16(b.data + 2);
+        *hot_y = (int16_t)rd16(b.data + 4);
+        return 2;                     /* hot-spot override */
+    }
+    return 0;
+}
+
 /* Frame-bank lookup for type-13 kind 2: frame `frame` of the type-15 resource
    bound to `handle` resolves through its uid list to a type-1 sprite. */
 static bool scene_frame_sprite(void *ctx, uint16_t handle, uint16_t frame,
@@ -128,7 +164,8 @@ static bool scene_frame_sprite(void *ctx, uint16_t handle, uint16_t frame,
     if (frame >= count) return false;
     uint16_t uid = rd16(t15.data + 0x14 + (size_t)frame * 2);
     size_t idx;
-    if (!jg_container_find_uid(&s->container, 1, uid, &idx)) return false;
+    int16_t hx, hy;
+    if (frame_sprite_resolve(s, uid, &idx, &hx, &hy) == 0) return false;
     *sprite_res = (uint16_t)idx;
     return true;
 }
@@ -206,6 +243,21 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
 
     s->active_audio = -1;
     s->bd_res = SIZE_MAX;
+    /* Index the type-10 hot-spot overrides once. */
+    for (size_t i = 0; i < s->container.index_count; i++) {
+        if (s->container.index[i].type != 10) continue;
+        jg_blob b;
+        jg_error e;
+        if (jg_container_resource(&s->container, i, &b, &e) != JG_OK) continue;
+        if (b.size < 6) continue;
+        s->t10 = realloc(s->t10, (s->t10_count + 1) * sizeof *s->t10);
+        if (!s->t10) break;
+        s->t10[s->t10_count].uid = (uint16_t)(0x8ACF + i);
+        s->t10[s->t10_count].res = (uint16_t)i;
+        s->t10[s->t10_count].dx = (int16_t)rd16(b.data + 2);
+        s->t10[s->t10_count].dy = (int16_t)rd16(b.data + 4);
+        s->t10_count++;
+    }
 
     jg_runtime_ops ops;
     memset(&ops, 0, sizeof ops);
@@ -238,6 +290,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
 
 void jg_scene_close(jg_scene *s) {
     if (!s) return;
+    free(s->t10);
     free(s->bd_px);
     jg_runtime_destroy(s->runtime);
     jg_container_close(&s->container);
@@ -436,6 +489,7 @@ static void scene_sprite_box(const jg_scene *s, const jg_sprite_hdr *h,
 }
 
 static bool render_sprite(jg_scene *s, size_t sprite_index,
+                          const jg_sprite_hdr *hdr_in,
                           uint8_t *frame, int w, int h, int pitch,
                           int x, int y, bool mirror, int16_t rect[4]) {
     if (sprite_index >= s->container.index_count) return false;
@@ -445,15 +499,21 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
         return false;
 
     jg_sprite_hdr hdr;
-    if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) return false;
+    if (hdr_in) hdr = *hdr_in;
+    else if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) return false;
     int rows = (int)jg_sprite_rows(&hdr);
     size_t want = (size_t)hdr.stride * (size_t)rows;
     uint8_t *px = malloc(want ? want : 1);
     if (!px) return false;
-    if (jg_sprite_decode(&res, px, want, &hdr, &e) != JG_OK) {
+    jg_sprite_hdr dhdr = hdr;
+    if (jg_sprite_decode(&res, px, want, &dhdr, &e) != JG_OK) {
         free(px);
         return false;
     }
+    /* jg_sprite_decode re-parses the resource header; keep a caller-supplied
+       hot-spot override (type-10 frame entry) for the placement box. */
+    hdr = dhdr;
+    if (hdr_in) { hdr.hot_x = hdr_in->hot_x; hdr.hot_y = hdr_in->hot_y; }
 
     int16_t box[4];
     scene_sprite_box(s, &hdr, x, y, mirror, false, box);
@@ -475,6 +535,8 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
 static bool resolve_sprite(const jg_scene *s, const jg_object *o,
                            size_t *sprite_index, jg_sprite_hdr *hdr,
                            int *rows) {
+    bool hot_override = false;
+    int16_t hot_x = 0, hot_y = 0;
     if (o->res1_type == 1) {
         *sprite_index = o->res1;
     } else if (o->res1_type == 15) {
@@ -487,8 +549,9 @@ static bool resolve_sprite(const jg_scene *s, const jg_object *o,
         if (count == 0) return false;
         uint16_t f = (uint16_t)o->frame % count;
         uint16_t uid = rd16(t15.data + 0x14 + (size_t)f * 2);
-        if (!jg_container_find_uid(&s->container, 1, uid, sprite_index))
-            return false;
+        int mode = frame_sprite_resolve(s, uid, sprite_index, &hot_x, &hot_y);
+        if (mode == 0) return false;
+        hot_override = (mode == 2);
     } else {
         return false;
     }
@@ -498,6 +561,7 @@ static bool resolve_sprite(const jg_scene *s, const jg_object *o,
     if (jg_container_resource(&s->container, *sprite_index, &res, &e) != JG_OK)
         return false;
     if (jg_sprite_parse_header(&res, hdr, &e) != JG_OK) return false;
+    if (hot_override) { hdr->hot_x = hot_x; hdr->hot_y = hot_y; }
     *rows = (int)jg_sprite_rows(hdr);
     return true;
 }
@@ -783,6 +847,10 @@ static bool scene_hit_builtin(jg_scene *s, uint16_t fn, const int32_t *args,
    script receives as the second argument: S_022 reads the sprite's owner id.
    A handler must be registered for it to be called (the original gates on
    DS:0x1518), and hidden objects stay hittable, exactly as 138 behaves. */
+uint16_t jg_scene_hit_object(jg_scene *s, int32_t x, int32_t y) {
+    return scene_hit_test(s, x, y);
+}
+
 static uint16_t scene_hit_test(void *ctx, int32_t x, int32_t y) {
     jg_scene *s = ctx;
     jg_runtime *rt = s->runtime;
@@ -801,7 +869,7 @@ static bool render_object(jg_scene *s, jg_object *o, uint8_t *frame,
         bool any = false;
         for (uint8_t i = 0; i < o->part_count; i++) {
             int16_t r[4];
-            if (!render_sprite(s, o->part_sprite[i], frame, w, h, pitch,
+            if (!render_sprite(s, o->part_sprite[i], NULL, frame, w, h, pitch,
                                o->x, o->y, o->mirror, r))
                 continue;
             if (!any) { memcpy(rect, r, sizeof r); any = true; }
@@ -813,7 +881,7 @@ static bool render_object(jg_scene *s, jg_object *o, uint8_t *frame,
     jg_sprite_hdr hdr;
     int rows;
     if (!resolve_sprite(s, o, &sprite_index, &hdr, &rows)) return false;
-    return render_sprite(s, sprite_index, frame, w, h, pitch,
+    return render_sprite(s, sprite_index, &hdr, frame, w, h, pitch,
                          o->x, o->y, o->mirror, rect);
 }
 

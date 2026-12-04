@@ -634,13 +634,26 @@ at the output stage. Decode side is done and byte-exact.
       lifts menu agreement 74.4% -> 93.0%. Pinned by
       `test_initial_sprite_gate`. Rejecting *all* non-type-1 initial uids
       scored worse (92.6%): the gate is out-of-range only.
-- [ ] **Remaining ~5.8% of the menu: animation phases.** Structural layout is
-      now right (viewport + backdrop + gate = 93.0%; 94.2% after 100 ticks).
-      The diff is scattered moving sprites — birds, logs, dead branches, the
-      Pumbaa figure, the BURPER lettering. Needs per-object animation clocks
-      matching the capture's elapsed scene time, plus the still-inert
-      behaviour kinds 17 (frame setter) and 19/20/21/22 (host callbacks).
-      The tick sweep in `findings/scene_viewport.md` §6 reproduces the curve.
+- [x] **Type-10 hot-spot frame entries + tag 0x18 rebind (2026-12-03).**
+      A type-15 frame may name a type-10 resource (`{sprite_uid, i16 dx, i16
+      dy}`) whose referenced type-1 is drawn with the override hot spot; the
+      render/rect/hit paths and the corpus ground truth all resolve it now
+      (`test_type10_frame`). Tag 0x18 (`1008:e7a6`) re-binds an object to
+      another type-15, binds a behaviour and runs an optional script
+      (`test_rebind_record`). Both are primitives of the animation timeline;
+      the timeline itself still does not run (next item).
+- [ ] **Menu animation timeline: arm it.** Structural layout is right
+      (viewport + backdrop + gate = 93.0%; 94.2% after 100 ticks); the
+      residual ~5.8% is the scripted animation (birds, logs, branches, Pumbaa,
+      BURPER lettering). The chain is mapped in `findings/scene_viewport.md`
+      §7 (timer 0/1 → res14/res143, `res551(step)` → res556/557 → builtin 91
+      type 21 (fn 559) → res559 switch → tag-0x18 pose swaps). Blocker:
+      `JG_TRACE_SCRIPTS=1` over 1200 ticks shows 26 script calls, all from
+      `run_main` and none from the tick loop — the trigger scripts
+      (res15/16/12/142…) are never reached, so no timer is armed. Next: find
+      the post-load step the EXE message pump performs (candidates: the tag
+      0x4E scene-link in res32, the tag 0x1F/res13/17 chains, or an event
+      that the engine never posts), then wire behaviour 21's host callback.
 - [ ] Gate the harness as a corpus test once the animation phase is pinned
       (today `--min-coverage 0.93` / `--min-match 0.92` are the floors).
 - [ ] Keep the documented-divergence list current (mesh with `findings/`), so

@@ -162,7 +162,40 @@ animation clocks to match the capture's elapsed scene time. Objects whose
 behaviour kinds 19/20/21/22 (host callbacks) or kind 17 (frame setter) drive
 them are still inert in the engine, so some of those sprites never advance.
 
-## 7. Reproduce
+## 7. The menu animation timeline (mapped, not yet executed)
+
+The residual is driven by a data-scripted timeline. The chain, decoded from
+the script records and the decompiled handlers:
+
+- **Timers.** Two tag-0x13 records: `res12` arms timer 0 to call `res14` after
+  `v0008` ms (res13 → res55 passes 10000), and `res142` arms timer 1 to call
+  `res143` at `v13FE` ms.
+- **Step dispatch.** Event scripts call `res551(step)`; res551 stores the step
+  in `v0024`, then calls `res556(step)`/`res557(step)`. res556 binds res579's
+  behaviour to the step resource with tag 0x05 (`12 8d <step>`) and calls
+  **builtin 91 type 21** with `(579, 21, 559, step)` — the host-callback
+  behaviour (kind 21, still inert).
+- **Pose swaps.** `res559` switches on `v0024` and emits tag-0x18 records
+  (`0x18 12 8d <type15> <behaviour> <script>`), e.g. swapping obj `0x8D12`
+  between res579 and Pumbaa, or obj `0x8EBB` back to res579. So the characters
+  are not frame animations at all: the timeline swaps whole type-15 resources.
+- **Tag 0x18** (`1008:e7a6`) is now ported in the runtime: both uids must be
+  type 15, the object is re-bound to the new resource (anchor/visibility
+  kept — the S_045 copied-field list is undocumented), the behaviour uid is
+  bound, and the optional script uid is run. `test_rebind_record` pins it.
+- **Type-10 frame entries** (`{sprite_uid, dx, dy}` hot-spot overrides) are
+  now resolved by render/rect/hit tests, and `test_type10_frame` pins the
+  placement (res1004 frame 79 → res764 at hot (-113,-9)).
+
+Why it does not run yet: with `JG_TRACE_SCRIPTS=1` a 1200-tick
+(19.2 s) boot produces exactly **26 script calls**, all from `run_main`'s
+chain (62, 55, 11, 63, 53, 13, 17, 45, 129, 2265, 1557, 1743, 1900, 1918,
+2429, 533, and res533's own callees), and **none from the tick loop**. The
+scheduler's trigger scripts (res15/16/12/142/…) are never reached, so the
+timers are never armed. Boot must be missing the post-load step that the
+original's message pump performs; that is the next item.
+
+## 8. Reproduce
 
 ```
 cmake --build build --target jg_dump_frame
