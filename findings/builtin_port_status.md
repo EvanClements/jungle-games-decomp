@@ -37,6 +37,7 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 | 111 | mouse-over handler (`1008:3604`): type-14 gate, returns the previous handler, hover tracking + enter/leave notifications (see below) |
 | 112 | A_025 pause/resume of the active channel (0 = waveOutPause, 1 = waveOutRestart); tag 0x08/A_029 selects+starts. Scene mixer (`mixer.c`), 2026-12-03 |
 | 57 | strcmp: the 1008:e9c2 resolver (handle 0 null, bit-15 resource namespace, else 1-based 128-byte slot), raw signed LSTRCMP difference. 2026-12-04; the pool's filler is still unknown (every slot resolves "") |
+| 124 | COLLIDE (JUNGU01 ord 36, seg1 0x0ebc): elastic exchange over the script's own speed/angle/x/y variables; truncating table trig. 2026-12-04 |
 | 121 | fixed add: `{int,frac} += (a*10000 + b)` |
 | 122 | fixed mul: `{int,frac} *= (a*10000 + b)` |
 | 123 | fixed div: `{int,frac} /= (a*10000 + b)` |
@@ -63,8 +64,8 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 String: 58 (stricmp), 99/100 (indexOf) -- 57 ported 2026-12-04 with the pool
 contents still an open decode (documented in TODO P0 and
 findings/string_builtin.md §9.4),
-116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 124 (COLLIDE),
-125 (binary op, **dead**: zero call sites). Sprite/object wrappers: 107, 115.
+116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 125 (binary op, **dead**: zero call sites) -- 124 ported
+2026-12-04 (see findings/collide.md). Sprite/object wrappers: 107, 115.
 Window/GDI/input: 27, 104, 120, 137.
 See the call-site census below before picking one — 10 of these are never
 called by shipped content.
@@ -304,17 +305,18 @@ has drifted from the VM at `1008:1bf2`. Short-circuit skips are not
 followed, so the per-id counts are an upper bound (which is why a zero is
 trustworthy); one caveat: the walk uses `0x25`/`0x26` fall-through.
 
-**124 (COLLIDE) decoded (2026-12-02), port pending field mapping:**
-the wrapper pops 8 args and calls JUNGU01 COLLIDE (ord 36, seg1 `0x0ebc`):
-`(x1, y1, x2, y2, ptrA, ptrB, ptrC, ptrD)` where the last four are
-DS-relative object-field pointers. Flow: if `*ptrC==0 || *ptrA==0` return 0;
-else `angle = normalize(atan2(y2-y1, x2-x1))`, subtract it from `*ptrB` and
-`*ptrD`, then recompute each object's vector magnitude via
-`cos/sin(angle)*speed` (fixed-point /10000) and write the new magnitude into
-`*ptrC` and normalized angles back into `*ptrB`/`*ptrD` — a 2D two-body
-collision response. Porting needs the DS-global addresses the scripts pass
-as ptrA..ptrD plus the fixed-point helper targets (JUNGU01 `0x1726` mul;
-that is a JUNGU01 helper, unrelated to builtin 123's `1008:1600` tail).
+**124 (COLLIDE) decoded and ported (2026-12-04; supersedes the 2026-12-02
+note):** the wrapper pops 8 args and calls JUNGU01 COLLIDE (ord 36, seg1
+`0x0ebc`). The four "pointers" are **plain script variables**, not object
+fields: `v0766` speed, `v0769` angle (deg*10), `v076C` x, `v076F` y, stride 2
+uid words, so the uid store is the address space (like 121/122/123). The
+early-out is `*m1 == 0 && *m2 == 0` (the old `||` was wrong); `y1 == 30000`
+takes the base angle from `x1` unnormalised; the angle fields are
+decremented in place before the read; the components use the DLL's 901-entry
+sine table with `PI = 3.1415` and truncating atan2/sqrt (not `llround`).
+Full decode, vectors and the port plan: findings/collide.md. The engine
+returns the new `*ptrD` on the normal path and 0 on the early-out (the
+original's early return hands back DS `0x107B`; all sites discard it).
 
 **Convention settled (2026-12-02):** angles are **degrees × 10** (full
 circle = 3600) and cos/sin return **fixed-point × 10000**. Verified from the

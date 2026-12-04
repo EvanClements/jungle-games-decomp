@@ -12,7 +12,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
 | Script VM (records + RPN + uid store + timers/events) | running |
-| Builtin library | **99/114 accounted** (36 ported + 63 verified return-0 stubs); **15 open**, 10 of them never called by shipped scripts (107, 115, 120, 124, 137 are the used ones) |
+| Builtin library | **100/114 accounted** (37 ported + 63 verified return-0 stubs); **14 open**, 10 of them never called by shipped scripts (107, 115, 120, 137 are the used ones) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
 | Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); animation timeline open |
@@ -402,7 +402,7 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (15 of 114 left)
+### P0 — Finish the builtin library (14 of 114 left)
 Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
 Do the ones shipped content actually calls first.
 
@@ -430,9 +430,19 @@ Do the ones shipped content actually calls first.
       resolver takes `const jg_runtime *` and tolerates NULL. The scene's
       resource branch is still a placeholder mapping (bit-15 handles are a
       separate string space in the original), documented at the code.
-- [ ] **124 COLLIDE, 8 sites.** Needs the DS object-field addresses the
-      scripts pass as `ptrA..ptrD` plus the JUNGU01 `0x1726` fixed-point
-      multiply.
+- [x] **124 COLLIDE, 8 sites — ported 2026-12-04.** The four "pointers" are
+      plain script variables (`v0766` speed, `v0769` angle deg*10, `v076C` x,
+      `v076F` y, stride 2 uid words), so `case 124` reads/writes them through
+      the uid store exactly like 121/122/123. Faithful details: early-out is
+      `*m1 == 0 && *m2 == 0` (the old `||` note was wrong), the `y1 == 30000`
+      sentinel takes the base angle from `x1` unnormalised, the angle fields
+      are decremented in place before the read (aliasing subtracts twice), and
+      the FPU helpers truncate (901-entry table, `PI = 3.1415`, atan2/sqrt
+      truncation), not `llround`. `test_builtin_collide` replays the ten §8
+      vectors plus early-out-with-nonzero-base, magnitude aliasing, angle
+      aliasing, negative wrap, scalar word truncation and `argc < 8`.
+      Documented divergence: the original's early return hands back its DS
+      selector `0x107B`; the port returns 0 (all 8 sites discard the result).
 - [x] **131/132** — the object scratch word `+0x3E` (S_078/S_079) — done
       2026-12-03 (`test_object_attr`).
 - [x] **134 (27 sites) and 138 (8 sites).** Both are pixel tests: 134 is

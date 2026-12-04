@@ -293,7 +293,11 @@ Three call namespaces behind the two call tokens:
   `1008:0f68` / `1008:0fbc` (see findings/sprite_object_struct.md).
   Fingerprinted table in DB **`stream_builtins`**: math ops
   map 1:1 onto JUNGU01 exports (49=GETANGLE, 65/66=COS/SIN, 124=COLLIDE,
-  126=DISTANCE, 127=REFLECTANGLE, 128=SQUAREROOT, 133=GETQUADRANT), string
+  126=DISTANCE, 127=REFLECTANGLE, 128=SQUAREROOT, 133=GETQUADRANT); 124 is
+  ported (findings/collide.md: the four pointer args are the script's own
+  speed/angle/x/y variables, and its trig uses the DLL's 3.1415 sine table
+  with truncating FPU rounding, not the `llround` helpers 49/65/66 use),
+  string
   ops on KERNEL.88/90 (lstrcpy/lstrlen family), sprite/audio ops on
   S_xxx/A_xxx. Hot in shipped scripts: 108 (S_072), 109, 112 (A_025),
   68 (S_063), 90 (S_067+create).
