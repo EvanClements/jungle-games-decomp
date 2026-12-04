@@ -97,6 +97,7 @@ static unsigned scene_audio_voice(jg_scene *s, size_t res_index) {
 void jg_scene_audio_stop(jg_scene *s) {
     if (s->active_voice) jg_mixer_stop(&s->mixer, s->active_voice);
     s->active_voice = 0;
+    s->active_audio = -1;
 }
 
 void jg_scene_audio_rewind(jg_scene *s) {
@@ -108,21 +109,26 @@ size_t jg_scene_audio_mix(jg_scene *s, int16_t *dst, size_t frames) {
 }
 
 /* A_029 (tag 0x08): point the channel global at `res_index` and take the
-   0x4032 start path for its voice. Re-selecting the channel that is already
-   active restarts it from the top -- a fresh A_011 channel has zeroed state,
-   which is the rewind that zeroes chan+0x5C. A voice the gate refuses is
-   freed: nothing is queued, so nothing can be resumed later. */
+   0x4032 start path for its voice. Selecting a different resource stops the
+   previous voice first (A_029 runs the teardown path when the channel is
+   replaced) -- otherwise a paused/silent old voice would pin a mixer slot
+   and the device priority forever. Re-selecting the same resource rewinds
+   the decoder state (the rewind of chan+0x5C) and starts it, which also
+   re-activates a paused voice. A voice the gate refuses is freed: nothing is
+   queued, so nothing can be resumed later. */
 static void scene_audio_select(jg_scene *s, size_t res_index) {
     if (s->active_voice && (size_t)s->active_audio == res_index) {
         jg_scene_audio_rewind(s);
         jg_mixer_start(&s->mixer, s->active_voice);
         return;
     }
+    jg_scene_audio_stop(s);
     s->active_audio = (int32_t)res_index;
     s->active_voice = scene_audio_voice(s, res_index);
     if (s->active_voice && !jg_mixer_start(&s->mixer, s->active_voice)) {
         jg_mixer_stop(&s->mixer, s->active_voice);
         s->active_voice = 0;
+        s->active_audio = -1;
     }
 }
 

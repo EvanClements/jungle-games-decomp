@@ -270,7 +270,8 @@ end of this file.
       "always 0" and discarded by `parse_wave_header`, is **playback
       priority** and is nonzero in 400/628 resources. Chain proven:
       `hdr+8` → `chan+0x72` (`fcn.00002D16`) → `device+0x40` on start
-      (JUNGA01 `0x426E`) → gate `device+0x40 <= chan+0x72` (`0x4032`).
+      (JUNGA01 `0x3BEE`/file `0x426E`, only when `chan+0x7B == 0`) → gate
+      `device+0x40 <= chan+0x72` (`0x4032`).
       Negative values (−1, −5) mean "always yield".
       **Archival format:** `tools/assets7l.py export FILE.BIN OUTDIR` →
       paletted (colour-type-3) PNGs preserving the palette *index* per
@@ -511,10 +512,35 @@ plays bytes.
       channel and takes the `0x4032` start path**. A_037/A_039/A_008
       (tags 0x0E/0x0F/0x12) stop. A_011 (seg1 `0x28CC`) is the streaming-voice
       constructor.
-- [ ] Documented divergence: A_011's 14-byte callback descriptor (data
-      provider + optional open callback) is collapsed into a direct
-      `jg_audio_src`; functionally equivalent for shipped type-7 resources,
-      but not the original's callback seam.
+- [x] **Formal review follow-ups (2026-12-04).** Reviewer verdict "accept with
+      follow-ups"; applied: switching resources now stops the previous voice
+      (a paused orphan could otherwise pin a slot and the device priority
+      forever); re-selecting an already-queued channel re-activates it, so the
+      paused-reselect path no longer resets to byte 0 and stays silent; the
+      8-bit *coded* path is rejected in `jg_audio_source` instead of inventing
+      a re-quantisation law; `jg_mixer_open` only recycles finished/stopped
+      voices (never silently re-points an opened-but-unstarted one) and
+      `jg_mixer_stop` clears the scene's `active_audio` too. Tests added:
+      slot lifecycle/exhaustion, start-resumes-without-rewind, two-voice
+      mixed pause, coded-8 rejection, a 628/628 type-7 source sweep, and the
+      scene's reselect/pause/switch/stop-tag/leak-loop paths.
+      Also verified from JUNGA01: the `device+0x40` write at seg `0x3BEE` is
+      guarded by `chan+0x7B == 0`, so the repo note that said "unconditional"
+      was wrong and is corrected in PROJECT.md / resource_type_notes.csv.
+- [ ] Documented divergences (kept deliberately):
+      A_011's 14-byte callback descriptor (data provider + optional open
+      callback) is collapsed into a direct `jg_audio_src`;
+      `device_refresh` clears `device+0x40` when the last voice ends, whereas
+      A_040 is an explicit clear (only observable after a forced start);
+      tags 0x0E/0x0F/0x12 stop the active voice unconditionally and ignore the
+      0x12 filename payload (A_037/A_039 are per-object/conditional in the
+      original); the reselect rewind is inferred from A_029's construct-then-
+      start path, not directly observed; voice end is detected at mix time, up
+      to the caller's ~100 ms lookahead before the device finishes; every
+      voice is played as 22050 Hz mono 16-bit (rate/align validated only by
+      the corpus sweep); `jg_mixer_set_volume`'s `(s*v)/255` law is a stand-in
+      (A_026 is not wired); 8 voices is a design cap, not the original's ring
+      depth.
 - [ ] Verify against DOSBox audio captures (the capture hooks exist in this
       environment) rather than by decode + unit tests alone; all 628 shipped
       streams are 16-bit, so the 8-bit source path has no corpus witness.

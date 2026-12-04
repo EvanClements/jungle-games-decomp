@@ -385,6 +385,39 @@ static int test_coded_stream(void) {
     return 0;
 }
 
+/* Every shipped type-7 resource must convert to a mixer source -- the same
+   628/628 census tools/audio7l.py decodes. */
+static int source_corpus(const char *dir) {
+    static const char *const names[] = {
+        "JUNGLE.BIN", "JUNGMAIN.BIN", "JUNGBUGD.BIN", "JUNGBURP.BIN",
+        "JUNGHIPP.BIN", "JUNGPINB.BIN", "JUNGSHOT.BIN",
+        "JUNGINT1.BIN", "JUNGINT2.BIN", "JUNGCRED.BIN", "JUNGOPTS.BIN",
+        "JUNGPRTY.BIN", "JUNGSCOR.BIN",
+    };
+    size_t ok = 0, bad = 0;
+    for (size_t k = 0; k < sizeof names / sizeof names[0]; k++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, names[k]);
+        jg_container c;
+        jg_error e;
+        if (jg_container_open(path, &c, &e) != JG_OK) continue;
+        for (size_t i = 0; i < c.index_count; i++) {
+            if (c.index[i].type != 7) continue;
+            jg_blob b;
+            jg_audio_hdr h;
+            jg_audio_src src;
+            if (jg_container_resource(&c, i, &b, &e) != JG_OK) { bad++; continue; }
+            if (jg_audio_source(&b, &src, &h, &e) == JG_OK) ok++;
+            else { bad++; fprintf(stderr, "%s res %zu: %s\n", names[k], i, e.msg); }
+        }
+        jg_container_close(&c);
+    }
+    CHECK(ok == 628);
+    CHECK(bad == 0);
+    printf("audio: %zu type-7 sources accepted, %zu rejected\n", ok, bad);
+    return 0;
+}
+
 /* fcn.00002D16's field mapping: hdr+5 (the high flag byte) both overrides the
    gate and suppresses hdr+8 as the priority. */
 static int test_source_fields(void) {
@@ -430,6 +463,91 @@ static int test_source_fields(void) {
     put16(res + 0x1A, 8);                  /* an 8-bit source is fine */
     CHECK(jg_audio_source(&b, &src, &h, &e) == JG_OK);
     CHECK(src.bits == 8);
+
+    /* ... but an 8-bit *coded* stream has no defined decode. */
+    put16(res + 0x06, 1);                  /* coded */
+    CHECK(jg_audio_source(&b, &src, &h, &e) == JG_ERR);
+    put16(res + 0x1A, 16);
+    CHECK(jg_audio_source(&b, &src, &h, &e) == JG_OK);
+    CHECK(src.coded && src.bits == 16);
+    return 0;
+}
+
+/* A_011's slot contract: 8 opened-but-unstarted voices fill the mixer, so the
+   9th open is refused (never silently re-pointed); a voice that reaches its
+   end frees its slot for reuse. */
+static int test_slot_lifecycle(void) {
+    const uint8_t pcm[8] = { 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0 };
+    jg_mixer m;
+    jg_mixer_init(&m);
+    jg_audio_src src = make_src(pcm, sizeof pcm, 16, false, 0, false);
+
+    unsigned v[JG_MIX_CHANNELS];
+    for (unsigned i = 0; i < JG_MIX_CHANNELS; i++) {
+        v[i] = jg_mixer_open(&m, &src);
+        CHECK(v[i] == i + 1);
+    }
+    CHECK(jg_mixer_open(&m, &src) == 0);   /* all owed to unstarted voices */
+
+    CHECK(jg_mixer_start(&m, v[0]));
+    int16_t out[8];
+    CHECK(jg_mixer_mix(&m, out, 8) == 8);  /* 4 samples, then silence */
+    CHECK(!jg_mixer_playing(&m, v[0]));
+    CHECK(out[0] == 0x10 && out[3] == 0x40);
+
+    unsigned nv = jg_mixer_open(&m, &src);
+    CHECK(nv != 0);                        /* the finished slot was recycled */
+    CHECK(jg_mixer_start(&m, nv));
+    return 0;
+}
+
+/* Starting an already-queued voice re-activates it without rewinding (A_029's
+   select+start path); position and decoder state survive the pause. */
+static int test_start_resumes(void) {
+    const uint8_t pcm[8] = { 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0 };
+    jg_mixer m;
+    jg_mixer_init(&m);
+    jg_audio_src src = make_src(pcm, sizeof pcm, 16, false, 0, false);
+    unsigned v = jg_mixer_open(&m, &src);
+    CHECK(v != 0 && jg_mixer_start(&m, v));
+
+    int16_t out[1];
+    CHECK(jg_mixer_mix(&m, out, 1) == 1);
+    CHECK(out[0] == 0x10);
+
+    jg_mixer_pause(&m, v);
+    CHECK(jg_mixer_mix(&m, out, 1) == 0);
+    CHECK(jg_mixer_start(&m, v));          /* not a rewind */
+    CHECK(jg_mixer_playing(&m, v));
+    CHECK(jg_mixer_mix(&m, out, 1) == 1);
+    CHECK(out[0] == 0x20);                 /* continued, did not restart */
+    return 0;
+}
+
+/* Two voices mix; pausing one leaves the other audible. */
+static int test_two_voice_pause(void) {
+    const uint8_t a[4] = { 0x10, 0, 0x11, 0 };
+    const uint8_t b[4] = { 0x20, 0, 0x21, 0 };
+    jg_mixer m;
+    jg_mixer_init(&m);
+    jg_audio_src sa = make_src(a, sizeof a, 16, false, 0, false);
+    jg_audio_src sb = make_src(b, sizeof b, 16, false, 0, false);
+    unsigned va = jg_mixer_open(&m, &sa);
+    unsigned vb = jg_mixer_open(&m, &sb);
+    CHECK(va != 0 && vb != 0 && va != vb);
+    CHECK(jg_mixer_start(&m, va));
+    CHECK(jg_mixer_start(&m, vb));
+
+    int16_t out[1];
+    CHECK(jg_mixer_mix(&m, out, 1) == 1);
+    CHECK(out[0] == 0x30);
+
+    jg_mixer_pause(&m, va);
+    CHECK(jg_mixer_mix(&m, out, 1) == 1);
+    CHECK(out[0] == 0x21);                 /* b's second sample only */
+    CHECK(jg_mixer_resume(&m, va));
+    CHECK(jg_mixer_mix(&m, out, 1) == 1);
+    CHECK(out[0] == 0x11);                 /* a's second sample; b finished */
     return 0;
 }
 
@@ -506,8 +624,12 @@ int main(void) {
     if (test_rewind() != 0) return 1;
     if (test_coded_stream() != 0) return 1;
     if (test_source_fields() != 0) return 1;
+    if (test_slot_lifecycle() != 0) return 1;
+    if (test_start_resumes() != 0) return 1;
+    if (test_two_voice_pause() != 0) return 1;
 
     const char *dir = getenv("JUNGLE_DATA");
     if (!dir || !dir[0]) { fprintf(stderr, "JUNGLE_DATA unset; skipping\n"); return 77; }
-    return corpus(dir);
+    if (corpus(dir) != 0) return 1;
+    return source_corpus(dir);
 }

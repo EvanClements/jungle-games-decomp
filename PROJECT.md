@@ -1790,7 +1790,10 @@ The engine chain closes end to end:
 
 - `fcn.00002D16` sets `chan+0x72 = (hdr+5 == 0 ? hdr+8 : 0)` (already
   recorded above, but its source field was mis-typed as padding);
-- JUNGA01 `0x426E` sets `device+0x40 = chan+0x72` when a sound starts, so
+- JUNGA01 file `0x426E` (**seg 0x3BEE**) sets `device+0x40 = chan+0x72` on a
+  sound start, but only when `chan+0x7B == 0` (the `cmpb $0,0x7b(%si)` guard
+  at file `0x4275`): a gate-override start leaves the device priority alone.
+  So
   the device remembers the priority of what is playing;
 - JUNGA01 `0x4032` starts a sound only if
   `chan+0x7B != 0 || device+0x0C == 0 || device+0x40 <= chan+0x72` — the

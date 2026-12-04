@@ -30,8 +30,11 @@ static const jg_mix_channel *voice_at_const(const jg_mixer *m, unsigned voice) {
 }
 
 /* device+0x0C / device+0x40 follow the voices: the device is busy while any
-   voice is queued (a paused voice still holds its queues), and when the last
-   one ends it forgets the priority. */
+   voice is queued (a paused voice still holds its queues). Clearing the
+   priority when the last voice ends is an assumption -- A_040 is an explicit
+   "clear +0x40" export, so the original may only clear on command; this is
+   documented in TODO.md's divergence list and only observable after a forced
+   start followed by a lower-priority one. */
 static void device_refresh(jg_mixer *m) {
     bool busy = false;
     for (unsigned i = 0; i < JG_MIX_CHANNELS; i++)
@@ -72,10 +75,8 @@ static int32_t voice_next(jg_mix_channel *c) {
         }
         c->pos += step;
     }
-    /* An 8-bit stream is the 16-bit decode truncated to the sample width the
-       header advertises (no shipped resource does this: all 628 are 16-bit). */
-    if (c->src.bits == 8 && c->src.coded)
-        sample = (((sample >> 8) & 0xFF) - 0x80) * 256;
+    /* Coded streams are 16-bit only: jg_audio_source rejects 8-bit coded
+       headers, and jg_mixer_open rejects them for hand-built sources. */
     return sample;
 }
 
@@ -88,25 +89,30 @@ void jg_mixer_init(jg_mixer *m) {
 unsigned jg_mixer_open(jg_mixer *m, const jg_audio_src *src) {
     if (!m || !src || !src->data || src->len == 0) return 0;
     if (src->bits != 8 && src->bits != 16) return 0;
+    if (src->coded && src->bits != 16) return 0;   /* no defined coded-8 law */
 
     unsigned pick = 0;
     for (unsigned i = 0; i < JG_MIX_CHANNELS && !pick; i++)
         if (m->ch[i].src.data == NULL) pick = i + 1;
     for (unsigned i = 0; i < JG_MIX_CHANNELS && !pick; i++)
-        if (!m->ch[i].queued) pick = i + 1;   /* played out; never steal one */
+        if (m->ch[i].finished) pick = i + 1;   /* played out or stopped */
     if (!pick) return 0;
 
     jg_mix_channel *c = &m->ch[pick - 1];
     memset(c, 0, sizeof *c);                  /* also zeroes chan+0x5C */
     c->src = *src;
     c->volume = 255;
+    c->finished = false;
     return pick;
 }
 
 bool jg_mixer_start(jg_mixer *m, unsigned voice) {
     jg_mix_channel *c = voice_at(m, voice);
     if (!c || !c->src.data || voice_at_end(c)) return false;
-    if (c->queued) return true;               /* already queued: nothing to do */
+    if (c->queued) {                          /* A_029 again: re-activate */
+        c->active = true;
+        return true;
+    }
 
     /* JUNGA01 0x4032: chan+0x7B != 0 || device+0x0C == 0 ||
        device+0x40 <= chan+0x72. A negative priority therefore always yields
@@ -141,6 +147,7 @@ void jg_mixer_stop(jg_mixer *m, unsigned voice) {
     if (!c) return;
     memset(c, 0, sizeof *c);
     c->volume = 255;
+    c->finished = true;                       /* recyclable, but src.data NULL */
     device_refresh(m);
 }
 
@@ -185,9 +192,14 @@ size_t jg_mixer_mix(jg_mixer *m, int16_t *dst, size_t frames) {
             jg_mix_channel *c = &m->ch[i];
             if (!c->active) continue;
             int32_t sample = voice_next(c);
-            if (sample == MIX_END) { c->active = false; c->queued = false; continue; }
+            if (sample == MIX_END) {
+                c->active = false; c->queued = false; c->finished = true;
+                continue;
+            }
             acc += (sample * (int32_t)c->volume) / 255;
-            if (voice_at_end(c)) { c->active = false; c->queued = false; }
+            if (voice_at_end(c)) {
+                c->active = false; c->queued = false; c->finished = true;
+            }
         }
         if (acc > 32767) acc = 32767;
         else if (acc < -32768) acc = -32768;

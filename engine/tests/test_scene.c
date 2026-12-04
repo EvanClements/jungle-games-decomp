@@ -935,6 +935,83 @@ static int test_dirty_render(const char *dir) {
     return 0;
 }
 
+
+/* A_029 / A_025 channel lifecycle through the scene: re-select restarts and
+   resumes, switching resources stops the old voice (no leaked slot or pinned
+   priority), and the A_037/A_039/A_008 tags stop the channel. */
+static int exec_tag(jg_scene *s, uint16_t tag, uint16_t size,
+                    const uint16_t *words, size_t nwords) {
+    uint8_t b[64];
+    jg_error e;
+    memset(b, 0, sizeof b);
+    size_t n = 0;
+    put16(b, &n, tag);
+    for (size_t i = 0; i < nwords; i++) put16(b, &n, words[i]);
+    n = size;                          /* zero-pad to the record size */
+    put16(b, &n, 0x2C);                /* END */
+    return jg_script_exec(jg_scene_runtime(s), b, n, NULL, &e) == JG_OK ? 0 : 1;
+}
+
+static int test_audio_select(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_container *c = jg_scene_container(s);
+
+    size_t a = SIZE_MAX, b = SIZE_MAX;
+    for (size_t i = 0; i < c->index_count; i++) {
+        if (c->index[i].type != 7) continue;
+        if (a == SIZE_MAX) a = i;
+        else if (b == SIZE_MAX) { b = i; break; }
+    }
+    CHECK(a != SIZE_MAX && b != SIZE_MAX);
+    uint16_t ua = (uint16_t)(a + 0x8ACF), ub = (uint16_t)(b + 0x8ACF);
+
+    int16_t pcm[64];
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 0);
+    CHECK(exec_tag(s, 0x08, 28, &ua, 1) == 0);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 64);
+
+    /* Re-selecting the same uid while playing restarts it (and stays audible). */
+    CHECK(exec_tag(s, 0x08, 28, &ua, 1) == 0);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 64);
+
+    /* A_025(0) pauses; re-selecting the channel must resume it (A_029 start
+       re-activates a queued voice). */
+    CHECK(run_builtin(s, 112, 0) == 0);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 0);
+    CHECK(exec_tag(s, 0x08, 28, &ua, 1) == 0);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 64);
+
+    /* Switching to another resource stops the previous voice first. */
+    CHECK(exec_tag(s, 0x08, 28, &ub, 1) == 0);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 64);
+
+    /* Repeated switching must not leak slots or pin the device priority. */
+    for (int k = 0; k < 12; k++) {
+        CHECK(exec_tag(s, 0x08, 28, &ua, 1) == 0);
+        CHECK(exec_tag(s, 0x08, 28, &ub, 1) == 0);
+    }
+    CHECK(exec_tag(s, 0x08, 28, &ua, 1) == 0);
+    CHECK(jg_scene_audio_mix(s, pcm, 64) == 64);
+
+    /* A_037 / A_039 / A_008 stop the active channel. */
+    static const uint16_t stops[] = { 0x0E, 0x0F, 0x12 };
+    static const uint16_t sizes[] = { 4, 8, 18 };
+    for (size_t i = 0; i < 3; i++) {
+        CHECK(exec_tag(s, 0x08, 28, &ua, 1) == 0);
+        CHECK(jg_scene_audio_mix(s, pcm, 64) == 64);
+        CHECK(exec_tag(s, stops[i], sizes[i], NULL, 0) == 0);
+        CHECK(jg_scene_audio_mix(s, pcm, 64) == 0);
+    }
+
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_dispatch(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
@@ -1761,6 +1838,7 @@ int main(void) {
     if (test_render_pixels(dir)) return 1;
     if (test_dispatch(dir)) return 1;
     if (test_audio_play(dir)) return 1;
+    if (test_audio_select(dir)) return 1;
     if (test_animate(dir)) return 1;
     if (test_arm_and_animate(dir)) return 1;
     if (test_behavior_noop(dir)) return 1;

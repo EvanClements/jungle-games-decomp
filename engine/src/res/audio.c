@@ -128,6 +128,13 @@ jg_status jg_audio_source(const jg_blob *res, jg_audio_src *src,
         jg_error_set(e, "audio: empty payload");
         return JG_ERR;
     }
+    /* The original's IMA kernel is a 16-bit path; an 8-bit coded source has
+       no decoded ordering (all 628 shipped resources are coded 16-bit), so
+       reject it rather than invent a re-quantisation law. */
+    if (h->coded && h->bits != 16) {
+        jg_error_set(e, "audio: 8-bit coded stream has no defined decode");
+        return JG_ERR;
+    }
 
     src->data = payload.data;
     src->len = payload.size;

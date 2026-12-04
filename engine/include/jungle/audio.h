@@ -70,7 +70,9 @@ int16_t jg_ima_sample(jg_ima_state *st, uint8_t nibble);
 /* --- multi-channel mixer ------------------------------------------------ */
 
 /* JUNGA01 mixes every voice into one device format; DS:0x106, the format the
-   game requests, is 22050 Hz mono 16-bit. */
+   game requests, is 22050 Hz mono 16-bit. The voice count is a port design
+   cap (the original's ring depth is not decoded); 8 covers the shipped
+   content's concurrent sounds. */
 #define JG_MIX_RATE     22050u
 #define JG_MIX_CHANNELS 8
 
@@ -81,6 +83,7 @@ typedef struct {
     uint8_t      volume;   /* 0..255; 255 = unity */
     bool         queued;   /* started and not stopped: device+0x0C != 0 */
     bool         active;   /* producing samples right now (not paused) */
+    bool         finished; /* played to its end; the slot may be recycled */
     jg_ima_state ima;      /* chan+0x5C */
 } jg_mix_channel;
 
@@ -93,9 +96,12 @@ typedef struct {
 void     jg_mixer_init(jg_mixer *m);
 
 /* A_011: allocate a voice for `src` and return its handle (1..N), or 0 when
-   every channel is still owed to a source that has not finished. A voice that
-   has played to its end is recycled. No priority gate here -- that is
-   jg_mixer_start (JUNGA01 0x4032). */
+   every channel is still owed to a source that has neither finished nor been
+   stopped. Only a finished/stopped slot is recycled -- an opened but
+   never-started voice is never silently re-pointed. Rejects a malformed
+   source (no data, width other than 8/16, or an 8-bit coded stream, which
+   the original's coded path does not define). No priority gate here -- that
+   is jg_mixer_start (JUNGA01 0x4032). */
 unsigned jg_mixer_open(jg_mixer *m, const jg_audio_src *src);
 
 /* Start a voice through JUNGA01 0x4032 (the path tag 0x08 / A_029 takes). The
@@ -104,8 +110,9 @@ unsigned jg_mixer_open(jg_mixer *m, const jg_audio_src *src);
    the negative priorities -1/-5 always yield). Returns false when the gate
    refuses or the voice has no samples left; a refused voice stays open and
    unqueued, so it is silent -- exactly like a channel whose headers were
-   never queued. Starting a voice that is already queued -- including a paused
-   one -- is a no-op; resuming is A_025's operand, jg_mixer_resume. */
+   never queued. Starting an already-queued voice re-activates it (the gate is
+   not re-checked), which is how A_029's select+start resumes a paused channel;
+   A_025's operand remains the explicit jg_mixer_pause/jg_mixer_resume pair. */
 bool     jg_mixer_start(jg_mixer *m, unsigned voice);
 
 /* A_025's two halves, i.e. waveOutPause/waveOutRestart on the active channel.
@@ -124,15 +131,19 @@ void     jg_mixer_stop_all(jg_mixer *m);
    stream decodes identically the second time. */
 void     jg_mixer_rewind(jg_mixer *m, unsigned voice);
 
-/* A_026-shaped volume: 0..255, applied per sample as (s * volume) / 255. */
+/* A_026-shaped volume: 0..255, applied per sample as (s * volume) / 255.
+   The scaling law is an assumption: no shipped tag/builtin maps A_026 yet
+   (TODO.md P1), so only 255 (unity) is exercised by content. */
 void     jg_mixer_set_volume(jg_mixer *m, unsigned voice, uint8_t volume);
 
 bool     jg_mixer_playing(const jg_mixer *m, unsigned voice);
 
-/* Sum every playing (unqueued or paused voices are skipped) voice into `dst` (22050 Hz mono 16-bit). Writes `frames`
-   frames -- silence once the voices run out, so the output stream keeps its
-   timeline -- and returns `frames`. Returns 0 when nothing was playing, so an
-   idle scene produces no data at all. */
+/* Sum every active (unstarted or paused voices are skipped) voice into `dst`
+   (22050 Hz mono 16-bit). Always writes `frames` frames -- silence once the
+   voices run out, so the output stream keeps its timeline -- and returns
+   `frames`. Returns 0 when no voice was active, so an idle scene produces no
+   data at all. Voice end is detected when the last sample is mixed, up to the
+   caller's lookahead before the device finishes it (documented divergence). */
 size_t   jg_mixer_mix(jg_mixer *m, int16_t *dst, size_t frames);
 
 #endif
