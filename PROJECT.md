@@ -383,8 +383,10 @@ S_054 = GetRect / GetPoint**, **S_072 = show/hide one-or-all sprites**
 (object list ctx+4, count ctx+0x87C) = hot builtin 108, **S_063 = get
 status byte** = hot builtin 68, S_067/S_069 → the 21-case sprite dispatcher
 0x6026 (builtins 90/91), S_015/017/019/020 = blit-family wrappers. JUNGA01
-is channel/event audio: **A_021 = is-playing**, **A_025 = play/trigger on
-active channel** (hot builtin 112), A_011/A_012 = per-object stop pair
+is channel/event audio: **A_021 = is-playing**, **A_025 = pause/resume on the
+active channel** (hot builtin 112: 0 = waveOutPause, 1 = waveOutRestart,
+verified at seg1 0x0EDE), **A_029 = channel select + start** (tag 0x08),
+A_011 = streaming-voice constructor, A_012 = per-object stop
 (wave/midi), A_017 = position query, A_026 = volume/param set.
 
 **Script layer closed out (2026-07-17).** All 114 builtin ids now have

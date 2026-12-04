@@ -370,10 +370,10 @@ end of this file.
       decoder landed in engine/src/res/audio.c (byte-exact vs audio7l.py;
       verified on JUNGBUGD res 203, 136,960 B PCM). SDL audio playback device
       landed (plat_audio_init/play/quit via SDL_OpenAudioDeviceStream; smoke
-      test decodes + plays + drains cleanly). Builtin 112 (A_025) is wired:
-      tag 0x08 sets the active type-7 resource (handle-encoded uid), and 112
-      decodes it and hands PCM to jg_scene_set_audio_play (the player forwards
-      to the SDL stream). Verified end-to-end on JUNGBUGD res 208.
+      test decodes + plays + drains cleanly). The audio seam is now the
+      8-voice pull mixer (P1): tag 0x08 (A_029) selects+starts the channel,
+      builtin 112 (A_025) pauses/resumes it, and the player pulls PCM via
+      `jg_scene_audio_mix` paced by `plat_audio_queued`.
 - [x] Library equivalents: Resource (.BIN loading), Sprite (RLE/scatter,
       blit, palette, dirty-rect), Utils (math 1:1) all landed; Audio decode
       landed, the mixer is P1.
@@ -492,18 +492,32 @@ hand-computed values, and update `findings/builtin_port_status.md` in the
 same commit (it is committed, unlike the DB).
 
 ### P1 — Audio mixer
-Today: one decoded resource at a time through a single SDL stream
-(`plat_audio_play`), no channels, no priority, no stop/rewind, 16-bit only
-at the output stage. Decode side is done and byte-exact.
+The mixer landed 2026-12-03 (`engine/src/res/mixer.c`, 8 voices); decode side
+was already byte-exact. The player now pulls PCM (`jg_scene_audio_mix`) and
+paces it by the sink backlog (`plat_audio_queued`); the SDL backend only
+plays bytes.
 
-- [ ] `jg_audio` mixer: N channels summed into one 22050 Hz/mono/16-bit
-      output; 8- and 16-bit source widths (JUNGA01 handles exactly those two).
-- [ ] Priority gating: `hdr+8` -> `chan+0x72` -> `device+0x40`, gate
-      `device+0x40 <= chan+0x72`, negatives (-1, -5) = always yield.
-- [ ] Wire A_011 (14-byte callback descriptor constructor), A_025 play,
-      stop/rewind, and rewind-resets-`chan+0x5C` behavior.
-- [ ] Verify against DOSBox captures (screen/audio capture hooks are available
-      in this environment) rather than by ear.
+- [x] `jg_audio` mixer: 8 voices summed into one 22050 Hz/mono/16-bit stream
+      with saturation; 16-bit signed and 8-bit unsigned (0x80 bias) sources;
+      4-bit IMA streams share `jg_ima_state` with `jg_audio_decode`, so a
+      rewind is exactly the `chan+0x5C` reset (`test_audio`).
+- [x] Priority gating: `chan+0x7B || device+0x0C == 0 ||
+      device+0x40 <= chan+0x72` (signed, so the shipped -1/-5 priorities
+      always yield); only a non-override start updates `device+0x40`.
+- [x] Wiring, with two decode corrections verified from JUNGA01's NE entry
+      table + code: **A_025 (builtin 112) is pause/resume**, not play —
+      `cmp [bp+6],1 / sbb / inc` then waveOutRestart(1)/waveOutPause(0) at
+      seg1 `0x0EDE`; **tag 0x08 (A_029, seg1 `0x3E2C`/file 0x44AC) selects the
+      channel and takes the `0x4032` start path**. A_037/A_039/A_008
+      (tags 0x0E/0x0F/0x12) stop. A_011 (seg1 `0x28CC`) is the streaming-voice
+      constructor.
+- [ ] Documented divergence: A_011's 14-byte callback descriptor (data
+      provider + optional open callback) is collapsed into a direct
+      `jg_audio_src`; functionally equivalent for shipped type-7 resources,
+      but not the original's callback seam.
+- [ ] Verify against DOSBox audio captures (the capture hooks exist in this
+      environment) rather than by decode + unit tests alone; all 628 shipped
+      streams are 16-bit, so the 8-bit source path has no corpus witness.
 
 ### P2 — Sprite object model + composite objects
 - [x] Descriptor bank / object field model decoded (2026-12-03) —

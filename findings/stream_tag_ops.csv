@@ -11,7 +11,7 @@ tag,handler,subsystem,apis,semantics
 9,0x9a78,audio,A_027,1-byte arg
 10,0x4d92,sprite,S_032,"FADE in/out (pair with 0x0B): u16 percent clamped 1..100; tag 0x0A -> helper 0x4BA4, 0x0B -> 0x4C9E; S_032 (fade level byte +0xA7E) involved; cf. RESGETMAXFADECOLORS"
 11,0x4d92,sprite,S_032,"FADE counterpart of 0x0A (same handler 0x4D92, branch on tag word)"
-12,0x3ba4,event,(pure logic),"Writes 256-entry x 11-byte table at DS:0x4ADB: record {u16 idx (0=all), u16 value, 5 selector bytes} sets one of 4 u16 slots or the flag byte per entry; 208 instances = event/handler binding"
+12,0x29c4,event,(pure logic),"tag 0x0C event bind, 12-byte {tag, u16 idx (VK code, 0 = apply to all 256), u16 value uid, selectors @6..10}: writes the 256 x 11-byte table at DS:0x4ADB, entry {u16 slot0@0, slot1@2, slot2@4, slot3@6, flag@8, 2 unused bytes}; sel 6->slot2, 7->slot1, 10->slot3, else slot0 (a slot write also clears the flag); sel 8 -> flag=0, sel 9 -> flag=1 (no slot write). FUN_1008_29c4; 355 shipped records"
 13,inline,control,"",2-byte; branches on global byte 0x5aac
 14,0xb5ee,audio,A_037,""
 15,0xb602,audio,A_039 (+mmio in tail fns),"{uid, far ptr?}"

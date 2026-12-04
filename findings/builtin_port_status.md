@@ -35,7 +35,7 @@ table `1008:0c72`, dispatch `FUN_1008_0c52`, stub exit `1008:1acb`, shared
 | 109 | pause/resume the clock (0xE04A); resume shifts timer deadlines |
 | 110 | set bool global `0x5A57` = (arg >= 1) |
 | 111 | mouse-over handler (`1008:3604`): type-14 gate, returns the previous handler, hover tracking + enter/leave notifications (see below) |
-| 112 | A_025 audio play (scene `builtin` override) |
+| 112 | A_025 pause/resume of the active channel (0 = waveOutPause, 1 = waveOutRestart); tag 0x08/A_029 selects+starts. Scene mixer (`mixer.c`), 2026-12-03 |
 | 121 | fixed add: `{int,frac} += (a*10000 + b)` |
 | 122 | fixed mul: `{int,frac} *= (a*10000 + b)` |
 | 123 | fixed div: `{int,frac} /= (a*10000 + b)` |
