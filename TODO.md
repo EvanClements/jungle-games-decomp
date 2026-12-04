@@ -12,7 +12,7 @@ CI green).** Build + all 16 tests pass locally with `JUNGLE_DATA` set
 |---|---|
 | 7L container/sprite/audio formats | solved; converters round-trip |
 | Script VM (records + RPN + uid store + timers/events) | running |
-| Builtin library | **100/114 accounted** (37 ported + 63 verified return-0 stubs); **14 open**, 10 of them never called by shipped scripts (107, 115, 120, 137 are the used ones) |
+| Builtin library | **102/114 accounted** (39 ported + 63 verified return-0 stubs); **12 open**, 10 of them never called by shipped scripts (115 and 120 are the only used ones left) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
 | Side-by-side verification vs original | harness + viewport + backdrop + creation gate: menu 93.0% (94.2% w/ ticks); animation timeline open |
@@ -404,7 +404,7 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (14 of 114 left)
+### P0 — Finish the builtin library (12 of 114 left)
 Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
 Do the ones shipped content actually calls first.
 
@@ -507,16 +507,29 @@ Do the ones shipped content actually calls first.
       them. Verify against the original before treating any of them as
       correct; the argument fix is independent evidence (1008:1b5e + the
       corpus reads of v13FE).
-- [ ] **107 (60 sites)** — NOT a bank access: writes one of 6 VK codes of an
-      action chord (`DS:0x3C + slot*12`, `FUN_1008_5066`) consumed by the
-      key-binding pass `FUN_1008_4fde`. This is the input-model item (P3).
+- [x] **107 (60 sites) — ported 2026-12-04.** `case 107` writes one of the
+      six VK words of an action chord (runtime `chord[2][6]`, DS:0x3C mirror)
+      with the verified field map 3/5/7/6/1/2 -> word 0..5; unknown fields
+      and slots > 1 are ignored. `test_builtin_107`. The consumer is decoded
+      (see 137/the input dossier): `FUN_1008_4fde(handler, action)` clears
+      the matching `DS:0x40BA` entries, expands the chord into
+      `{action, handler, chord_byte}` and calls `FUN_1008_4e6e` for down
+      keys; that poller and the binding pass remain unported (P3).
 - [ ] **115 (3 sites)** — 10-arg S_075 wrapper writing one coordinate pair
       through two near pointers. Formula already in `jg_sprite_path_step`
       (check it against §2.2 of `sprite_object_struct.md`: the curve is NOT a
       textbook Bezier).
 - [ ] **114** — dead code (0 call sites). Leave the stub, note the divergence.
-- [ ] **120 (S_076 window), 5 sites; 137 (input-device select), 5 sites.**
-      Small, self-contained; port from the decompiled bodies.
+- [x] **137 (input-device attach), 5 sites — ported 2026-12-04.** Script
+      order `(player, mode)`; helper `FUN_1008_488e(mode, player)`. The
+      runtime keeps the two device slots as `{type, status}`, mode != 0
+      attaches (keyboard stub kind -- the original derives the kind from the
+      WIN.INI `InputMethod%d` profile path, still open), 0 releases.
+      `test_builtin_137`. The per-kind binder dispatch
+      (`3d06/4fde/73fe`) and the joySetCapture/GetKeyState backend are the
+      remaining input-path work.
+- [ ] **120 (S_076 window), 5 sites.** Small, self-contained; port from
+      the decompiled bodies (S_076 is at JUNGS01 seg1 0x6df8 / file 0x7648).
 - [ ] **Zero-call-site ids: 27, 58, 99, 100, 104, 114, 116, 117, 118, 125.**
       Stub with a documented divergence (or port opportunistically when
       their dependency already exists). 125's decode (a destructive overlap

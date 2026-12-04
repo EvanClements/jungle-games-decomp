@@ -357,32 +357,41 @@ All **5** shipped sites are `(v13fe, 1)`:
 if (v13fe == 0) v000b = 1 else v000b = 2;   /* player count */
 ```
 
-**CORRECTION (2026-12-04, decompiled): the arguments are `(mode, player)`.**
-The wrapper is `FUN_1008_0c52` case 0x89, which pops the top word first and
-calls `FUN_1008_488e(mode, player)`; `137 v13fe 1` therefore means
-mode = 1, player = v13fe. `FUN_1008_488e` sets the type->player byte
-`DS:0x48CA[type+1]` from the device slot's `+0x1FF` byte, and with mode != 0
-first unbinds the *other* player when that slot has a non-zero type and the
-map agrees, then binds the requested player by dispatching on the device
-type byte at slot `+0x1FB`: type 1 -> `FUN_1008_3d06`, type 2 ->
-`FUN_1008_4fde(1, type-1)`, type 5 -> `FUN_1008_73fe`. Argument 0 is the
-mode (1 = attach/init, 0 = release); argument 1 is the player index.
+**DECODED (2026-12-04): the script order is `(player, mode)`; the helper's
+parameter order is `(mode, player)`.** The wrapper is `FUN_1008_0c52` case
+0x89: with the stack pointer `sp`, it calls
+`FUN_1008_488e(word[sp-1], word[sp-2])`. Script arguments are pushed
+left-to-right (first pop = last argument, cf. collide.md §2), so
+`word[sp-1]` is `args[1]` (the mode) and `word[sp-2]` is `args[0]` (the
+player). Hence the helper signature `FUN_1008_488e(mode, player)`, and the
+shipped `137 v13fe 1` is `args[0] = player = v13fe`, `args[1] = mode = 1`.
+`FUN_1008_488e` sets the type->player byte `DS:0x48CA[type+1]` from the
+device slot's `+0x1FF` byte, and with mode != 0 first unbinds the *other*
+player when that slot has a non-zero type and the map agrees, then binds the
+requested player by dispatching on the device type byte at slot `+0x1FB`:
+type 1 -> `FUN_1008_3d06`, type 2 -> `FUN_1008_4fde(1, type-1)`, type 5 ->
+`FUN_1008_73fe`.
+
+> An earlier revision of this block (and the parent's mid-flight correction
+> to the 107/137 port) stated the reversed reading; the implementation's
+> `(player, mode)` is the correct one, confirmed by the worker's independent
+> headless-Ghidra pass over the same case.
 The device *type* is not passed by the script — it comes from the WIN.INI
 profile (`InputMethod1` / `InputMethod2` names are in every container's name
 table, PROJECT.md / `parse7l info`). 137 stores that into
 `device[slot].type (+0x1FB)` and the current state into `+0x1FF`.
 
-Minimal port (corrected argument order):
+Minimal port (script order `(player, mode)`):
 ```c
 typedef struct { uint8_t type; uint8_t status; } jg_input_device;
 jg_input_device input[2];
 
 case 137:
     if (argc < 2) return 0;
-    uint8_t  mode   = (uint8_t)args[0];   /* 1 = attach/init, 0 = release */
-    uint16_t player = (uint16_t)args[1];
+    uint16_t player = (uint16_t)args[0];
+    uint8_t  mode   = (uint8_t)args[1];   /* 1 = attach/init, 0 = release */
     if (player > 1) return 0;
-    if (mode == 1) { input[player].status = 1; /* type from the profile */ }
+    if (mode != 0) { input[player].status = 1; /* type from the profile */ }
     else           { input[player].status = 0; }   /* 0x488e release */
     return 0;
 ```
@@ -391,11 +400,11 @@ belong in the reader (§2), behind `jg_runtime_ops` so the runtime stays
 platform-free. The shipped minigames only care that the player is attached;
 until a joystick backend exists, type = keyboard is a safe default.
 
-Q5 mostly answered: the argument meaning is `(mode, player)` per the
-decompile above; the per-type binding dispatch is decoded (3D06/4FDE/73FE).
-Still open: where the device type (`+0x1FB`) is initialised (the profile
-`InputMethod1/2` path) and the exact return value (the shipped sites discard
-it).
+Q5 mostly answered: the script order is `(player, mode)` (helper order
+`(mode, player)`) per the decompile above; the per-type binding dispatch is
+decoded (3D06/4FDE/73FE). Still open: where the device type (`+0x1FB`) is
+initialised (the profile `InputMethod1/2` path) and the exact return value
+(the shipped sites discard it).
 
 ## 6. Builtin 120 (S_076 window/dialog) — bounded analysis
 
