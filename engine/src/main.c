@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
         jg_scene_close(s);
         return 1;
     }
-    jg_scene_focus(s);   /* WM_ACTIVATE: starts the registered idle script */
+    jg_scene_focus(s);   /* WM_ACTIVATEAPP: starts the registered idle script */
 
     /* The scene draws its own background object (a scatter sprite bound via
        tag 0x3B), so the player composites onto a transparent frame rather

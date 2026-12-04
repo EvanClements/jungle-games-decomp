@@ -8,15 +8,17 @@ type-21 behaviour exists, and nothing in the shipped menu creates one yet.
 ## 1. The chain (all addresses JUNGLE.EXE unless noted)
 
 ```
-WM_ACTIVATE (0x1C) / WM_WINDOWPOSCHANGING (0x46)
-  window proc FUN_1008_f1c8 -> FUN_1008_edbc(active)
+WM_ACTIVATEAPP (0x1C) / WM_WINDOWPOSCHANGING (0x46)
+  window proc FUN_1008_f1c8 case 0x1C -> FUN_1008_edbc(active)
     if active and DS:0x0E12 (container open) and focus changed:
       script = DS:0x14E6            ; registered by tag 0x1D
       if script: FUN_1008_cfe2(script)
 ```
 
-`FUN_1008_edbc` also moves `DS:0x14F0` (pending) to `DS:0x14EE` and calls
-`FUN_1008_ecd2` / `FUN_1008_4c58` (input/UI focus plumbing, not modelled).
+`FUN_1008_edbc` also copies `DS:0x14F0` (pending) to `DS:0x14EE`, clears
+`0x14F0`, and calls `FUN_1008_ecd2` / `FUN_1008_4c58` (input/UI focus
+plumbing, not modelled). The engine keeps the 0x14EE/0x14F0 move for
+fidelity although nothing reads those slots yet.
 
 Tag 0x1D stores its operand **raw** into `DS:0x14E6`
 (`FUN_1008_c724` case `0x1d`: `DAT_1020_14e6 = param_2[1]`). The same handler

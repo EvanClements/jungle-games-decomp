@@ -2126,6 +2126,43 @@ static int test_builtin_path_builtin(void) {
     CHECK(jg_runtime_var_get(rt, OY) == 100);
     CHECK(out == 100);
 
+    /* max == 0: the engine's jg_sprite_path_step guards the original's
+       divide-by-zero and returns the start point. */
+    a[2] = 66; a[3] = 33; a[4] = 55; a[5] = 22; a[6] = 44; a[7] = 11;
+    a[8] = 0; a[9] = 7;
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 115);
+    e_addr(&b, OX); e_addr(&b, OY);
+    for (int i = 2; i < 10; i++) e_imm(&b, a[i]);
+    e_call(&b, 10); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, OX) == 11);     /* c0 */
+    CHECK(jg_runtime_var_get(rt, OY) == 44);
+
+    /* Half-way rounding: t = ((1*1024)+1)/3 = 341, c0=0, c1=1000, c2=0. */
+    a[2] = 0; a[3] = 0; a[4] = 1000; a[5] = 1000; a[6] = 0; a[7] = 0;
+    a[8] = 3; a[9] = 1;
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 115);
+    e_addr(&b, OX); e_addr(&b, OY);
+    for (int i = 2; i < 10; i++) e_imm(&b, a[i]);
+    e_call(&b, 10); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, OX) == 888);
+    CHECK(jg_runtime_var_get(rt, OY) == 888);
+
+    /* Negative coordinates survive the word store (t = 0 -> c0). */
+    a[2] = 100; a[3] = 100; a[4] = 0; a[5] = 0; a[6] = -100; a[7] = -100;
+    a[8] = 1024; a[9] = 0;
+    memset(&b, 0, sizeof b);
+    e_imm(&b, 115);
+    e_addr(&b, OX); e_addr(&b, OY);
+    for (int i = 2; i < 10; i++) e_imm(&b, a[i]);
+    e_call(&b, 10); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+    CHECK(jg_runtime_var_get(rt, OX) == -100);
+    CHECK(jg_runtime_var_get(rt, OY) == -100);
+
     /* Fewer than ten arguments writes nothing. */
     jg_runtime_var_set(rt, OX, 7);
     jg_runtime_var_set(rt, OY, 7);

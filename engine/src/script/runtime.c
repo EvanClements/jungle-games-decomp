@@ -1381,13 +1381,19 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                                          (outX, outY, y2, x2, y1, x1, y0, x0,
                                          max, frame): the coordinates are
                                          interleaved (y,x). Proven from the
-                                         wrapper (1008:138c): it pushes params
-                                         2,4,6,...,10 in order; FUN_1754
-                                         returns x in AX (params 2/4/6) and y
-                                         in DX (params 1/3/5), and the wrapper
-                                         stores AX through args[0] and DX
-                                         through args[1]. The shared exit
-                                         pushes AX, i.e. the x result. */
+                                         wrapper (1008:138c): it pops the ten
+                                         words into locals and pushes them to
+                                         FUN_1754 in the order args[2]..args[9]
+                                         (push -0xc, -0xa, -0x8, -0x6, -0x4,
+                                         -0x2, di, si). FUN_1754 takes its
+                                         first three pushed words as the AX
+                                         block and the next three as the DX
+                                         block, so for the pushes
+                                         [y2,x2,y1,x1,y0,x0] the AX block is
+                                         x2,x1,x0 and the DX block y2,y1,y0.
+                                         The wrapper stores AX through args[0]
+                                         and DX through args[1]; the shared
+                                         exit pushes AX, i.e. the x result. */
         if (argc < 10) return 0;
         uint16_t out_x = (uint16_t)args[0];
         uint16_t out_y = (uint16_t)args[1];

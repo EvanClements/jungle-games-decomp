@@ -59,11 +59,15 @@ static int test_jungmain(const char *dir) {
        scene script uid 0x8ADF (handle + 0x8ACF) in DS:0x14E6. */
     CHECK((uint16_t)jg_runtime_global_get(rt, 0x14E6) == 0x8ADF);
 
-    /* WM_ACTIVATE (JUNGLE.EXE 1008:edbc) runs it; res16 calls res15, which
+    /* WM_ACTIVATEAPP (JUNGLE.EXE 1008:edbc case 0x1c) runs it; res16 calls res15, which
        arms timer 0 for the menu's idle/attract chain (10 s). */
     size_t before = jg_scene_script_calls(s);
     jg_scene_focus(s);
-    CHECK(jg_scene_script_calls(s) > before);
+    size_t after = jg_scene_script_calls(s);
+    CHECK(after > before);
+    /* edbc only acts on a focus-state change; a second call is a no-op. */
+    jg_scene_focus(s);
+    CHECK(jg_scene_script_calls(s) == after);
 
     jg_scene_close(s);
     return 0;

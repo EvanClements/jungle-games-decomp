@@ -57,6 +57,7 @@ struct jg_scene {
        hypothesis that slot 4 (the names table) fills slots 0..n-1 stays off
        until Ghidra answers Q4/Q7. */
     bool            strings_from_names;
+    bool            focus_done;      /* WM_ACTIVATEAPP handled (edbc latch) */
     bool            bd_bound;
     uint16_t        bd_uid[2];
     uint8_t        *bd_px;
@@ -188,8 +189,8 @@ static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
     if (tag == 0x1D || tag == 0x23 || tag == 0x40) {
         /* Registered scene scripts (JUNGLE.EXE 1008:c724 cases 0x1d/0x23/0x40
            store the operand raw, no uid translation). 0x14E6 is the
-           focus-gain script run by FUN_1008_edbc(1) on WM_ACTIVATE; the menu
-           registers res16 here, which arms the idle/animation timer. */
+           focus-gain script run by FUN_1008_edbc(1) on WM_ACTIVATEAPP; the
+           menu registers res16 here, which arms the idle/animation timer. */
         if (len >= 4) {
             uint16_t slot = (tag == 0x1D) ? 0x14E6
                           : (tag == 0x23) ? 0x14E8 : 0x14E2;
@@ -494,22 +495,27 @@ bool jg_scene_find_script(const jg_scene *s, uint32_t slot5_off,
 }
 
 void jg_scene_focus(jg_scene *s) {
-    /* Focus gain (JUNGLE.EXE 1008:edbc, called from the window proc on
-       WM_ACTIVATE): run the script registered by tag 0x1D and move the
+    /* Focus gain (JUNGLE.EXE 1008:edbc, from the window proc's case 0x1c =
+       WM_ACTIVATEAPP): run the script registered by tag 0x1D and move the
        pending focus script to the active slot. This is what starts the
-       menu's idle animation -- res0 registers res16, res16 arms timer 0
-       (res15 -> tag 0x13 for 10 s) and the timer chain runs the timeline.
-       The engine has no window messages, so it models a window that is
-       always focused and calls this once after run_main. */
-    if (!s || !s->runtime) return;
+       menu's idle chain -- res0 registers res16, res16 arms timer 0
+       (res15 -> tag 0x13 for 10 s). The engine has no window messages, so
+       it models a window that is always focused and calls this once after
+       run_main; focus_done makes a second call a no-op (the original only
+       acts when the focus state actually changes). */
+    if (!s || !s->runtime || s->focus_done) return;
+    s->focus_done = true;
     jg_runtime *rt = s->runtime;
     /* Tag 0x1D stores a script *uid* (handle + 0x8ACF, the same base the
        mouse-over bridge posts with), e.g. res0 registers res16 as 0x8ADF. */
     uint16_t uid = (uint16_t)jg_runtime_global_get(rt, 0x14E6);
-    uint16_t fn = uid >= 0x8ACF ? (uint16_t)(uid - 0x8ACF) : 0;
+    uint16_t fn = uid >= 0x8ACF ? (uint16_t)(uid - 0x8ACF) : (uint16_t)0;
     if (getenv("JG_TRACE_SCRIPTS"))
         fprintf(stderr, "focus: script uid 0x%04x -> fn %u\n", uid, fn);
-    if (fn && fn < s->container.index_count) scene_call_script(s, fn, NULL, 0);
+    if (uid != 0 && fn < s->container.index_count)
+        scene_call_script(s, fn, NULL, 0);
+    /* FUN_1008_edbc: 14EE = 14F0; 14F0 = 0 (a pending focus script becomes
+       active). Nothing in the engine reads them yet; kept for fidelity. */
     jg_runtime_global_set(rt, 0x14EE, jg_runtime_global_get(rt, 0x14F0));
     jg_runtime_global_set(rt, 0x14F0, 0);
 }
