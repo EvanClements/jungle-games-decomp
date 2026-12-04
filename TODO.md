@@ -4,10 +4,10 @@ Working checklist for the Jungle Games reverse-engineering effort.
 Companion to PROJECT.md (which holds the detailed findings); this file is
 the quick status board. Dates are completion dates.
 
-**Reconciled 2026-12-04 against `6a15f75` + the frame/token fixes on `dev`
+**Reconciled 2026-12-04 against the behaviour-layer round on `dev`
 (working tree clean, CI green).** Build + all 17 tests pass locally with
 `JUNGLE_DATA` set (13/13 containers match the `dis --trace` goldens; the
-`oracle_menu` gate runs when `JUNGLE_ORACLE_REF` points at a capture).
+`oracle_menu` gate passes against a fresh live capture).
 
 | Area | State |
 |---|---|
@@ -16,7 +16,7 @@ the quick status board. Dates are completion dates.
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test**: menu 93.0% (94.2% w/ ticks). Residual is **absent/frozen sprites**, not phase: 6,892 px Pumbaa (no object paints there), 5,844 px waterfall (object 0 stuck on a type-13 frame), 1,644 px frog. Next: who advances `obj+0x46` in kind 1/15, and kinds 19/20/22 |
+| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test**. Re-captured oracle (2026-12-04, live instance): menu **94.8%** at tick 0, **95.3%** at tick 22, coverage 100.1%. Residual is absent/frozen sprites + the un-modelled `v0022` phase selector (`findings/behaviour_records.md` §7) |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
@@ -895,27 +895,29 @@ must not be built on.
 ### Loose analysis ends (low priority; nothing depends on them)
 - [ ] Type-1 sprite header field B meaning.
 - [ ] Media types 2/4/8 have no converter and no round-trip test.
-- [ ] Remaining type-13 semantics: kind 2 trigger internals, kind 20/22 host
-      callbacks, and who advances the current frame (`obj+0x46`) inside kind
-      1/15's configured window. **Now the top fidelity item**, not a loose
-      end: it is worth ~12,700 px of the menu. `findings/menu_poses.md`
-      pins the reference's poses with the new `tools/pose_match.py`
-      (Pumbaa = type-15 `res 1004` frame 12 at 100.0%; waterfall = `res 71`
-      frames 1 + 5 + 6, draw order 73 -> 78 -> 77), lists the full menu
-      animation chain (res543 -> 551 -> 556 -> builtin 91 kind 21 -> res559
-      per frame) and records the tag-0x01 decode that reconnects it. The 0x2B
-      switch handler is decompiled too (`FUN_1008_9fee`: resolve the uid
-      operand, compare `{0x71, value, dist}`, default distance at +6) and the
-      engine matches it exactly, so the switch is not the blocker.
-      **Remaining question: what does the kind-21 record park in slot 0 --
-      the step id res556 passes, or the object's behaviour resource?**
-      `res559`'s table keys are {581,587,590,593,596,599,604,602,616,606,608,
-      610,611,614} and the scripts pass {583,585,588,591,594,597,600,1005,
-      1006,...}; the cases map key K -> step K+1, so the key looks like the
-      *previous* step. Decompile S_069 (the builtin-91 body) and the kind-21
-      staging at `FUN_1000_43be` to see which word is stored. Payoff known:
-      binding `res 1005` to `res 1004` lands on frame 11/12, i.e. the
-      reference's Pumbaa pose (6,892 px).
+- [x] **The type-13 behaviour layer decoded (2026-12-04)** —
+      `findings/behaviour_records.md`. The `DS:0x0BCE` size table is
+      initialised by `FUN_1000_4554` (matches `TYPE13_SIZES`); kind 6 is a
+      loop record and **kind 0x14 is a length-prefixed wrapper whose payload
+      is a command stream** (run by the host callback `FUN_1008_c59e` →
+      `c724`); builtin 90/91 *appends* to a behaviour block (`5d06`) while tag
+      0x05 replaces (`S_039`); tag 0x18's field order is word1 = new type-15,
+      word2 = object (`FUN_1008_e7a6` → `e0ca`/`a312`).
+- [x] **Kind-21 question answered:** the constructor stores every parameter
+      as a uid (`value - 0x7531`) and `FUN_1008_c63e` resolves it back, so
+      **slot 0 receives the step id value**, not a handle. The engine's model
+      is numerically right; the engine now also executes kind-0x14 payloads
+      and ticks pose records alongside a kind-21 binding.
+- [ ] **`v0022` — the phase selector (new top fidelity item).** `res578`
+      dispatches on it: 1403..1406 create the real warthog object `res1447`
+      (bank `res579`, behaviour `res1448`/`1450`) and tag-0x19 it; 0 runs
+      `res1000` (creates res1004's object) so tag 0x20 passes and `res1002`
+      drives the other branch. The engine boots at 0. Because nothing in the
+      shipped streams writes `v0022`, it is host-set: find the JUNGLE writer
+      (`DS:0x151E + 0x44`, uid 0x22) and model the phase, then re-check the
+      tag-0x18 order and re-enable tag 0x20 (`jg_runtime_enable_tag20`).
+      Payoff: the reference's warthog — `res579` frames 113/116 (sprites
+      693/696 at (446,326)-(487,369)) — is currently absent.
 - [ ] `S_017` (2964) real role; how clip helper `0x2f1e` flags reach the RLE
       loop; the unresolved allocator call inside `0x3d5e`.
 - [ ] Which resource type (if any) carries MIDI (JUNGA01 has `midiOut*`).

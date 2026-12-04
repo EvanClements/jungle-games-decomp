@@ -127,7 +127,42 @@ each frame. **The menu pixel score is unchanged (93.0% / 94.2%)**, so this was
 necessary but not sufficient: the state variables it writes (`v0024`) still
 never leave the first step.
 
-## The open question, precisely
+## Answer (2026-12-04): the whole chain, decoded
+
+`findings/behaviour_records.md` §4 settles the question this note left open:
+the kind-21 constructor (`FUN_1000_592e`) stores **every** parameter as a uid
+(`value - 0x7531`, script handle included), `FUN_1000_43be` stages 14 bytes,
+the host callback `FUN_1008_c59e` dispatches a staged type 0x15 to
+`FUN_1008_c4a6`, which rebuilds a tag-0x01 call block (`frame = 0`,
+`argc = count`) and runs `FUN_1008_c63e` — and that handler *resolves* each
+argument through the uid store before parking it descending from
+`[DS:0x10AC]`. **Slot 0 therefore receives the step id value** (581, 583, …),
+exactly as the engine models it. The switch operand and handler were already
+correct; the dead end at `556(603)` is a genuine consequence of the boot
+value of `v0024`.
+
+Two further decodes change the picture above:
+
+* **A behaviour block is a queue.** Builtin 90/91 *appends* its record
+  (`FUN_1000_52c6`/`FUN_1000_5d06`), only tag 0x05's `S_039` replaces. So an
+  object can carry pose records *and* the kind-21 record, and the walker fires
+  the callback once per frame after the poses have been applied.
+* **`v0022` is the missing phase selector** (`findings/behaviour_records.md`
+  §7). `res578` dispatches on it: 1403..1406 create the real warthog object
+  `res1447` (bank `res579`, behaviour `res1448`), while 0 runs `res1000`,
+  which is what makes the engine's boot state take the `res1002` →
+  `v0024 = 588` branch instead. Nothing in the shipped streams writes
+  `v0022`; the host sets it.
+
+## The pose the (new) reference actually shows
+
+A fresh oracle capture (2026-12-04, live Win 3.1 instance) puts the warthog at
+(439,326)-(487,369): **res579 frames 113 + 116** (sprites 693 + 696), drawn
+through object `res1447` — not `res1004` frame 12, which was the previous
+capture's top match and belongs to another phase. Numbers:
+`findings/behaviour_records.md` §8.
+
+## The open question as it was posed (kept for the record)
 
 Two numbers travel through the state machine and they are easy to confuse:
 

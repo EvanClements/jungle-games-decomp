@@ -86,6 +86,16 @@ a 6-bit DAC and expanded with rounding. Consequences:
   frame can be **recovered as palette indices** — that is the form to diff
   against `jg_scene_render`, which draws indices. No RGB round-trip needed.
 
+**Re-captured 2026-12-04** from the still-running instance (the earlier
+artefacts had been lost): `JUNGMAIN_menu.png` md5 `7f147f10565bb336f34fc1f05408889d`,
+`JUNGMAIN_menu.raw.bin` md5 `f2022ceb60e1ab80b9cfb2e03d3de62f`, and
+`JUNGMAIN_menu_nocursor.raw.bin` md5 `5c7495f4b20eac7b2b120ebb18af9780` (the
+Window cursor paints 73 white pixels; they are masked to black). Against this
+capture the engine scores 285,351 / 300,960 = 94.8 % exact at tick 0 and
+95.3 % at tick 22, coverage 100.1 %. The reference's warthog is res579 frames
+113 + 116 (`findings/behaviour_records.md` §8), not the earlier capture's
+res1004 frame 12.
+
 Reference artefacts (outside the repo): `JUNGMAIN_menu.png` (640x480 RGB,
 md5 `6cc554ccdec59fe459650fe76718f90f`), `JUNGMAIN_menu.raw.bin` (BGRX32,
 pitch 2560), `…info.json` (`bios_mode 257`, VESA, 256-colour),

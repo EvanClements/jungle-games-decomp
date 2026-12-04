@@ -226,6 +226,9 @@ tags. Confirmed highlights:
 |---|---|
 | 0x02 / 0x03 | **create / destroy object by UID** — both do uid→handle + RESGETTYPE, then feed the *create* dispatcher `0x787C` resp. the *destroy* dispatcher `0x7698` (a third per-type dispatcher sits at `0x79D3`) — a per-resource-type vtable trio |
 | 0x2C / 0x2D | **END** (returns size 0, stops interpreter) / **NOP** |
+| 0x18 | **re-bind object**: `{word1 = new type-15, word2 = object, word3 = behaviour, word4 = script, u8 state-copy, u8 a312 flag}` (`FUN_1008_e7a6` → `e0ca` state copy, `64b8` frees the old object, `a312` binds the behaviour). The engine still maps word1 = object; see `findings/behaviour_records.md` §6 |
+| 0x19 | **flag an instantiated type-15**: resolve the uid, and if its descriptor `+4` is set call `S_004(object, word2)` (`FUN_1008_899e`) |
+| 0x20 | **type gate + script**: resolve word1, `FUN_1008_6782(RESGETTYPE, ...)` must accept it (type 15 = object instantiated), then run script word2 through `FUN_1008_cfe2`. Engine: implemented but default-off (`jg_runtime_enable_tag20`), see `findings/behaviour_records.md` §7 |
 | 0x1D, 0x23, 0x40, 0x6A | set engine globals (`[0x14E6]`, `[0x14E8]`, `[0x14E2]`, `[0x40B0]`) |
 | 0x48 | set indexed global array `[0x4064 + i*2] = v` — script "registers" |
 | 0x4C | statement record `{u16 size, RPN expr}` — see "Script expression VM" below |
@@ -406,6 +409,18 @@ active channel** (hot builtin 112: 0 = waveOutPause, 1 = waveOutRestart,
 verified at seg1 0x0EDE), **A_029 = channel select + start** (tag 0x08),
 A_011 = streaming-voice constructor, A_012 = per-object stop
 (wave/midi), A_017 = position query, A_026 = volume/param set.
+
+**The type-13 behaviour layer (2026-12-04)** — `findings/behaviour_records.md`:
+the `DS:0x0BCE` kind-size table is initialised by `FUN_1000_4554`; `FUN_1000_4164`
+is the walker (kind 6 = loop record `{count, reload, back}`, kind 0x14 = a
+length-prefixed **wrapper whose payload is a command stream**, executed by the
+host callback `FUN_1008_c59e` in JUNGLE); builtin 90/91 **appends** a record to
+the object's behaviour block (`FUN_1000_5d06`) while tag 0x05 **replaces** it
+(`S_039`); and the kind-21 staging chain (`592e` → `43be` → `c59e` → `c4a6` →
+`c63e`) resolves every parameter through the uid store, so slot 0 receives the
+step-id *value*. `v0022` (uid 0x22) is a host-set **phase selector** that the
+menu scripts dispatch on (1403..1406 create the warthog object `res1447`); it
+is the remaining blocker for the menu pose.
 
 **Script layer closed out (2026-07-17).** All 114 builtin ids now have
 `stream_builtins` rows (63 are return-only stubs — their 0x1E52 jump-table

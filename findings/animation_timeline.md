@@ -67,13 +67,19 @@ the visual timeline.
    the staging area at `ctx+0xA84`;
 3. sets `obj+0x5B = 0`, `obj+0x59 = 1`, `obj+0x54 = 1`;
 4. calls `ctx+0x0C(ctx+0xA84, obj+0x3C)` -- the **host callback installed by
-   JUNGLE** (the Sprite library context is `DAT_1008_0044` in JUNGS01);
+   JUNGLE** (the Sprite library context is `DAT_1008_0044` in JUNGS01). It is
+   `FUN_1008_c59e`, installed by `FUN_1000_028c` via
+   `S_035(ctx, 0x1008, 0xc59e)`; a staged type 0x15 goes to
+   `FUN_1008_c4a6` -> `FUN_1008_c63e` (see `findings/behaviour_records.md`
+   §4 for the whole chain and the resolved argument order);
 5. clears the latch and, if the object is current (or `FUN_1000_61a2`
    accepts it) and `obj+0x59` survived, sets `obj+0x5B = 1`, `obj+0x59 = 0`
    and re-enters the enter-dispatcher `FUN_1000_45b2` when `obj+0x54`.
 
-The staged record keeps the behaviour parameters **raw** (the constructor
-copies the script's pushed words). For the menu binding in res556
+The staged record keeps the behaviour parameters as **uids**: the constructor
+`FUN_1000_592e` subtracts `0x7531` from every pushed word (script handle and
+parameters alike), and the callback's tag-0x01 block resolves them back. For
+the menu binding in res556
 (`91 579 21 559 v13fe`, decoded from the expression block) the record is
 
 ```
@@ -120,12 +126,10 @@ latch mirroring `ctx+0xA7F`).
 
 ## 4. Open questions (Ghidra)
 
-1. Which JUNGLE function is installed at Sprite `ctx+0x0C`? A decompile-all
-   scan of JUNGS01 shows no writer of the slot in that module, so the host
-   writes it into the context it supplies (`S_044`/`S_010` just assign
-   `DAT_1008_0044 = param`). The callback's body is the only remaining
-   authority on how it consumes the staged record; the semantics above no
-   longer depend on it.
+1. ~~Which JUNGLE function is installed at Sprite `ctx+0x0C`?~~ **Answered
+   2026-12-04:** `FUN_1008_c59e`, installed by `FUN_1000_028c` through
+   `S_035`. It re-dispatches on the staged type word (0x12/0x13/0x14/0x15);
+   the whole chain is in `findings/behaviour_records.md` §3-§4.
 2. What starts the `res551(step)` cycles? Timer 0 is audio (res131); res142
    arms timer 1 for `res143` with a `fn46(5000,15000)` delay, so res143 is
    the next candidate to decode.
