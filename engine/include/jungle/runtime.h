@@ -319,6 +319,13 @@ jg_object         *jg_runtime_object_create(jg_runtime *rt, uint16_t handle,
                                             uint16_t res_index,
                                             int16_t res_type);
 
+/* S_039: install a type-13 behaviour payload (the bytes the container holds,
+   S_039's copy is private) on `obj` and run its first record. This is what
+   tag 0x05 does once it has resolved the behaviour uid; exposed for embedders
+   that resolve payloads themselves. */
+void              jg_runtime_behaviour_bind(jg_runtime *rt, jg_object *obj,
+                                            const uint8_t *data, size_t len);
+
 jg_object         *jg_runtime_arm_timers(jg_runtime *rt, uint16_t uid,
                                           uint16_t interval_a, uint16_t interval_b,
                                           uint32_t now_ms);

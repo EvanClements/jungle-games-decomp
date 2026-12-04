@@ -804,8 +804,8 @@ static void beh_enter_chain(jg_runtime *rt, jg_object *o, int depth) {
 }
 
 /* S_039: copy the payload and run the first record. */
-static void behaviour_bind(jg_runtime *rt, jg_object *o, const uint8_t *data,
-                           size_t len) {
+void jg_runtime_behaviour_bind(jg_runtime *rt, jg_object *o,
+                                          const uint8_t *data, size_t len) {
     beh_unbind(o);
     if (!data || len == 0 || len > JG_BEHAVIOUR_MAX) return;
     o->beh_data = malloc(len);
@@ -2118,7 +2118,7 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
                 size_t payload_len = 0;
                 if (rt->ops.res_data &&
                     rt->ops.res_data(rt->ops.ctx, word, &payload, &payload_len))
-                    behaviour_bind(rt, o, payload, payload_len);
+                    jg_runtime_behaviour_bind(rt, o, payload, payload_len);
             }
             if (rt->ops.effect)
                 rt->ops.effect(rt->ops.ctx, tag, buf + pos, 8);
@@ -2184,7 +2184,7 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
                     size_t plen = 0;
                     if (behw && rt->ops.res_data &&
                         rt->ops.res_data(rt->ops.ctx, behw, &payload, &plen))
-                        behaviour_bind(rt, o, payload, plen);
+                        jg_runtime_behaviour_bind(rt, o, payload, plen);
                     o->visual_dirty = true;
                 }
                 if (ran && scrw && rt->ops.call_script)

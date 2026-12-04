@@ -239,6 +239,54 @@ static int test_initial_sprite_gate(const char *dir) {
    drawn with the override hot spot (JUNGLE 1008:5a66), which is how the
    timeline walks animated characters. JUNGMAIN res1004 frame 79 is such an
    entry (res769 -> res764 at hot (-113,-9)). */
+/* The menu reference's warthog (2026-12-04 live capture, pose_match with
+   --box 439,326,487,369) is a kind-2 composite {5,6} on the object whose bank
+   is res1447: frame 5 = sprite 696 (11x12), frame 6 = sprite 693 (41x44),
+   box (439,326)-(487,369). Binding that payload must reproduce it exactly;
+   this pins the composite path *and* the "kind 2 resolves frames through the
+   object's current bank (res1), not its handle" rule. */
+static int test_reference_warthog(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);   /* no run_main: only our object */
+    CHECK(s != NULL);
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_scene_set_viewport(s, 640, 480);
+
+    jg_object *o = jg_runtime_object_create(rt, 1447, 1447, 15);
+    CHECK(o != NULL);
+    o->x = 0; o->y = 0;
+    /* {kind 2, parts {5,6} in uid form, no extra parts, interval uid, n = 2} */
+    static const uint8_t beh[] = {
+        0x02, 0x00, 0xd4, 0x8a, 0xd5, 0x8a, 0x00, 0x00,
+        0x00, 0x00, 0x4c, 0x8b, 0x00, 0x02
+    };
+    jg_runtime_behaviour_bind(rt, o, beh, sizeof beh);
+    CHECK(o->beh_data != NULL);
+    CHECK(o->beh_kind == 2);
+
+    CHECK(jg_runtime_behaviour_tick(rt, 16) == 0);
+    CHECK(o->part_count == 2);
+    CHECK(o->part_sprite[0] == 696);
+    CHECK(o->part_sprite[1] == 693);
+    int w = 640, h = 480;
+    uint8_t *frame = calloc((size_t)w * h, 1);
+    CHECK(frame != NULL);
+    CHECK(jg_scene_render(s, frame, w, h, w) >= 1);
+    /* The render pass boxes the parts and unions them into the object rect. */
+    CHECK(o->r_left == 439 && o->r_top == 326);
+    CHECK(o->r_right == 487 && o->r_bottom == 369);
+    size_t painted = 0;
+    for (int i = 0; i < w * h; i++) if (frame[i]) painted++;
+    CHECK(painted > 100);
+
+    free(frame);
+    jg_scene_close(s);
+    return 0;
+}
+
 static int test_type10_frame(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
@@ -1984,6 +2032,7 @@ int main(void) {
     if (test_backdrop(dir)) return 1;
     if (test_initial_sprite_gate(dir)) return 1;
     if (test_type10_frame(dir)) return 1;
+    if (test_reference_warthog(dir)) return 1;
     if (test_rebind_record(dir)) return 1;
     if (test_render(dir)) return 1;
     if (test_render_pixels(dir)) return 1;

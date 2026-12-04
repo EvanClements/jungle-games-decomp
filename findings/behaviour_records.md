@@ -197,3 +197,78 @@ So the menu's Pumbaa is **object res1447 ← bank res579 ← behaviour
 top-scoring match and belongs to a different animation phase). Engine state
 against this reference: 285,351 / 300,960 exact = 94.8 % at tick 0 and
 95.3 % at tick 22, 100.1 % coverage — the numbers now used by `oracle_menu`.
+
+
+## 9. Follow-up (same day): the warthog's composite, type-9 drivers, and what
+`v0022` is not
+
+### 9.1 The reference warthog is res1447 with a kind-2 `{5,6}` composite
+
+Forcing that state in the engine reproduced the reference exactly. With
+`jg_runtime_behaviour_bind` on an object created as `(handle 1447, res 1447,
+type 15)` and the 14-byte payload
+
+```
+02 00 d4 8a d5 8a 00 00 00 00 4c 8b 00 02   ; kind 2, parts {5,6}, n = 2
+```
+
+the object's parts resolve to sprites **696** and **693**, its rect becomes
+**(439,326)-(487,369)**, and in `compare_frames.py` the 1056-px warthog
+cluster `(439,326)-(486,368)` disappears while the exact match rises from
+285,351 (94.8 %) to **287,694 (95.6 %)** at tick 2. `test_reference_warthog`
+pins it (parts, rect, painted pixels) — the engine's composite path is
+already correct; only the *binding* is missing.
+
+So res1447 is the warthog's bank (8 entries: `0x9077 0x9078 0x9079 0x8D85
+0x8D86 0x8D87 0x8D84 0x8D81`, i.e. behaviours 1448/1449/1450 and sprites
+694/695/696/693/690), and the reference pose is frames 5+6.
+
+### 9.2 Who binds it: `res545` is a type-9 script driver
+
+`res545` is a **type-9** resource and its records are executable:
+
+```
++0002  01 00 f1 8c 00 01 | 4e 90 ...   ; tag 0x01: call uid 0x8CF1 (res546) with arg 0x904E
++0010  ...              | 4f 90 ...   ; ... arg 0x904F
++001e  ...              | 50 90 ...   ; ... arg 0x9050
+```
+
+and `res546` is exactly the missing binder:
+
+```
+&v0025 = arg;  CREATE-obj 0x9049;  CREATE-obj 0x9076 (res1447);  551(1450)
+```
+
+`551(1450)` sets `v0024 = 1450`, and `res559`'s case keyed 596 has
+`if (v0024 == 1450) -> tag 0x18 {0x8D12, 0x9076, 0x9079}` = re-point
+res1447's object at **res579's bank with behaviour 1450**. Behaviour 1450's
+own composites are `{4,1,3}`, `{3,0,2}` … (behaviour frames), so the `{5,6}`
+pose comes from whichever behaviour res1450 chains into; res1401
+(`557(1447, 597)`) is the other candidate.
+
+**Next step: run type-9 resources.** The engine only executes type-14 streams;
+nothing calls `res545`. Find who does (a behaviour kind, a builtin, or the
+host's screen driver) and the warthog's chain starts. `/tmp/winbox/jungle` has
+the live oracle for measuring it.
+
+### 9.3 `v0022` is a resource-manager slot, not a phase counter
+
+The static table `DS:0x151E` is initialised by the host, not by scripts:
+
+* `FUN_1008_5130` builds a 12-word context whose `+8/+0xA` are the far pointer
+  `0x1020:0x151E`;
+* `FUN_1008_52a0` (`LoadLibrary` wrapper) passes that context to export
+  **#110 (0x6E) of the loaded resource library (JUNGR01)**, which fills the
+  table.
+
+So the slots are the resource manager's per-resource values. Also, no shipped
+stream writes uid 0x22 (checked with an engine watch on every container), and
+`FUN_1008_8dde` (tag 0x4B) is the only shipped-content writer of static slots
+— it publishes an object's *part* handles (`uid -> part+0xE + 0x7531`), and
+JUNGMAIN has no tag-0x4B record at all.
+
+Therefore `v0022`'s value at the menu is whatever JUNGR01's filler puts in
+slot 0x22, and `res578`'s `1403..1406` keys are compared against that. **The
+next decompile is JUNGR01 export 0x6E** (the table filler): it decides whether
+the menu's `v0022` is 0 (engine's current state) or one of the four values
+that creates the warthog object.
