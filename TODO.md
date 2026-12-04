@@ -649,8 +649,10 @@ plays bytes.
       `findings/descriptor_bank.md` §9. Tests: `test_behaviour_kind2_parts`,
       `test_composite_parts` (real content: JUNGSHOT 1 composite / 2 parts,
       JUNGMAIN 2 / 3 parts).
-- [ ] Kind-2/19/20/21/22 host callbacks (`ctx+0x0C` script staging and
-      `ctx+0x10` set-sprite) are not wired; inert records are skipped rather
+- [ ] Host callbacks for kinds 19/20/22 (`ctx+0x0C` for 19/20, `ctx+0x10`
+      set-sprite for 22) are not wired. Kind 21 *is* wired (2026-12-04):
+      raw params + `jg_runtime_behaviour_tick` running `bparam[0]` with
+      `bparam[1]` in slot 0, under a latch. Inert records are skipped rather
       than resuming through the original pending flag.
 - [x] **Type-10 is a hot-spot override** (`{uid,dx,dy}` → the referenced
       type-1 drawn with `+0x0A/+0x0C` replaced), not a placement table. Ported
@@ -808,7 +810,8 @@ must not be built on.
 ### P5 — Milestone: JUNGMAIN.BIN to the main menu
 - [ ] Export assets with `tools/assets7l.py export`, load them through the
       converted manifest, and present the menu screen with real hot spots.
-- [ ] Menu hover/click handlers firing (needs P3 mouse slots).
+- [ ] Menu hover/click handlers firing (needs the P3 click-event path:
+      `FUN_1008_2b04` -> `ea92(0, object_uid, click_script)`).
 - [ ] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 
