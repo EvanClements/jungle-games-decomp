@@ -81,36 +81,29 @@ def place(width, height, hot, anchor, origin):
 
 
 def score(rows, box, ref, fw, fh, region):
-    """(same, sprite_painted, ref_painted) for one placed sprite."""
+    """(same, sprite_painted, ref_painted) for one placed sprite.
+
+    With `region`, both the sprite's pixels and the reference's painted area
+    are clipped to it, so `match` and `support` stay fractions of the same
+    window (otherwise a sprite larger than the region scores support > 100%).
+    """
     left, top, right, bottom = box
-    same = painted = 0
-    for y in range(bottom - top):
-        ry = top + y
-        if not (0 <= ry < fh):
-            continue
-        row = rows[y]
-        base = ry * fw
-        for x in range(len(row)):
-            v = row[x]
-            if v == 0:                       # transparent
-                continue
-            rx = left + x
-            if not (0 <= rx < fw):
-                continue
-            painted += 1
-            if ref[base + rx] == v:
-                same += 1
     if region is None:
-        x1, y1, x2, y2 = box
+        x1, y1, x2, y2 = left, top, right, bottom
     else:
-        x1, y1, x2, y2 = region
-    ref_painted = 0
-    for y in range(max(y1, top), min(y2, bottom)):
-        if not (0 <= y < fh):
-            continue
+        x1, y1 = max(region[0], left), max(region[1], top)
+        x2, y2 = min(region[2], right), min(region[3], bottom)
+    same = painted = ref_painted = 0
+    for y in range(max(y1, 0), min(y2, fh)):
+        row = rows[y - top]
         base = y * fw
-        for x in range(max(x1, left), min(x2, right)):
-            if 0 <= x < fw and ref[base + x] != BLACK:
+        for x in range(max(x1, 0), min(x2, fw)):
+            v = row[x - left]
+            if v != 0:                       # sprite pixel (0 = transparent)
+                painted += 1
+                if ref[base + x] == v:
+                    same += 1
+            if ref[base + x] != BLACK:
                 ref_painted += 1
     return same, painted, ref_painted
 
