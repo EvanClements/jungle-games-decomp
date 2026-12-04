@@ -1205,6 +1205,32 @@ static int32_t call_builtin(jg_runtime *rt, uint16_t fn, const int32_t *args,
     return env->call_builtin(env->ctx, fn, args, argc);
 }
 
+
+/* The shipped group-B comparison through a real scene: pool handle 11 against
+   resource-string handle 0x803E. The scene's conservative hook rejects the
+   type-14 payload, so both sides resolve to "" and strcmp returns 0; the
+   resource index (0x803E & 0x7FFF = 62) must be type 14 in all five files. */
+static int test_strcmp_scene(const char *dir) {
+    static const char *const files[] = {
+        "JUNGBUGD.BIN", "JUNGBURP.BIN", "JUNGHIPP.BIN", "JUNGPINB.BIN",
+        "JUNGSHOT.BIN",
+    };
+    for (size_t k = 0; k < sizeof files / sizeof files[0]; k++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, files[k]);
+        jg_error e;
+        jg_scene *s = jg_scene_open(path, &e);
+        CHECK(s != NULL);
+        jg_container *c = jg_scene_container(s);
+        CHECK(62 < c->index_count);
+        CHECK(c->index[62].type == 14);
+        int32_t args[2] = { 11, 0x803E };
+        CHECK(call_builtin(jg_scene_runtime(s), 57, args, 2) == 0);
+        jg_scene_close(s);
+    }
+    return 0;
+}
+
 /* Sprite resource -> decoded pixels (caller frees). */
 static bool test_decode_sprite(jg_scene *s, uint16_t res, jg_sprite_hdr *hdr,
                                uint8_t **px) {
@@ -1839,6 +1865,7 @@ int main(void) {
     if (test_dispatch(dir)) return 1;
     if (test_audio_play(dir)) return 1;
     if (test_audio_select(dir)) return 1;
+    if (test_strcmp_scene(dir)) return 1;
     if (test_animate(dir)) return 1;
     if (test_arm_and_animate(dir)) return 1;
     if (test_behavior_noop(dir)) return 1;

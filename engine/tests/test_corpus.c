@@ -53,7 +53,10 @@ static const strcmp_site strcmp_sites[] = {
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
 /* The record must still be `push 57, push a, push b, call.builtin(argc=2)`: if
-   the containers or the operand-stack model ever change, this fails. */
+   the containers or the operand-stack model ever change, this fails. It
+   deliberately does not check call.builtin's unused word (0x04 vs 0x03
+   differs between the IF and STMT forms) and cannot notice a new 57 site
+   outside this table. */
 static int site_matches(const jg_container *c, const strcmp_site *s) {
     jg_blob res;
     jg_error e;
@@ -111,13 +114,48 @@ static int check_names_table(const char *dir) {
     snprintf(path, sizeof path, "%s/%s", dir, "JUNGBUGD.BIN");
     jg_container c;
     jg_error e;
-    if (jg_container_open(path, &c, &e) != JG_OK) return 1;
+    if (jg_container_open(path, &c, &e) != JG_OK) {
+        fprintf(stderr, "%s: %s\n", path, e.msg);
+        return 1;
+    }
     const char *name = NULL;
     size_t len = 0;
     CHECK(jg_container_name(&c, 0, &name, &len));
     CHECK(len == strlen("SlowCpu") && strcmp(name, "SlowCpu") == 0);
+    /* Empty fields are skipped exactly like parse_names(): BUGD's raw table
+       has a zero-length field after "Hyena", yet parse_names()[5] is Name%d. */
+    CHECK(jg_container_name(&c, 4, &name, &len));
+    CHECK(strcmp(name, "Hyena") == 0);
+    CHECK(jg_container_name(&c, 5, &name, &len));
+    CHECK(strcmp(name, "Name%d") == 0);
+    CHECK(jg_container_name(&c, 6, &name, &len));
+    CHECK(strcmp(name, "Score%d") == 0);
     CHECK(!jg_container_name(&c, 100000, &name, NULL));
     jg_container_close(&c);
+    return 0;
+}
+
+/* Group B of the strcmp sites compares a pool handle against resource-string
+   handle 0x803E. The conservative scene rule exists because that handle names
+   container resource 62, a type-14 command stream, in all five files. */
+static int check_strcmp_resource_ns(const char *dir) {
+    static const char *const files[] = {
+        "JUNGBUGD.BIN", "JUNGBURP.BIN", "JUNGHIPP.BIN", "JUNGPINB.BIN",
+        "JUNGSHOT.BIN",
+    };
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, files[i]);
+        jg_container c;
+        jg_error e;
+        if (jg_container_open(path, &c, &e) != JG_OK) {
+            fprintf(stderr, "%s: %s\n", path, e.msg);
+            return 1;
+        }
+        CHECK(62 < c.index_count);
+        CHECK(c.index[62].type == 14);
+        jg_container_close(&c);
+    }
     return 0;
 }
 
@@ -159,5 +197,6 @@ int main(void) {
     printf("decoded %d scatter backgrounds\n", decoded);
     if (check_strcmp_sites(dir)) return 1;
     if (check_names_table(dir)) return 1;
+    if (check_strcmp_resource_ns(dir)) return 1;
     return 0;
 }

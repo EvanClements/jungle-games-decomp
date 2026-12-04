@@ -32,9 +32,13 @@ bool jg_container_find_uid(const jg_container *c, uint16_t type, uint16_t uid,
                           size_t *index_out);
 
 /* Nth NUL-separated string of slot 4, the container's names table (the format
-   tools/parse7l.py:parse_names reads). `*s` points into the container and is
-   NUL-terminated, so it is only valid while the container is open; `len` is
-   optional. False when the table has fewer than i+1 entries. */
+   tools/parse7l.py:parse_names reads). Empty fields are skipped, exactly like
+   parse_names, so the indices agree with the Python tool. `*s` points into the
+   container and is NUL-terminated, so it is only valid while the container is
+   open; `len` is optional. False when the table has fewer than i+1 non-empty
+   entries or its final entry is not NUL-terminated (parse_names would return
+   that trailing chunk; this accessor cannot, since it must return a
+   NUL-terminated pointer). */
 bool jg_container_name(const jg_container *c, size_t i, const char **s,
                        size_t *len);
 

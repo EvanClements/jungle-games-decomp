@@ -419,6 +419,17 @@ Do the ones shipped content actually calls first.
       is `""` today — a documented divergence with the slot-4 names hypothesis
       behind an off switch. 58/99/100/116/117/118 have **zero** call sites —
       leave them stubs with the divergence documented.
+      Review follow-ups (2026-12-04): `jg_container_name` now skips empty
+      fields like `parse_names` (BUGD's raw table has one after "Hyena";
+      without the fix the hypothetical populator would stop at slot 4 while
+      the shipped handles need 7-10); the resource-string hook and the
+      "0x803E is type 14 in all five group-B files" claim are now tested
+      (`test_strcmp_scene`, `check_strcmp_resource_ns`); the raw LSTRCMP
+      magnitude is pinned (-99 / 32); hook-decline/NULL, handle boundaries
+      (0x7FFF, 0x8000), `argc < 2` and a NULL runtime are covered; the
+      resolver takes `const jg_runtime *` and tolerates NULL. The scene's
+      resource branch is still a placeholder mapping (bit-15 handles are a
+      separate string space in the original), documented at the code.
 - [ ] **124 COLLIDE, 8 sites.** Needs the DS object-field addresses the
       scripts pass as `ptrA..ptrD` plus the JUNGU01 `0x1726` fixed-point
       multiply.

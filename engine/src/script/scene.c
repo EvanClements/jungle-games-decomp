@@ -320,14 +320,17 @@ static bool scene_builtin(void *ctx, uint16_t fn, const int32_t *args,
 
 /* String-handle resolution for the string cluster (builtin 57): the bit-15
    "resource string" namespace of 1008:e9c2, which the original dispatches to
-   the resource library (CALLF 1110:022c). No shipped container stores text
-   for it -- handle 0x803E names a type-14 command stream in every minigame
-   that uses it -- so the payload is only accepted when it looks like a string
-   resource: one printable ASCII run, NUL-terminated, with at most NUL padding
-   after it. Anything else resolves to "" rather than letting a command
-   stream's bytes reach strcmp (findings/string_builtin.md 5.3 / risk R2).
-   Text really is unknown until Q1/Q4 are answered, so this is a placeholder
-   too. Pool handles (bit 15 clear) belong to the runtime. */
+   the resource library (CALLF 1110:022c, a separate string space -- section
+   3.4 records handles up to 0x28F there). Treating `handle & 0x7FFF` as a
+   container index is therefore a **placeholder**, not the decoded mapping;
+   the group-B tripwire is that handle 0x803E names container resource 62,
+   which is a type-14 command stream in every minigame that uses it. The
+   payload is only accepted when it looks like a string resource: one
+   printable ASCII run, NUL-terminated, with at most NUL padding after it.
+   Anything else resolves to "" rather than letting a command stream's bytes
+   reach strcmp (findings/string_builtin.md 5.3 / risk R2). Text really is
+   unknown until Q1/Q4 are answered. Pool handles (bit 15 clear) belong to
+   the runtime. */
 static bool scene_string_get(void *ctx, uint16_t handle, const char **out) {
     jg_scene *s = ctx;
     if (!(handle & 0x8000)) return false;

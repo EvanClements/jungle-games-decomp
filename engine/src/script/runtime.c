@@ -121,7 +121,8 @@ const char *jg_runtime_string_get(const jg_runtime *rt, uint16_t index) {
 
    The bit-15 branch never touches the slot pool (it has no -1 adjustment),
    so a handle the hook declines resolves to "" instead of indexing a slot. */
-const char *jg_runtime_string_resolve(jg_runtime *rt, uint16_t handle) {
+const char *jg_runtime_string_resolve(const jg_runtime *rt, uint16_t handle) {
+    if (!rt) return "";
     if (handle == 0) return NULL;
     if (handle & 0x8000) {
         const char *s = NULL;

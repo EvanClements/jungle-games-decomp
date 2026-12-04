@@ -1784,6 +1784,15 @@ static bool res_string_get(void *ctx, uint16_t handle, const char **out) {
     *out = rs->text;
     return true;
 }
+static bool res_string_decline(void *ctx, uint16_t handle, const char **out) {
+    (void)ctx; (void)handle; (void)out;
+    return false;
+}
+static bool res_string_null(void *ctx, uint16_t handle, const char **out) {
+    (void)ctx; (void)handle;
+    *out = NULL;
+    return true;
+}
 
 /* Bare strcmp(a,b) through the expression environment; the callers check only
    the sign (the magnitude is a documented engine divergence, section 6 R3). */
@@ -1812,13 +1821,13 @@ static int test_builtin_strcmp(void) {
     jg_runtime_string_set(rt, 7, "ab");
     jg_runtime_string_set(rt, 8, "abc");
     CHECK(strcmp_of(rt, 8, 9, &out) == 0);
-    CHECK(out < 0);                        /* a prefix sorts first */
+    CHECK(out == -99);                     /* raw LSTRCMP: '\0' - 'c' */
 
     /* Case sensitivity: 57 is LSTRCMP, 58 is LSTRCMPI. */
     jg_runtime_string_set(rt, 7, "abc");
     jg_runtime_string_set(rt, 8, "ABC");
     CHECK(strcmp_of(rt, 8, 9, &out) == 0);
-    CHECK(out > 0);                        /* 0x61 > 0x41 */
+    CHECK(out == 32);                      /* raw: 'a' - 'A', unsigned */
 
     /* Handle 0 is the null string: it compares as "" and never faults. */
     CHECK(strcmp_of(rt, 0, 8, &out) == 0);
@@ -1851,6 +1860,26 @@ static int test_builtin_strcmp(void) {
     CHECK(expr_eval(rt, strcmp_store, sizeof strcmp_store, &out) == 0);
     CHECK(jg_runtime_var_get(rt, 0x13FF) == 0);
 
+    /* A hook that declines, or answers with no text, resolves to "". */
+    memset(&ops, 0, sizeof ops);
+    ops.string_get = res_string_decline;
+    jg_runtime_destroy(rt);
+    rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    CHECK(jg_runtime_string_resolve(rt, 0x803E)[0] == '\0');
+    memset(&ops, 0, sizeof ops);
+    ops.string_get = res_string_null;
+    jg_runtime_destroy(rt);
+    rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    CHECK(jg_runtime_string_resolve(rt, 0x803E)[0] == '\0');
+
+    /* argc < 2 yields 0 without touching the pool. */
+    buf_t few; memset(&few, 0, sizeof few);
+    e_imm(&few, 57); e_imm(&few, 8); e_call(&few, 1); e_end(&few);
+    CHECK(expr_eval(rt, few.b, few.n, &out) == 0);
+    CHECK(out == 0);
+
     jg_runtime_destroy(rt);
     return 0;
 }
@@ -1880,6 +1909,22 @@ static int test_strcmp_pool_bounds(void) {
        never indexes slot 0 (1008:e9c2 has no -1 adjustment there). */
     CHECK(strcmp(jg_runtime_string_resolve(rt, 0x8001), "") == 0);
     CHECK(strcmp(jg_runtime_string_resolve(rt, 0x803E), "") == 0);
+
+    /* Big slot indices and the bit-15 boundary. */
+    CHECK(jg_runtime_string_resolve(rt, 0x7FFF)[0] == '\0');
+    {
+        res_string hi = { 0x8000, "z" };
+        jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+        ops.string_get = res_string_get;
+        ops.ctx = &hi;
+        jg_runtime_destroy(rt);
+        rt = jg_runtime_create(&ops);
+        CHECK(rt != NULL);
+        CHECK(strcmp(jg_runtime_string_resolve(rt, 0x8000), "z") == 0);
+    }
+
+    /* A NULL runtime is tolerated like an out-of-range handle. */
+    CHECK(jg_runtime_string_resolve(NULL, 1)[0] == '\0');
 
     jg_runtime_destroy(rt);
     return 0;

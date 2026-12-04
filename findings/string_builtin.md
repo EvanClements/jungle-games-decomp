@@ -166,7 +166,9 @@ Source: `findings/builtin_port_status.md:342-358`, `TODO.md:109-113`.
 Consequences worth writing down for the port:
 
 * The pool namespace is **1-based** (`-1`), so slot `i` has handle `i+1`
-  and `handle == 0` is the null string. `0xFFFF` would be slot `0x7FFE`.
+  and `handle == 0` is the null string. `0xFFFF` has bit 15 set, so it takes
+  the resource-string branch (index `0x7FFF`), not slot `0x7FFE` -- see section
+  9.1, which corrects the earlier reading.
 * The resource namespace is a **separate, flag-selected** namespace. Shipped
   content uses both forms in the same record fields (below), so the two must
   live behind one `resolve()`.

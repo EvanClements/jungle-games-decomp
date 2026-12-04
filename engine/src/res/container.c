@@ -127,16 +127,21 @@ bool jg_container_name(const jg_container *c, size_t i, const char **s,
     if (size == 0 || (size_t)off + size > c->size) return false;
     const char *p = (const char *)c->data + off;
     const char *end = p + size;
-    for (size_t skip = 0; skip < i; skip++) {
-        while (p < end && *p) p++;
-        if (p >= end) return false;
-        p++;                                    /* step over the separator */
+    size_t seen = 0;
+    while (p < end) {
+        const char *q = p;
+        while (q < end && *q) q++;
+        if (q >= end) return false;             /* not NUL-terminated */
+        if (q > p) {                            /* skip empty fields, as
+                                                   parse_names() does */
+            if (seen == i) {
+                *s = p;
+                if (len) *len = (size_t)(q - p);
+                return true;
+            }
+            seen++;
+        }
+        p = q + 1;
     }
-    if (p >= end || *p == 0) return false;
-    const char *q = p;
-    while (q < end && *q) q++;
-    if (q >= end) return false;                 /* not NUL-terminated */
-    *s = p;
-    if (len) *len = (size_t)(q - p);
-    return true;
+    return false;
 }

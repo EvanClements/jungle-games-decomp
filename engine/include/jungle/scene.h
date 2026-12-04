@@ -53,10 +53,11 @@ jg_status    jg_scene_load_inits(jg_scene *s, jg_error *e);
    CONDITIONAL ON AN OPEN DECODE: nothing in the shipped containers proves who
    writes the pool, so the default policy populates NOTHING -- every slot is
    "" and both operands of every shipped strcmp compare equal. The
-   names-table hypothesis (container slot 4) is available behind the scene's
-   strings_from_names switch, which is off and unverified. Do not treat the
-   default as the original's behaviour. See findings/string_builtin.md
-   sections 3.3, 5.3 and risk R1. */
+   names-table hypothesis (container slot 4) exists behind a compiled-in
+   `strings_from_names` field in scene.c, which is `false` and unverified --
+   enabling it currently requires a source edit. Do not treat the default as
+   the original's behaviour. See findings/string_builtin.md sections 3.3, 5.3
+   and risk R1. */
 jg_status    jg_scene_load_strings(jg_scene *s, jg_error *e);
 
 /* Locate the type-14 resource at slot-5-relative offset `slot5_off`. */

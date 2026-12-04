@@ -209,8 +209,9 @@ const char *jg_runtime_string_get(const jg_runtime *rt, uint16_t index);
 /* Full resolver, mirroring 1008:e9c2: handle 0 -> NULL; a bit-15 handle ->
    ops.string_get (the resource-string namespace, no -1 adjustment; "" when
    the hook is NULL or declines); otherwise slot (handle & 0x7FFF) - 1, or
-   "" when that index is past the pool. Never returns a dangling pointer. */
-const char *jg_runtime_string_resolve(jg_runtime *rt, uint16_t handle);
+   "" when that index is past the pool. Never returns a dangling pointer; a
+   NULL runtime resolves to "" (like an out-of-range handle). */
+const char *jg_runtime_string_resolve(const jg_runtime *rt, uint16_t handle);
 
 /* Direct variable access. uids >= 0x159F are object handles and are computed
    as uid + 0x7531 (read-only; writes are ignored). */
