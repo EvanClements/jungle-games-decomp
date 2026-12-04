@@ -458,7 +458,8 @@ Do the ones shipped content actually calls first.
 - [x] **134 (27 sites) and 138 (8 sites).** Both are pixel tests: 134 is
       `S_048` (group + visibility + rect intersect + "both sprites non-zero
       at the same pixel", composite-aware), 138 is `S_080` (rect test then a
-      per-pixel transparency test, or `+0x5E` rect-only). Done 2026-12-09:
+      per-pixel transparency test, or `+0x5E` rect-only). Done 2026-12-03
+      (`e6a3ace`):
       `scene_hit_builtin` in the scene override (needs the container), tested
       by `test_hit_tests` over every composite object in the corpus, and
       compared there against an independent in-test ground truth over the whole
@@ -473,7 +474,7 @@ Do the ones shipped content actually calls first.
       ignores other handles; mouse motion (`30ae` -> `23c8`, hit test `S_029`)
       posts enter/leave events (`ea92`, drained by `35de` once per iteration)
       and the handler runs with `(object handle, enter flag)` in uid
-      0x13FE/0x13FF. Ported 2026-12-10: `jg_runtime_set_mouse` +
+      0x13FE/0x13FF. Ported 2026-12-03 (`7be582a`): `jg_runtime_set_mouse` +
       `jg_runtime_cursor_dispatch` + `jg_runtime_ops.hit_test` (the scene walks
       the object table top-down with the S_080 body), `JG_EVENT_MOUSE` in the
       platform layer. Tests `test_builtin_cursor` (state machine, records) and
@@ -649,7 +650,8 @@ plays bytes.
       `test_created_objects` (corpus, pins JUNGMAIN's `05 00 16 8B …` record)
       cover it. Effect on real content: JUNGMAIN 6→50 objects and 0→31,460
       rendered pixels, JUNGHIPP 515→56,909, JUNGSHOT 515→82,750.
-- [x] **Behaviour binding (tag 0x05's type-13 block) — ported 2026-12-09.**
+- [x] **Behaviour binding (tag 0x05's type-13 block) — ported 2026-12-03
+      (`81a6a95`).**
       `S_039` copies the payload into bounded runtime-owned storage and
       `jg_runtime_behaviour_tick` runs the `FUN_1000_45b2` enter / `4b16` tick
       dispatchers from `jg_scene_animate`. Kinds 1/3/5/6/7/8/9/10/11/12/14/15/16
@@ -666,7 +668,8 @@ plays bytes.
       natural moved-object counts are unchanged (JUNGMAIN 0/50, JUNGHIPP
       1/17, JUNGBUGD 1/22, JUNGSHOT 1/37); the corpus test binds the scenes'
       own mover payloads through tag 0x05 and measures 1→2, 0→1, 1→2, 1→2.
-- [x] **Kind 2 reversed and ported (2026-12-09) — it is not a trigger.**
+- [x] **Kind 2 reversed and ported (2026-12-03, `c81dbe0`) — it is not a
+      trigger.**
       `1000:0d3c` is the dynamic-composite updater: on its interval it resolves
       up to 4 frame indices (from the record's uid list, `0xFFFF` skipped)
       through the object's own type-15 frame bank, replaces the part set, and
@@ -736,7 +739,7 @@ must not be built on.
       VESA 0x101 (640x480x256) before launching; if not, restart the emulator
       instance (see the note in `findings/oracle_timebase.md`).
 
-### P4 — Side-by-side verification harness (STARTED 2026-12-09)
+### P4 — Side-by-side verification harness (STARTED 2026-12-03)
 - [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1
       (`setup /H:SETUPVGA.SHH /S:` from merged floppy files) + the S3 256-colour
       driver (retail SVGA is 16-colour and the game refuses), game files copied
