@@ -92,13 +92,20 @@ direction flips the sign:
 - global base (`uid < 0x13FE`): `uid + idx`
 - local base (`uid >= 0x13FE`): `uid - idx`
 
-`expr.c` currently uses `a + b*2` in both cases, which is wrong but not yet
-observable: every shipped writer and reader of a script array goes through the
-same token pair, so the two errors cancel, and no shipped site indexes a
-window that overlaps a live variable. Fixing it will change values in
-JUNGHIPP's entity arrays (res0463 fills `&v072e`..`&v072e+3` and hands the
-buffer to builtin 90), so do it with a test rather than opportunistically.
-`test_expr` pins the current `*2` behaviour.
+`expr.c` used `a + b*2` in both cases, which was wrong but not observable at
+the time: every shipped writer and reader of a script array went through the
+same token pair, so the two errors cancelled, and no shipped site indexed a
+window that overlapped a live variable.
+
+**Fixed 2026-12-04** with the tag/token order unchanged: `0x06`/`0x03` step
+`+idx` for a global base and `-idx` for a local base (`0x13FE..0x159E`), and a
+handle base (`>= 0x159F`) degenerates to `+idx` because the original's
+byte-address arithmetic has nowhere else to go. `test_expr` now pins all
+three cases (written before the fix, as the note asked); the corpus counts
+and the menu oracle are unchanged, as predicted, because the shipped pairs
+still cancel -- the difference only shows where the buffer is handed to a
+*builtin* (JUNGHIPP res0463 fills `&v072e`.. and passes it to builtin 90, which
+reads consecutive uids rather than re-indexing).
 
 ## 2. Tokens 0x25/0x26 (`||skip` / `&&skip`) are peeks, and their distance
 counts from the opcode

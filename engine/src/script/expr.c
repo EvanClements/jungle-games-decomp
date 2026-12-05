@@ -104,19 +104,33 @@ jg_status jg_expr_eval(const uint8_t *buf, size_t len,
             if (m.sp < 1) { jg_error_set(e, "expr: dup.deref underflow"); return JG_ERR; }
             if (!push(&m, env->var_read(env->ctx, (uint16_t)m.s[m.sp - 1]))) return JG_ERR;
             break;
-        case 0x06:                                  /* idx.addr: pop idx, TOS = base + idx*2 */
-            if (!pop(&m, &b)) return JG_ERR;         /* idx */
-            if (!pop(&m, &a)) return JG_ERR;         /* base uid */
-            /* element stride is 2 (16-bit words); verify against 0x2DD2 in v2 */
-            if (!push(&m, a + b * 2)) return JG_ERR;
+        case 0x06:                                  /* idx.addr */
+        case 0x03: {                                /* arr.read */
+            /* FUN_1008_1bf2 case 0x2DD2 region: the token adds `2*idx` to
+               the variable's *byte* address. The static table is
+               `2*uid + 0x151E` and the local window descends
+               (`[DS:0x10AC] + 0x27FC - 2*uid`), so in uid space the step is
+               one word: `uid + idx` for a global base and `uid - idx` for a
+               local one (findings/script_frames.md section 1, corollary).
+               Handles (uid >= 0x159F) are not lvalues; the original's
+               byte-address arithmetic degenerates to `value + idx` there. */
+            int32_t idx, base;
+            if (!pop(&m, &idx)) return JG_ERR;
+            if (!pop(&m, &base)) return JG_ERR;
+            int32_t addr = (base >= 0x13FE && base < 0x159F)
+                               ? w16(base - idx) : w16(base + idx);
+            if (opc == 0x06) {
+                if (!push(&m, addr)) return JG_ERR;
+            } else {
+                if (!env || !env->var_read) {
+                    jg_error_set(e, "expr: arr.read without env");
+                    return JG_ERR;
+                }
+                if (!push(&m, env->var_read(env->ctx,
+                                            (uint16_t)w16(addr)))) return JG_ERR;
+            }
             break;
-        case 0x03:                                  /* arr.read: pop idx, pop base, push *(base+idx*2) */
-            if (!env || !env->var_read) { jg_error_set(e, "expr: arr.read without env"); return JG_ERR; }
-            if (!pop(&m, &b)) return JG_ERR;
-            if (!pop(&m, &a)) return JG_ERR;
-            /* element stride is 2 (16-bit words); verify against 0x2DD2 in v2 */
-            if (!push(&m, env->var_read(env->ctx, (uint16_t)(a + b * 2)))) return JG_ERR;
-            break;
+        }
         case 0x08:                                  /* store: pop value, pop uid, write, push value */
             if (!env || !env->var_write) { jg_error_set(e, "expr: store without env"); return JG_ERR; }
             if (!pop(&m, &b)) return JG_ERR;         /* value */

@@ -878,8 +878,13 @@ must not be built on.
 - [ ] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 
-- [ ] **Fix the expression VM's array stride (answered 2026-12-04, not yet
-      patched).** `0x06 idx.addr` computes `base_byte + 2*idx` on a *byte*
+- [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
+      step one uid word (`+idx` global, `-idx` local, `+idx` for a handle
+      base); `test_expr::test_array` pins all three. Shipped pairs still
+      cancel, so corpus counts and the oracle are unchanged, as predicted —
+      the difference shows where a buffer is handed to a builtin (JUNGHIPP
+      res0463 -> builtin 90). `findings/script_frames.md` §1 updated.
+- [ ] **Former array-stride note (superseded).** `0x06 idx.addr` computes `base_byte + 2*idx` on a *byte*
       address, so the element stride is **one uid word**, and the local
       region's descending direction flips the sign: `uid + idx` for a global
       base, `uid - idx` for a local one. `expr.c` uses `a + b*2` in both cases.

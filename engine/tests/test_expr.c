@@ -61,10 +61,19 @@ static int test_errors(void) {
     return 0;
 }
 
-/* --- fake env: 16 variables in a flat array --- */
+/* --- fake env: globals plus a descending local window --- */
 static int32_t g_vars[64];
-static int32_t v_read(void *ctx, uint16_t uid) { (void)ctx; return g_vars[uid & 63]; }
-static void    v_write(void *ctx, uint16_t uid, int32_t val) { (void)ctx; g_vars[uid & 63] = val; }
+static int32_t g_locals[64];
+static int32_t v_read(void *ctx, uint16_t uid) {
+    (void)ctx;
+    if (uid >= 0x13FE && uid < 0x159F) return g_locals[(uid - 0x13FE) & 63];
+    return g_vars[uid & 63];
+}
+static void v_write(void *ctx, uint16_t uid, int32_t val) {
+    (void)ctx;
+    if (uid >= 0x13FE && uid < 0x159F) { g_locals[(uid - 0x13FE) & 63] = val; return; }
+    g_vars[uid & 63] = val;
+}
 static int32_t v_builtin(void *ctx, uint16_t fn, const int32_t *args, uint16_t argc) {
     (void)ctx;
     if (fn == 0x2E) {           /* fake "sum" builtin */
@@ -216,15 +225,34 @@ static int test_builtin(void) {
     return 0;
 }
 
+/* Script arrays are indexed in *uid* space: the original adds 2*idx to the
+   variable's byte address, and the local window descends, so a global base
+   steps +idx and a local base steps -idx (findings/script_frames.md §1). */
 static int test_array(void) {
     asm_t a;
     memset(g_vars, 0, sizeof g_vars);
-    g_vars[16] = 777;   /* base 10 + idx 3 * 2 = 16 */
-    g_vars[13] = 555;   /* base 10 + idx 3 * 1 = 13 (the WRONG slot) */
-    /* arr.read: push base uid 10, push idx 3, arr.read -> var_read(10 + 3*2) = g_vars[16] = 777 */
+    memset(g_locals, 0, sizeof g_locals);
+    /* global base: var_read(10 + 3) = g_vars[13] */
+    g_vars[13] = 555;
+    g_vars[16] = 777;                       /* the old (wrong) slot */
     memset(&a, 0, sizeof a);
     addr(&a, 10); imm(&a, 3); op(&a, 0x03); op(&a, 0x00);
-    CHECK(eval_env(&a, 777));
+    CHECK(eval_env(&a, 555));
+
+    /* idx.addr alone: &v10 [3] -> the uid 13 */
+    memset(&a, 0, sizeof a);
+    addr(&a, 10); imm(&a, 3); op(&a, 0x06); op(&a, 0x05); op(&a, 0x00);
+    CHECK(eval_env(&a, 555));
+
+    /* local base descends: &v1400 [2] -> uid 0x13FE = local slot 0 */
+    g_locals[0] = 999;
+    g_locals[2] = 111;                      /* the base's own slot */
+    memset(&a, 0, sizeof a);
+    addr(&a, 0x1400); imm(&a, 2); op(&a, 0x03); op(&a, 0x00);
+    CHECK(eval_env(&a, 999));
+    memset(&a, 0, sizeof a);
+    addr(&a, 0x1400); imm(&a, 2); op(&a, 0x06); op(&a, 0x05); op(&a, 0x00);
+    CHECK(eval_env(&a, 999));
     return 0;
 }
 
