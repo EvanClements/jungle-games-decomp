@@ -941,7 +941,16 @@ must not be built on.
       hot spot from the wrong offsets); fixed with the step. Also: the live
       oracle shows Pumbaa **walking**, so the reference is one phase of a
       cycle.
-- [ ] **The warthog's binding (new top fidelity item).** With the kind-1 step
+- [ ] **The warthog's anchor path (new top fidelity item).** A fresh-boot
+      capture burst (12 frames, 300 ms apart) matches the engine best at
+      96.51 %, but the warthog is still the largest cluster (2,126 px) and the
+      trace shows why: the engine reaches behaviour 599 (res579 frame 112, box
+      (418,360)-(445,386)) for one tick at t=174, then rebinds to
+      res1004+1005 (`v0024 == 1005`); the reference shows a ~77x78 warthog at
+      **(160,382)-(236,459)** — the `res709`-ish 603 window at a *different
+      anchor* (engine: (115,216)-(184,319)). So the walk **path** (which kind
+      moves `0x8D12`, with what step/timing) is wrong, not the phase.
+- [ ] **The warthog's binding (former note).** With the kind-1 step
       landed the engine follows the shipped chain on its own (581 -> 603 ->
       605 -> 607 -> 609 -> the res1004 + behaviour 1005 rebind at tick 180),
       i.e. it reaches the *designed idle end state*. The live capture instead

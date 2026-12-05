@@ -236,3 +236,41 @@ Current reference: `/tmp/winbox/jungle/JUNGMAIN_menu.raw.bin`
 (`f2022ceb60e1ab80b9cfb2e03d3de62f`) and its cursor-free variant
 (`5c7495f4b20eac7b2b120ebb18af9780`); the 09:52 neutral-mouse capture is
 `/tmp/ref_center_nc.raw.bin` (outside the repo, as always).
+
+
+## 2026-12-04: a fresh boot does not sharpen the phase — the walk path is the residual
+
+Relaunched the game (`Alt+F4`, Program Manager → Run `c:\jungle\jungle.exe`),
+parked the pointer at (160,240), waited out the intro and captured a **burst of
+12 frames 300 ms apart** as the menu settled. Matching every frame against
+every engine tick 0..120 step 10 gives a plateau, not a peak:
+
+```
+best pair: fresh8 x tick 120 = 96.51 %   (worst pair 94.12 %)
+```
+
+So the residual is not a phase offset that a lucky tick removes. The clusters
+at the best pair (7,218 px total) name the actual defects:
+
+| cluster | px | what |
+|---|---|---|
+| (160,382)-(236,459) 77x78 | **2,126** | the warthog |
+| (334,234)-(395,300) 62x67 | 1,655 | the frog composite |
+| (190,133)-(249,215) 60x83 | 1,041 | the waterfall (res71 frames) |
+| (50,0)-(90,25), (241,138)-(273,176) | 577 + 577 | signs / foliage |
+| (219,255)-(284,283) | 475 | the waterfall's lower sprites |
+
+The warthog is again the largest single item, and the trace shows **why**: the
+engine's object `0x8D12` reaches behaviour 599 (`res579` frame 112, box
+(418,360)-(445,386)) for exactly one tick at t=174 and then rebinds to
+res1004 + behaviour 1005 (the `res559` case-599 branch, because `v0024` is
+1005). The reference instead shows a ~77x78 warthog at **(160,382)-(236,459)**
+— a *different* window of the same bank (`res709`-ish, the 603 window) at a
+**different anchor**: the engine paints that window at (115,216)-(184,319).
+So the walk *path* (the object's anchor movement) differs, not just the phase:
+roughly 120 px vertically at the same window.
+
+Next fidelity work is therefore the warthog's **anchor path** — which kind
+moves `0x8D12` and with what step (the behaviours' kind 9/10/12 records and
+the movers' timing) — rather than more phase hunting. The static leftovers
+(frog 1.7 k, waterfall 1.0 k) are second.
