@@ -210,3 +210,25 @@ cmake --build build --target jg_dump_frame
 python3 tools/compare_frames.py --container JUNGLE/JUNGMAIN.BIN \
     --reference <captured>.raw.bin --engine-frame /tmp/menu.raw --diff-png /tmp/diff.png
 ```
+
+
+## 2026-12-04: the creation gate is the 0xFFFF sentinel only
+
+The type-15 `+0x0C` initial-sprite gate (above) was ported as "resolve the
+word; if the resolution is out of range, S_009 fails and the object never
+exists". That is one case too strict. `FUN_1008_5e9a` passes the word to
+`S_009` and the *sentinel* is the word `0xFFFF` itself (the value the uid
+table is initialised with); any other word is resolved and, when the handle
+is out of range, S_009 still creates the object without an initial sprite.
+
+JUNGMAIN `res1924` (the **frog**, 11-frame bank) proves it: its `+0x0C` is
+`0x8ACE`, which resolves to `0xFFFF` — the old rule rejected it, the capture
+shows it (res1924 frame 7 = sprite 1932 at (335,234)-(396,301), 94.4 %). The
+gate now rejects only `0xFFFF`, which keeps the PAUSE board absent
+(`res51`'s `+0x0C` *is* `0xFFFF`) and brings the frog in.
+
+Measured against the fresh-boot capture: **95.3 %** at load, **96.0 %** at
+tick 22, **97.3 %** at tick 120 (was 94.9 / 95.7 / 96.5). The relaxed gate
+also creates more objects in the other containers (pinned counts in
+`test_all_scenes` moved accordingly). Remaining clusters at the best pair:
+the warthog (2,126 px, a phase/binding question) and the waterfall (1,178 px).

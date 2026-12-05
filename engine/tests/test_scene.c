@@ -1931,27 +1931,33 @@ static int test_all_scenes(const char *dir) {
         const char *name;
         size_t scripts, objects, noops;
     } scene[] = {
-        { "JUNGLE.BIN",     6,  3, 0 },
+        /* 3 -> 4 objects: the initial-sprite gate now only rejects the 0xFFFF
+           sentinel, so res86 (whose +0x0C resolves out of range) exists. */
+        { "JUNGLE.BIN",     6,  4, 0 },
         /* JUNGMAIN: 37 -> 41 with the kind-0x14 wrapper payloads, 41 -> 40
-           and 43 -> 44 objects once tag 0x22 runs script-table steps, then
-           40 -> 42 because a finished kind-1 window now advances to the
-           record behind it (FUN_1000_35cc returns 1 on a zero count), which
-           runs two more wrapper payloads. */
-        { "JUNGMAIN.BIN",  42, 44, 0 },
-        /* 13 -> 14 objects: a kind-0x14 wrapper payload creates one object. */
-        { "JUNGBUGD.BIN",  80, 14, 0 },
-        { "JUNGBURP.BIN",  86, 32, 0 },
-        /* 133 -> 135: two tag-0x22 table steps run a record each. */
-        { "JUNGHIPP.BIN", 135,  9, 2 },   /* two non-handle calls: no-ops */
-        { "JUNGPINB.BIN",  71,  1, 0 },
-        { "JUNGSHOT.BIN",  42,  4, 0 },
-        { "JUNGINT1.BIN",  12, 10, 0 },
+           and 43 -> 44 objects once tag 0x22 runs script-table steps, 40 -> 42
+           because a finished kind-1 window now advances to the record behind
+           it, and 44 -> 51 objects because the initial-sprite gate now only
+           rejects the 0xFFFF sentinel (7 more type-15s whose +0x0C resolves
+           out of range: the frog res1924, ...). */
+        { "JUNGMAIN.BIN",  42, 51, 0 },
+        /* 13 -> 14 (a kind-0x14 wrapper creates one), then 14 -> 21 with the
+           initial-sprite gate relaxed to the 0xFFFF sentinel only. */
+        { "JUNGBUGD.BIN",  80, 21, 0 },
+        /* 32 -> 41: initial-sprite gate relaxed to the 0xFFFF sentinel. */
+        { "JUNGBURP.BIN",  86, 41, 0 },
+        /* 133 -> 135: two tag-0x22 table steps run a record each;
+           9 -> 18 objects with the relaxed initial-sprite gate. */
+        { "JUNGHIPP.BIN", 135, 18, 2 },   /* two non-handle calls: no-ops */
+        { "JUNGPINB.BIN",  71,  4, 0 },   /* initial-sprite gate relaxed */
+        { "JUNGSHOT.BIN",  42, 36, 0 },   /* initial-sprite gate relaxed */
+        { "JUNGINT1.BIN",  12, 11, 0 },
         { "JUNGINT2.BIN",   9,  9, 0 },
         { "JUNGCRED.BIN",   7,  1, 0 },
-        { "JUNGOPTS.BIN",  33,  4, 0 },
+        { "JUNGOPTS.BIN",  33,  6, 0 },
         /* 28/6 -> 29/20: a tag-0x22 table step builds the party screen. */
-        { "JUNGPRTY.BIN",  29, 20, 0 },
-        { "JUNGSCOR.BIN",  20, 17, 0 },
+        { "JUNGPRTY.BIN",  29, 26, 0 },
+        { "JUNGSCOR.BIN",  20, 19, 0 },
     };
     const size_t n = sizeof scene / sizeof scene[0];
     const int w = 640, h = 480;

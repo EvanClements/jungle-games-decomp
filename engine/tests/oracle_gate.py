@@ -46,8 +46,12 @@ CASES = [
     # object 0x8D12 carries the wrong behaviour (res603 instead of res599),
     # so its scenery frames paint at the warthog's anchor and the tick-22
     # measurement moved 0.9542 -> 0.9468. Fix the binding, then raise again.
-    ("menu at load",        0, 0.990, 0.945),
-    ("menu after 352 ms",  22, 0.990, 0.940),
+    # 2026-12-04 (later): the initial-sprite gate now rejects only the 0xFFFF
+    # sentinel, which brings JUNGMAIN's frog (res1924, ~1.6k px) into
+    # existence. Measured against the fresh-boot capture: 0.953 / 0.960 /
+    # 0.973 (best phase 120).
+    ("menu at load",        0, 0.990, 0.948),
+    ("menu after 352 ms",  22, 0.990, 0.950),
     # The capture is one moment of a *running* animation (the menu's warthog
     # walks, its windows step, and the live instance had been idling for
     # hours), so a fixed tick measures both the engine's shape and an
@@ -56,7 +60,7 @@ CASES = [
     # reproduced", while the fixed-tick cases keep pinning the load state.
     # Measured 2026-12-04: 96.58 % at tick 90 against the neutral-mouse
     # capture.
-    ("menu animation (best phase)", tuple(range(0, 121, 5)), 0.990, 0.960),
+    ("menu animation (best phase)", tuple(range(0, 121, 5)), 0.990, 0.965),
 ]
 
 

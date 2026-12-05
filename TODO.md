@@ -16,7 +16,7 @@ the quick status board. Dates are completion dates.
 | Builtin library | **103/114 accounted** (40 ported + 63 verified return-0 stubs); **11 open**, 10 of them never called by shipped scripts (**120** is the only used one left, decoded and deliberately stubbed) |
 | Engine rewrite | container/sprite/blit/scatter/LZW/palette/audio-decode/script VM/scene render done |
 | Effects (audio mixer, composite sprites, mouse buttons/joystick dispatch) | open; mouse-motion/mouse-over path done (111) |
-| Side-by-side verification vs original | harness + viewport + backdrop + creation gate + **cluster report + gated corpus test + best-phase sweep**. Re-captured oracle (2026-12-04, live instance): **95.0%** at load, 95.1% at tick 22, **96.6%** at the best phase (tick 110). The capture is one moment of a *running* animation (Pumbaa walks), so a fixed tick mixes shape with phase — the gate now sweeps 0..120 for that case (`findings/oracle.md`) |
+| Side-by-side verification vs original | harness + viewport + backdrop + **creation gate fixed (frog)** + cluster report + gated corpus test + best-phase sweep. Fresh-boot capture (2026-12-04): **95.3%** at load, 96.0% at tick 22, **97.3%** at the best phase (tick 120). Remaining: warthog 2.1k px (phase/binding), waterfall 1.2k px |
 
 > **Note for Claude / future sessions:** this is a roadmap, not an
 > execution plan. Pick ONE item, read the relevant PROJECT.md section and
