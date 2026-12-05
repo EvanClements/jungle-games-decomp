@@ -381,9 +381,9 @@ end of this file.
 - [x] Library equivalents: Resource (.BIN loading), Sprite (RLE/scatter,
       blit, palette, dirty-rect), Utils (math 1:1) all landed; Audio decode
       landed, the mixer is P1.
-- [ ] Boot JUNGMAIN.BIN to the main menu with converted assets and real hot
+- [ ] [B4] Boot JUNGMAIN.BIN to the main menu with converted assets and real hot
       spots — see P5 (today the scene renders at 93% of the original's menu).
-- [ ] Five minigames playable; intro/credits/options/score screens — see P5.
+- [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
@@ -564,7 +564,7 @@ Do the ones shipped content actually calls first.
       1/3/5 -> `outY`): `(outX, outY, y2, x2, y1, x1, y0, x0, max, frame)` --
       the coordinates are interleaved (y,x). Returns x (the shared exit pushes
       AX). `test_builtin_path_builtin` pins t=0/t=max and the midpoint.
-- [ ] **114** — dead code (0 call sites). Leave the stub, note the divergence.
+- [ ] [note] **114** — dead code (0 call sites). Leave the stub, note the divergence.
 - [x] **137 (input-device attach), 5 sites — ported 2026-12-04.** Script
       order `(player, mode)`; helper `FUN_1008_488e(mode, player)`. The
       runtime keeps the two device slots as `{type, status}`, mode != 0
@@ -573,9 +573,9 @@ Do the ones shipped content actually calls first.
       `test_builtin_137`. The per-kind binder dispatch
       (`3d06/4fde/73fe`) and the joySetCapture/GetKeyState backend are the
       remaining input-path work.
-- [ ] **120 (S_076 window), 5 sites.** Small, self-contained; port from
+- [ ] [L3] **120 (S_076 window), 5 sites.** Small, self-contained; port from
       the decompiled bodies (S_076 is at JUNGS01 seg1 0x6df8 / file 0x7648).
-- [ ] **Zero-call-site ids: 27, 58, 99, 100, 104, 114, 116, 117, 118, 125.**
+- [ ] [note] **Zero-call-site ids: 27, 58, 99, 100, 104, 114, 116, 117, 118, 125.**
       Stub with a documented divergence (or port opportunistically when
       their dependency already exists). 125's decode (a destructive overlap
       blit between two bitmap resources via `S_077`/`S_019`/`1000:2848`) is
@@ -621,7 +621,7 @@ plays bytes.
       Also verified from JUNGA01: the `device+0x40` write at seg `0x3BEE` is
       guarded by `chan+0x7B == 0`, so the repo note that said "unconditional"
       was wrong and is corrected in PROJECT.md / resource_type_notes.csv.
-- [ ] Documented divergences (kept deliberately):
+- [ ] [L6] Documented divergences (kept deliberately):
       A_011's 14-byte callback descriptor (data provider + optional open
       callback) is collapsed into a direct `jg_audio_src`;
       `device_refresh` clears `device+0x40` when the last voice ends, whereas
@@ -635,7 +635,7 @@ plays bytes.
       the corpus sweep); `jg_mixer_set_volume`'s `(s*v)/255` law is a stand-in
       (A_026 is not wired); 8 voices is a design cap, not the original's ring
       depth.
-- [ ] Verify against DOSBox audio captures (the capture hooks exist in this
+- [ ] [L2] Verify against DOSBox audio captures (the capture hooks exist in this
       environment) rather than by decode + unit tests alone; all 628 shipped
       streams are 16-bit, so the 8-bit source path has no corpus witness.
 
@@ -692,7 +692,7 @@ plays bytes.
       `findings/descriptor_bank.md` §9. Tests: `test_behaviour_kind2_parts`,
       `test_composite_parts` (real content: JUNGSHOT 1 composite / 2 parts,
       JUNGMAIN 2 / 3 parts).
-- [ ] Host callbacks for kinds 19/20/22 (`ctx+0x0C` for 19/20, `ctx+0x10`
+- [ ] [L4] Host callbacks for kinds 19/20/22 (`ctx+0x0C` for 19/20, `ctx+0x10`
       set-sprite for 22) are not wired. Kind 21 *is* wired (2026-12-04):
       raw params + `jg_runtime_behaviour_tick` running `bparam[0]` with
       `bparam[1]` in slot 0, under a latch. Inert records are skipped rather
@@ -706,7 +706,7 @@ plays bytes.
       the script's uid arguments, max 4 parts, built at `1000:0d3c`, drawn by
       `1000:0c48`; ported with the kind-2 work above (`test_composite_parts`,
       `test_hit_tests` — the part arrays feed 134/138).
-- [ ] Then: 125 (composite overlap blit, dead in shipped content), 107 (P3
+- [ ] [note] Then: 125 (composite overlap blit, dead in shipped content), 107 (P3
       input).
 
 ### P3 — Event-table reader and the rest of the input path
@@ -730,7 +730,7 @@ must not be built on.
       nibble only); VK 0x100 rejected (original overruns into the device
       block); chord VK 0 = unbound. Test: `test_input_action_layer`.
       Detail: `findings/input_path_p3.md` §7.
-- [ ] Fix builtin 137 to real `488e` semantics (owner map `DS:0x48CB`,
+- [ ] [B3] Fix builtin 137 to real `488e` semantics (owner map `DS:0x48CB`,
       mode 0 = release only, other-player guard, kind 2 → unbind the other
       slot). Today it only flips `status`, so player switches leave stale
       bindings.
@@ -743,11 +743,11 @@ must not be built on.
       click script. Middle button is not handled. Detail in
       `findings/input_path_p3.md` §6; the "mouse-button slots" item above is
       a phantom and should not be ported.
-- [ ] Mouse **click events**: post to the hit object's click script (object
+- [ ] [B1] Mouse **click events**: post to the hit object's click script (object
       record byte `+0x11` flag, word `+6` script) with the object uid as
       arg 1, through the existing event queue. Buttons continue to feed
       GetKeyState keys 1/2/4 only.
-- [ ] **Live-oracle blocker:** a warm Windows restart falls back to SVGA
+- [ ] [B5] **Live-oracle blocker:** a warm Windows restart falls back to SVGA
       800x600x16 and the game refuses to start. Confirm `screen_info` reports
       VESA 0x101 (640x480x256) before launching; if not, restart the emulator
       instance (see the note in `findings/oracle_timebase.md`).
@@ -867,15 +867,15 @@ must not be built on.
       what showed the menu residual is absent sprites (6,892 px Pumbaa, 5,844
       px waterfall, 1,644 px frog), not animation phase -- see
       `findings/script_frames.md` §4.
-- [ ] Keep the documented-divergence list current (mesh with `findings/`), so
+- [ ] [L6] Keep the documented-divergence list current (mesh with `findings/`), so
       drift stays visible now that the comparison is index-for-index.
 
 ### P5 — Milestone: JUNGMAIN.BIN to the main menu
-- [ ] Export assets with `tools/assets7l.py export`, load them through the
+- [ ] [B4] Export assets with `tools/assets7l.py export`, load them through the
       converted manifest, and present the menu screen with real hot spots.
-- [ ] Menu hover/click handlers firing (needs the P3 click-event path:
+- [ ] [B1] Menu hover/click handlers firing (needs the P3 click-event path:
       `FUN_1008_2b04` -> `ea92(0, object_uid, click_script)`).
-- [ ] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
+- [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 
 - [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
@@ -884,7 +884,7 @@ must not be built on.
       cancel, so corpus counts and the oracle are unchanged, as predicted —
       the difference shows where a buffer is handed to a builtin (JUNGHIPP
       res0463 -> builtin 90). `findings/script_frames.md` §1 updated.
-- [ ] **Former array-stride note (superseded).** `0x06 idx.addr` computes `base_byte + 2*idx` on a *byte*
+- [ ] [note] **Former array-stride note (superseded).** `0x06 idx.addr` computes `base_byte + 2*idx` on a *byte*
       address, so the element stride is **one uid word**, and the local
       region's descending direction flips the sign: `uid + idx` for a global
       base, `uid - idx` for a local one. `expr.c` uses `a + b*2` in both cases.
@@ -898,8 +898,8 @@ must not be built on.
       `findings/script_frames.md` §1 "Corollary: the array stride".
 
 ### Loose analysis ends (low priority; nothing depends on them)
-- [ ] Type-1 sprite header field B meaning.
-- [ ] Media types 2/4/8 have no converter and no round-trip test.
+- [ ] [L5] Type-1 sprite header field B meaning.
+- [ ] [L5] Media types 2/4/8 have no converter and no round-trip test.
 - [x] **The type-13 behaviour layer decoded (2026-12-04)** —
       `findings/behaviour_records.md`. The `DS:0x0BCE` size table is
       initialised by `FUN_1000_4554` (matches `TYPE13_SIZES`); kind 6 is a
@@ -955,7 +955,7 @@ must not be built on.
       record per interval (2.88 s at a 16 ms tick, 2.57 s at 14 ms). Oracle
       pixels are phase-limited and unchanged within noise. See
       `findings/behaviour_records.md` §13.
-- [ ] **The warthog's anchor path (former top item).** A fresh-boot
+- [ ] [B2] **The warthog's anchor path (former top item).** A fresh-boot
       capture burst (12 frames, 300 ms apart) matches the engine best at
       96.51 %, but the warthog is still the largest cluster (2,126 px) and the
       trace shows why: the engine reaches behaviour 599 (res579 frame 112, box
@@ -964,7 +964,7 @@ must not be built on.
       **(160,382)-(236,459)** — the `res709`-ish 603 window at a *different
       anchor* (engine: (115,216)-(184,319)). So the walk **path** (which kind
       moves `0x8D12`, with what step/timing) is wrong, not the phase.
-- [ ] **The warthog's binding (former note).** With the kind-1 step
+- [ ] [note] **The warthog's binding (former note).** With the kind-1 step
       landed the engine follows the shipped chain on its own (581 -> 603 ->
       605 -> 607 -> 609 -> the res1004 + behaviour 1005 rebind at tick 180),
       i.e. it reaches the *designed idle end state*. The live capture instead
@@ -973,7 +973,7 @@ must not be built on.
       shipped idle holds and what sets `v0024` to it (res534's 588/591/594/
       597/600 dispatch vs res543's 1005/583). `pose_match` pins the target;
       forcing res599 on 0x8D12 gives 96.7 % at tick 8.
-- [ ] **Former warthog note (kept for the numbers).** `pose_match` pins it:
+- [ ] [note] **Former warthog note (kept for the numbers).** `pose_match` pins it:
       res1447 (bank) kind-2 `{5,6}` = sprites 696 + 693 at
       (439,326)-(487,369); forcing that binding closes the 1056-px cluster
       (test_reference_warthog, and §11 for the frame stepping it needs). The
@@ -983,7 +983,7 @@ must not be built on.
       and calls 551(1450) -> res559 case 596 re-points it at res579 +
       behaviour 1450. Remaining: make the timer chain fire (res13/res55, the
       10 s idle timer) and res559's case 596 evaluate with v0024 == 1450.
-- [ ] **`v0022` (deprioritised).** `res578`
+- [ ] [note] **`v0022` (deprioritised).** `res578`
       dispatches on it: 1403..1406 create the real warthog object `res1447`
       (bank `res579`, behaviour `res1448`/`1450`) and tag-0x19 it; 0 runs
       `res1000` (creates res1004's object) so tag 0x20 passes and `res1002`
@@ -993,10 +993,10 @@ must not be built on.
       tag-0x18 order and re-enable tag 0x20 (`jg_runtime_enable_tag20`).
       Payoff: the reference's warthog — `res579` frames 113/116 (sprites
       693/696 at (446,326)-(487,369)) — is currently absent.
-- [ ] `S_017` (2964) real role; how clip helper `0x2f1e` flags reach the RLE
+- [ ] [L5] `S_017` (2964) real role; how clip helper `0x2f1e` flags reach the RLE
       loop; the unresolved allocator call inside `0x3d5e`.
-- [ ] Which resource type (if any) carries MIDI (JUNGA01 has `midiOut*`).
-- [ ] Phase 1 leftover: name the ordinal-only S_/A_/U_ export surface from
+- [ ] [L5] Which resource type (if any) carries MIDI (JUNGA01 has `midiOut*`).
+- [ ] [L5] Phase 1 leftover: name the ordinal-only S_/A_/U_ export surface from
       relocation/call-site data.
 
 ### Conventions
