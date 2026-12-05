@@ -642,7 +642,15 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         return (count <= 1 && o->interval_a == 0) ? 1 : 0;
     }
     case 2: {                                /* dynamic composite parts (0d3c) */
-        if (beh_get8(o, off + 0xC) != 0) return 1;     /* already evaluated */
+        /* FUN_1000_0d3c tests the deadline *first* (top of the function) and
+           only then the "already evaluated" flag byte at rec+0xC. Testing the
+           flag first makes a record advance on the very next frame instead of
+           after its interval, which ran JUNGMAIN's waterfall (res72: 30
+           records, 83 ms each) at 32 ms per record -- 2.6x too fast. The
+           oracle burst measures the original's period at 2.514 s (176 frames
+           at 70 Hz), i.e. 83.8 ms per record. */
+        if (!due) return 0;
+        if (beh_get8(o, off + 0xC) != 0) return 1;     /* evaluated: advance */
         /* Interval, given as a uid (0xFFFF = keep). The generic deadline test
            above already returned 0 when not due, and due_a was rebased by the
            previous evaluation, so re-arm it the way 0d62 does. */
@@ -690,7 +698,7 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         o->visible = true;
         o->visual_dirty = true;
         beh_put8(o, off + 0xC, 1);                     /* evaluated */
-        return (o->interval_a || o->interval_b) ? 0 : 1;
+        return 1;                                      /* evaluate then advance */
     }
     case 3: case 6:
         return 1;

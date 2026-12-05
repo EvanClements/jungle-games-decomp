@@ -410,3 +410,32 @@ Also confirmed from the live oracle: Pumbaa **walks** (six captures 350 ms
 apart show the sprite shifting left with a changing tail), so the reference
 is one phase of a walk cycle, not a static composite — a fixed tick count
 cannot match it exactly, which is why the oracle numbers hover around 95 %.
+
+
+## 13. Kind 2 tests the deadline first, then the flag (waterfall cadence)
+
+`FUN_1000_0d3c` opens with the deadline test and only *after* it looks at the
+"already evaluated" byte at `rec+0xC`:
+
+```c
+if (now < obj->due) return 0;              /* not due: stay */
+rec = obj->beh;
+if (rec[0xC] == 0) { ... re-arm due += interval; evaluate parts; set flag ... }
+else               { return 1; }           /* evaluated: advance */
+```
+
+The port checked the flag *first*, so a record advanced on the very next frame
+instead of after its interval. JUNGMAIN's waterfall (`res72`, 30 kind-2
+records at 83 ms each) therefore ran at **32 ms per record**.
+
+Measured from a 7 s ZMBV capture of the live instance (70 Hz, 492 frames,
+`ffmpeg` + frame-difference autocorrelation): the waterfall's cycle period is
+**176 frames = 2.514 s**, i.e. **83.8 ms per record** — exactly the scripts'
+83 ms. With the order fixed the engine's period is 180 ticks at 16 ms
+(2.88 s) or 180 ticks at 14 ms (2.57 s); the remaining ~2 % is tick
+quantisation (83 ms is 5.19 frames at 16 ms, 5.86 at the original's 14.3 ms).
+
+The oracle pixels are a wash (tick 22: 96.00 -> 95.26 %, best phase
+97.34 -> 97.16 %) because the capture's phase is arbitrary — but the animation
+now runs at the original's speed, which is what the best-phase sweep and any
+future time-aligned capture measure.

@@ -946,7 +946,16 @@ must not be built on.
       hot spot from the wrong offsets); fixed with the step. Also: the live
       oracle shows Pumbaa **walking**, so the reference is one phase of a
       cycle.
-- [ ] **The warthog's anchor path (new top fidelity item).** A fresh-boot
+- [x] **Kind-2 cadence fixed (2026-12-04).** `FUN_1000_0d3c` tests the
+      deadline before the "evaluated" flag; the port had it the other way, so
+      a composite record advanced every frame instead of every interval.
+      JUNGMAIN's waterfall (res72, 30 records x 83 ms) ran 2.6x too fast.
+      Verified against a 7 s ZMBV capture: the original's waterfall period is
+      176 frames at 70 Hz = 2.514 s = 83.8 ms/record; the engine now steps one
+      record per interval (2.88 s at a 16 ms tick, 2.57 s at 14 ms). Oracle
+      pixels are phase-limited and unchanged within noise. See
+      `findings/behaviour_records.md` §13.
+- [ ] **The warthog's anchor path (former top item).** A fresh-boot
       capture burst (12 frames, 300 ms apart) matches the engine best at
       96.51 %, but the warthog is still the largest cluster (2,126 px) and the
       trace shows why: the engine reaches behaviour 599 (res579 frame 112, box
