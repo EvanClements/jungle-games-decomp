@@ -15,6 +15,7 @@
 VALUE may be empty (`KEY=`), which is how several display-driver keys are
 written. Exit status is 0 on success.
 """
+import os
 import sys
 
 
@@ -61,7 +62,13 @@ def main() -> int:
         else:                     # section absent: append it
             out.append(f"[{section}]")
             out.append(f"{key}={value}")
-    open(path, "wb").write((eol.join(out) + eol).encode("latin-1"))
+    data = (eol.join(out) + eol).encode("latin-1")
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:          # atomic: the guest may hold the file
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
     return 0
 
 

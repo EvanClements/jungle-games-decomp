@@ -796,11 +796,16 @@ must not be built on.
       (`::/WIN31`) has `OEMSETUP.INF` profile `D0608` = 640x480 256 colours,
       and `oracle.sh driver` installs it deterministically (file copy + 15
       `SYSTEM.INI` keys, no keystrokes; the shipped VDD must stay `*vddvga`).
-      Result: **VESA 0x101 (640x480x256) up in 3 s**. New blocker: the palette
-      never loads — the frame is all zeros and frozen while the driver writes
-      port `0xBEE9`, i.e. its extended DAC/accelerator path is not emulated by
-      dosbox-automation 0.85.1. Toggle list and evidence: `findings/oracle.md`
-      section "The S3 256-colour driver".
+      Result: **VESA 0x101 (640x480x256) reproduced, `oracle.sh run` alone**.
+      Two traps are encoded in the script now: the S3 driver writes
+      `[386Enh] display=*vdds3764` on its first boot but that VxD's *internal*
+      name is `VDDVGA`, so `fix_vdd` rewrites it offline before each cold boot;
+      and editing `SYSTEM.INI` with the guest alive once dropped the whole
+      `[386Enh] device=` block, so `driver` stops the instance and
+      `tools/ini_set.py` writes atomically. New blocker: the frame is still all
+      zeros — palette vs drawing is unresolved (the memory route hangs under a
+      graphics load). Toggle list and evidence: `findings/oracle.md` section
+      "The S3 256-colour driver".
 
 ### P4 — Side-by-side verification harness (STARTED 2026-12-03)
 - [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1

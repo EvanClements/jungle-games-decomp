@@ -139,34 +139,51 @@ does): copy `S3TRIO.DRV`, `VGACOLOR.2GR`, `VGALOGO.LGO/.RLE`, `S3911GRB.3GR`,
 | `[display]` | `fastmmio` | `off` (see below) |
 | `[display]` | `font-caching`, `virtualize-vga` | empty |
 
-**The third-party VDD is not usable here.** `[386Enh] display=*vdds3764` makes
-WIN386 abort with *"Cannot find a device file that may be needed to run Windows
-in 386 enhanced mode … vdds3764"* even with `VDDS3764.386` in `SYSTEM` *and* in
-the Windows root (the VxDs named with `*` there are the ones embedded in
-`WIN386.EXE` — note `VDDVGA.386` is not on disk at all), and
-`[386Enh] device=vdds3764.386` stops the adapter reaching 0x101. Keeping the
-built-in VDD is what works.
+**The third-party VDD is a trap, and the driver writes it itself.** The file
+`VDDS3764.386` is internally named **`VDDVGA`** (`strings`: `#Win386 VDDVGA
+Device (Version 1.0)`), so `[386Enh] display=*vdds3764` can never resolve --
+WIN386 looks the name up by its *internal* device name and aborts with *"Cannot
+find a device file that may be needed to run Windows in 386 enhanced mode …
+vdds3764"*. Worse, the **S3 display driver writes that line itself** the first
+time it initialises, so the first boot after the install comes up in 256
+colours and every boot after it dies. `device=vdds3764.386` does not help
+either (same static-name lookup), and the built-in `*vddvga` is the VDD that
+actually works. `oracle.sh` therefore rewrites the line **offline** before each
+cold boot (`fix_vdd`), which makes the two-boot sequence a single command.
 
-**Result: the mode gate is solved.** With the above, `tools/oracle.sh run`
-reports *"VESA 0x101 (640x480x256) up after 3s"*, and
+**Editing `SYSTEM.INI` while the guest is up loses sections.** The file is
+truncated-and-rewritten, and Windows 3.1 both reads it at boot and rewrites it
+at shutdown. Doing that concurrently once dropped the whole 20-line
+`[386Enh] device=` block (VTD, VPICD, …), after which WIN386 reported *"Invalid
+VxD dynamic link call to device number 0003"*. `oracle.sh driver` now refuses
+to run with an instance alive (`stop` + wait), and `tools/ini_set.py` writes
+through a temp file + `os.replace` so a reader never sees a half file. Keep
+that rule for any future INI work.
+
+**Result: the mode gate is reproduced, one command.** With the above,
+`tools/oracle.sh run` reports *"VESA 0x101 (640x480x256) up after 3s"* and
 `/video/frame/info` returns `bios_mode_number 257`, `256-colour`, `VESA`,
-`640x480`, graphics mode.
+`640x480`, graphics -- verified repeatedly on a fresh image, and the self-heal
+was proven by setting `display=*vdds3764` by hand first.
 
-**Remaining blocker: the palette never loads.** The frame stays **all zeros**
-(the API expands the 8-bit buffer through the current DAC; `pixel_format
-BGRX32`), the image is byte-identical across seconds, and the engine log fills
-with `XGA: Wrote to port bee9 with 0, IO width=2` — the S3 driver's extended
-DAC/accelerator path. So the driver draws through registers that
-dosbox-automation 0.85.1 does not emulate: the game runs, the screen is black
-and frozen.
+**Remaining blocker: the frame is still all zeros.** In the right mode the
+picture is black and byte-identical across seconds, i.e. either the DAC is
+never programmed (the driver's extended DAC path) or nothing is being drawn
+(the 8514-compatible blit path). The engine *does* implement XGA/8514 blits
+(`strings` shows `XGA: DrawBlitWait`, `DrawRect`, …), and the `XGA: Wrote to
+port bee9` lines may be ordinary debug output rather than a failure. The
+`/api/v1/memory/<offset>/<length>` route hangs under a graphics load, so the
+framebuffer-vs-palette question needs the MCP memory tool against a bridge
+instance with this C: mounted, or a small `[386Enh]`/`[display]` A/B.
 
 Toggles to work through next (each is a `[display]` key the INF itself lists,
 so they are meant to be turned off one at a time), in this order:
 `dac-type` (`nbt` reached 0x101; **`byt` did not** — Windows missed the mode
-within 60 s, so treat it as a dead end), `scache=off`, `polygon-support=off` +
-`ellipse-support=off`, `textrmw=1`, then a different `S3TRIO.DRV` build (the
-disk has only the 1996-04 one) or an S3 emulation option in the engine
-(`dosbox-automation --printconf` to see whether it exposes S3 quirks).
+within 60 s, so treat it as a dead end), `scache=off` (tried: still black),
+`polygon-support=off` + `ellipse-support=off`, `textrmw=1`, then a different
+`S3TRIO.DRV` build (the disk has only the 1996-04 one) or an S3 emulation
+option in the engine (`dosbox-automation --printconf` to see whether it
+exposes S3 quirks).
 `$ORACLE_DIR/SYSTEM.INI.vga` keeps the original VGA-system INI, so
 `oracle.sh reset` (or copying that file back) reverts cleanly.
 

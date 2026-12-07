@@ -305,6 +305,25 @@ stop() {
     say "stopped"
 }
 
+# The S3 display driver writes `[386Enh] display=*vdds3764` the first time it
+# runs, but VDDS3764.386's *internal* VxD name is VDDVGA (checked with
+# `strings`), so WIN386 can never resolve that name and the next boot dies with
+# "Cannot find a device file ... vdds3764". The built-in `*vddvga` is the VDD
+# that actually works. Must run offline: the guest rewrites SYSTEM.INI at boot
+# and at shutdown.
+fix_vdd() {
+    _ini="$C/WINDOWS/SYSTEM.INI"
+    [ -f "$_ini" ] || return 0
+    if grep -qiE "^[[:space:]]*display=[[:space:]]*\*vdds3764" "$_ini"; then
+        if [ -n "$(our_pids)" ] || running; then
+            warn "cannot fix the VDD line with the guest running"
+            return 1
+        fi
+        python3 "$REPO/tools/ini_set.py" "$_ini" 386Enh display '*vddvga'
+        say "  rewrote [386Enh] display=*vdds3764 -> *vddvga (S3 VDD is named VDDVGA internally)"
+    fi
+}
+
 # --- install -------------------------------------------------------------
 
 # The Windows 3.1 batch setup is text-mode and asks a handful of questions even
@@ -400,8 +419,18 @@ reset() {
 # doing it by hand once and snapshotting is equally valid.
 driver() {
     take_lock
-    start
+    # Offline only: the guest rewrites SYSTEM.INI at boot and at shutdown, so
+    # editing it with Windows running (or booting) can lose whole sections --
+    # that is how the [386Enh] device= block once vanished and WIN386 then
+    # reported "cannot find a device file" / "invalid VxD dynamic link call".
     step "S3 256-colour driver (OEMSETUP.INF profile D0608)"
+    if running || [ -n "$(our_pids)" ]; then
+        stop >/dev/null 2>&1 || true
+        _n=0
+        while [ -n "$(our_pids)" ] && [ "$_n" -lt 15 ]; do sleep 1; _n=$((_n + 1)); done
+        [ -z "$(our_pids)" ] || { warn "guest still running; refusing to edit SYSTEM.INI"; return 1; }
+    fi
+    fix_vdd
     if [ ! -d "$C/S3DRV" ] || [ -z "$(ls -A "$C/S3DRV" 2>/dev/null)" ]; then
         warn "no driver disk staged: set ORACLE_DRIVER (dir / zip / 1.44 MB OEM image)"
         warn "and re-run 'prep'. The S3 'BRAVO VGA' disk used here keeps the"
@@ -492,6 +521,7 @@ boot_game() {
     # what leaves the adapter in SVGA 800x600x16.
     step "cold boot"
     stop >/dev/null 2>&1 || true
+    fix_vdd || die "cannot prepare the guest offline"
     start
     step "booting the game"
     send "win c:\\jungle\\jungle.exe\r"
