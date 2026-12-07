@@ -20,6 +20,7 @@ Configuration (environment):
                         $JUNGLE_DATA/oracle/JUNGMAIN_menu.raw.bin
                         $JUNGLE_DATA/JUNGMAIN_menu.raw.bin
                         ~/jungle-oracle/JUNGMAIN_menu.raw.bin
+                        the newest ~/.cache/jungle-oracle/refs/JUNGMAIN_menu*
 
 Usage: oracle_gate.py <jg_dump_frame> [compare_frames.py]
 
@@ -27,6 +28,9 @@ The floors are a ratchet: raise them in the same commit that improves the
 frame, never lower them. They were set from the 2026-12-04 state
 (tick 0: 93.04% / tick 22: 94.21%) with a little headroom so that a
 legitimate one-pixel change elsewhere does not turn CI red for nothing.
+Re-measured 2026-12-07 against the first capture that is not black (the
+generic SVGA256 driver on an emulated ET4000, findings/oracle.md "B6 closed"):
+95.53% / 95.73% / 96.60%, all three cases green with no floor change.
 """
 import os
 import subprocess
@@ -77,6 +81,16 @@ def find_reference():
     for c in cands:
         if c.exists():
             return c
+    # tools/oracle.sh keeps its frames outside the repository (they are
+    # copyrighted); take the newest capture it made, if any. This is what makes
+    # the gate run instead of skipping on a machine that has booted the oracle.
+    refs = Path.home() / ".cache" / "jungle-oracle" / "refs"
+    if refs.is_dir():
+        shots = sorted(refs.glob("JUNGMAIN_menu*.png")) or \
+                sorted(refs.glob("JUNGMAIN_menu*.raw.bin"))
+        if shots:
+            newest = max(shots, key=lambda q: q.stat().st_mtime)
+            return newest
     # Anywhere under the data directory, so a copy kept next to the game files
     # is found without an extra variable.
     if data:

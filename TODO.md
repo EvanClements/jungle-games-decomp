@@ -787,7 +787,7 @@ must not be built on.
       (corpus: the ten rects, the eight menu scripts, a centre click that
       lands in the big region). Divergences: drag tail and the payload+0x11
       path unmodelled; tables capped (32 regions / 128 handles).
-- [ ] [B5] **Live-oracle blocker:** a warm Windows restart falls back to SVGA
+- [x] [B5] **Live-oracle blocker:** a warm Windows restart falls back to SVGA
       800x600x16 and the game refuses to start. `tools/oracle.sh run` now cold
       boots and polls `bios_mode_number == 257` for exactly this, and
       `oracle.sh verify` refuses to print numbers otherwise. **The driver
@@ -806,7 +806,27 @@ must not be built on.
       zeros — carried forward as `B6` below (diagnosed 2026-12-07: the Trio64
       blitter, not the palette). Toggle list and evidence: `findings/oracle.md`
       section "The S3 256-colour driver".
-- [ ] [B6] **Live-oracle, narrowed (2026-12-07): the Trio64 blitter is the
+- [x] [B6] **The oracle draws: CLOSED 2026-12-07.** `tools/oracle.sh svga`
+      installs WfW 3.11's generic `SVGA256.DRV` and pins
+      `machine = svga_et4000`; the menu comes up at BIOS mode **0x2E**
+      (640x480x256), **100.00% of its 307,200 pixels** are palette-exact, and
+      `oracle.sh verify` measures the engine at **95.5%** exact index match
+      (287,529 px, 0 weak 80px tiles). Three corrections to the note below:
+      `SVGA256.DRV` is not a VBE driver (its chip table has no S3 and sets a
+      legacy vendor mode, so under `svga_s3` it fails with "An error occured
+      while trying to initialize the video adapter"); the VDD must be named by
+      **file** (`display=vddsvga.386`, not `*vddsvga`) because its LE module
+      name is VDDVGA; and the game shows a *title* screen for ~65 s first, so
+      `tools/menu_gate.py` gates on the palette (title 10.3% explained, menu
+      100%). The file set comes from the WfW 3.11 disk images KWAJ-compressed
+      and is expanded with `tools/kwaj_expand.c` (libmspack); bytes stay in
+      `~/.cache`, never the repo. `oracle_menu` no longer skips on this
+      machine: `oracle.sh capture` leaves frames in
+      `~/.cache/jungle-oracle/refs/`, `oracle_gate.py` looks there, and with
+      the 2026-12-07 capture it **passes** (17/17 ctest) at 95.53% /
+      95.73% / 96.60% (tick 0 / 22 / best phase 95). Full decode: `findings/oracle.md`,
+      "B6 closed".
+      (The superseded narrowing follows.) **The Trio64 blitter is the
       blocker, not the palette.** The black frame is now attributed with
       measurements (`findings/oracle.md`, the 2026-12-07 "later" section):
       `tools/oracle.sh smoke` paints VESA 0x101 from the DOS prompt in 12 s
@@ -824,7 +844,7 @@ must not be built on.
       loses the REST automation). Win 3.1's `8514.DRV` is *not* one — the
       engine maps the 8514 register set at the S3 base only. The
       2026-12-04 reference frames are gone (they were in `/tmp`), so
-      `oracle_menu` keeps skipping until a driver draws.
+      `oracle_menu` no longer skips (2026-12-07, see B6).
 
 ### P4 — Side-by-side verification harness (STARTED 2026-12-03)
 - [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1
@@ -930,11 +950,15 @@ must not be built on.
 - [x] **Harness gated as a corpus test (2026-12-04).** `oracle_menu`
       (`engine/tests/oracle_gate.py`) runs `jg_dump_frame` through
       `tools/compare_frames.py` and fails below the floors, for tick 0
-      (coverage >= 0.99, match >= 0.928) and tick 22 (>= 0.940). It exits 77 --
-      ctest "skipped" -- unless `JUNGLE_DATA`, a captured reference (auto-found
-      under `JUNGLE_DATA`, or `JUNGLE_ORACLE_REF`) and Pillow are all present,
-      because the reference frame is copyrighted content. The floors are a
-      ratchet: raise with an improvement, never lower.
+      (coverage >= 0.99, match >= 0.948) and tick 22 (>= 0.950) plus a
+      best-phase sweep (>= 0.965). It exits 77 -- ctest "skipped" -- unless
+      `JUNGLE_DATA`, a captured reference (auto-found under `JUNGLE_DATA`,
+      `JUNGLE_ORACLE_REF`, or the newest frame in
+      `~/.cache/jungle-oracle/refs/` since 2026-12-07) and Pillow are all
+      present, because the reference frame is copyrighted content. The floors
+      are a ratchet: raise with an improvement, never lower. **Live on this
+      machine as of 2026-12-07** (B6 closed): 17/17 ctest pass, measured
+      95.53% / 95.73% / 96.60%.
 - [x] **`--clusters N` in `compare_frames.py` (2026-12-04).** Connected
       regions of wrong-index pixels, largest first, with each region's box and
       dominant reference palette entries; also in the `--json` report. This is
@@ -1089,9 +1113,16 @@ must not be built on.
       data advances `v0011` one step per focus change, and the reference's
       warthog is a later state than the load-time one. A fix that makes the
       counter advance "by itself" would model something the records do not say.
-      The live trace that could settle how the original gets there is **not
-      available**: every memory/script route wedges the emulation thread while
-      the game runs (`findings/oracle.md`), and the build has no debugger.
+      The live trace that could settle how the original gets there is still
+      **not available**, but for a narrower reason than first recorded: with the
+      game running, single `GET /memory/<flat>/<len>` reads work fine (the
+      engine log's earlier claim was caused by `POST /memory/search` over
+      megabytes, which does wedge the thread), but the segment form is plain
+      real-mode (`607:0x1540` == linear 15152) and `cpu/state` gives selector
+      numbers only, with `"debugger": false` -- so Win16 selector-addressed
+      state, which is what `DS:0x151E` is, cannot be reached from outside.
+      See `findings/oracle.md`, "How to inspect the guest while the game runs"
+      (corrected 2026-12-07).
       (The old note follows, kept for the numbers.) A fresh-boot
       capture burst (12 frames, 300 ms apart) matches the engine best at
       96.51 %, but the warthog is still the largest cluster (2,126 px) and the

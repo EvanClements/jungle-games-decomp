@@ -240,7 +240,8 @@ simply not drawing. `oracle.sh driver` restores the 15 canonical keys, so
 
 Conclusion: this 1996 `S3TRIO.DRV` (OEMSETUP `D0608`) has no software
 fallback -- every fill/blit is a Trio64 blit, the engine drops those writes,
-and no `[display]` key changes that. The remaining routes, cheapest first:
+and no `[display]` key changes that. **Route 1 below is the one that worked;
+see "B6 closed" further down.** The routes as they stood:
 
 1. **A generic software VESA 256-colour driver.** Windows for Workgroups 3.11
    ships `SVGA256.DRV` (generic "Super VGA 640x480 256", no acceleration at
@@ -258,23 +259,111 @@ and no `[display]` key changes that. The remaining routes, cheapest first:
    register set is registered at the S3 base (`0xBEE8`), while the IBM 8514/A
    driver writes `0x82E8`.
 
-### How to inspect the guest while the *game* runs (2026-12-07, later)
+### B6 closed: the generic WfW driver draws, on an emulated ET4000 (2026-12-07)
 
-Everything in the next section was measured with Windows up but no Win16 app
-running. With `JUNGLE.EXE` actually executing in its graphics session the
-whole memory family is dead: a `POST /api/v1/memory/search` over
-`0x100000..0x400000`, a flat `GET /api/v1/memory/1048576/32` and the segment
-form `GET /api/v1/memory/607/5440/2` (DS, a live Win16 selector) all time out
-with no bytes, and from then on **`cpu/state` and `script/status` time out too**
-while `/status` and `/video/frame/info` keep answering instantly. The emulation
-thread is wedged; a cold boot (`oracle.sh reboot`) is the only recovery, and the
-first timed-out request is the one that did it, so retrying does not help.
+The oracle now renders the real menu at 640x480x256, palette-exact, and
+`oracle.sh verify` measures the engine against it end to end. Two facts make
+that work, and both were discovered the hard way; the *driver* is
+WfW 3.11's `SVGA256.DRV`, not the S3 one.
 
-Consequence for analysis: **no live script-variable trace is possible on this
-engine build.** Any question that needs the original's `DS:0x151E` table while
-the game runs (e.g. "what advances `v0011`", `findings/behaviour_records.md`
-§14) is blocked behind B6, not behind more script reading. `dosbox/info`
-reports `"debugger": false`, so there is no breakpoint route either.
+**1. `SVGA256.DRV` is not a VBE driver.** It looks like "the software VESA
+driver", but its chip table is `OAK / ATI / WD / Cirrus542x / 6420 / Trident /
+Tseng / V7` -- **no S3 and no VESA path** -- and it selects a *legacy vendor
+BIOS mode* (the classic 640x480x256 numbers 0x2E/0x53/0x5D/0x5F/0x62), which is
+why under `machine = svga_s3` the engine log shows
+
+```
+INT10H: Trying to set invalid video mode: 53h / 5Dh / 5Fh / 62h / 2Eh
+```
+
+and Windows stops with **"An error occured while trying to initialize the
+video adapter."** The fix is the machine, not the driver: under
+`machine = svga_et4000` the driver takes its Tseng path and DOSBox's ET4000
+supplies **BIOS mode 0x2E = 640x480x256**. So the display driver and the
+emulated chip are one decision, and `tools/oracle.sh` now pins both
+(`svga` -> `machine = svga_et4000`; `driver` -> `svga_s3`) and re-derives the
+machine from SYSTEM.INI at boot (`sync_machine`), so a restored C: from an
+earlier session still boots.
+
+**2. The VDD must be named by file, not by `*` name.**
+`SETUP.INF`'s `8vga480` row says VDD `vddsvga.386`, but writing
+`[386Enh] display=*vddsvga` gives
+
+```
+Cannot find a device file that may be needed to run Windows in 386 enhanced mode.
+vddsvga
+```
+
+before Windows starts, for the same reason the S3 VDD hit: the LE *module*
+name inside `VDDSVGA.386` is **VDDVGA** (offset 0x1b9, `\x06VDDVGA`), so the
+`*name` form looks for a module that does not exist. `display=vddsvga.386`
+(the filename form) loads it, and it answers to VDDVGA, which is what the rest
+of Windows uses.
+
+**The install** (`oracle.sh svga`) copies `SVGA256.DRV`, `VDDSVGA.386`,
+`VGADIB.3GR`, `VGALOGO.LGO`, `VGALOGO.RLE` into `C:\WINDOWS\SYSTEM` and writes
+11 SYSTEM.INI keys from the `8vga480` row plus its `[svga640]` work section
+(`resolution=1`, `SysVMIn2ndBank=FALSE`). The file set comes from the WfW 3.11
+3.5" OEM disk set (archive.org `microsoft-windows-for-workgroups-3.11-oem-3.5-1.44mb.-7z`);
+disks 1-2 carry them KWAJ-compressed (`SVGA256.DR_`, `VDDSVGA.38_`,
+`VGADIB.3G_`, `VGALOGO.LG_`, `VGALOGO.RL_`), which neither MS-DOS EXPAND (SZDD
+only) nor 7-Zip reads -- `tools/kwaj_expand.c` does it with libmspack, and the
+expanded files were byte-compared against libmspack's own output. As with the
+S3 disk the bytes stay outside the repo; the recipe is committed.
+
+**100% palette-exact, and the old model still holds.** A captured menu frame is
+`expand6()` of the JUNGMAIN palette for **307,200/307,200 pixels, 207 distinct
+colours**, exactly as the S3 captures were -- so this driver's DAC path is
+indistinguishable from the documented one and no compare tool changed.
+
+**The title-screen trap.** 640x480x256 comes up for the game's *title* screen
+first (Timon & Pumbaa on the waterfall, drawn from another container), and the
+menu proper appears **~65 s later**. Diffing the title frame looks like a
+catastrophic palette failure -- 92.8% of its pixels are "not in the container
+palette" -- which is just its own palette. `tools/menu_gate.py` separates them
+by the palette, scoring painted pixels only (a black screen used to pass):
+title 10.3% explained, menu 100.0%, black 0% + unpainted. `oracle.sh run` and
+`capture` now wait on that gate.
+
+**Measured** (fresh cold boot, 3 frames 400 ms apart, engine at tick 0):
+non-black engine 98.0% / reference 98.0%, coverage 100.1%, **95.5% exact index
+match** (287,529 px), shared palette entries 200/200 of the engine's, 0 weak
+80px tiles. A small tick sweep gives 94.6-95.4% (best 95.36% at tick 120): the
+residual is the animated waterfall and the walking warthog, i.e. phase, not
+content -- the same cluster structure the earlier S3-era captures showed.
+
+### How to inspect the guest while the *game* runs (2026-12-07, corrected)
+
+The first measurement here blamed the wrong thing, so the correction matters
+more than the original note.
+
+**Single reads work.** With the game at the menu,
+`GET /api/v1/memory/<flat>/<len>` answers in ~6 ms (32 bytes at `0x100000`,
+`cpu/state`, `script/status` all fine). What wedges the emulation thread is
+the *bulk* call: `POST /api/v1/memory/search` over a multi-megabyte range never
+returned, and every request after it -- memory, `cpu/state`, `script/*` --
+then times out while `/status` and `/video/frame/info` keep answering. A cold
+boot is the only recovery. So: small reads yes, `memory/search` no.
+
+**The segment route is real mode, not protected mode.**
+`GET /memory/607/5440/2` returns exactly the bytes at linear `607*16 + 0x1540
+= 15152` (verified against the flat route), so a Win16 *selector* is silently
+treated as a real-mode paragraph. `cpu/state` exposes selector numbers only
+(`cs=40 ds=48`, or `cs=279 ds=607` depending on which VM is scheduled) with no
+base/limit, and `dosbox/info` reports `"debugger": false`, so there is no
+LDT/GDT route either.
+
+**Consequence.** Win16 selector-addressed state -- the script variables at
+`DS:0x151E`, i.e. exactly what "what advances `v0011`" needs
+(`findings/behaviour_records.md` §14) -- is not reachable from outside the
+emulator on this build, even though linear memory is readable. Reaching it
+would need either a DGROUP-base leak (a debugger-enabled engine, DOSBox-X, or
+an engine API that reports descriptor bases) or a byte-pattern anchor inside
+the app's DGROUP that is known *before* it is overwritten. The one such anchor
+this analysis produced -- the 10 s idle timer's entry, `interval=10000`,
+`slot=0`, `uid=0x8ADD`, `flags=0` at `DS:0x55F1` -- is one-shot and the poll
+*removes* the entry when it fires, so it only exists for the first 10 s of the
+menu, and the client has to find the whole table before then. Not attempted.
 
 ### How to inspect the guest while it is in graphics mode (no app running)
 
