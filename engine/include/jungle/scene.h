@@ -48,8 +48,7 @@ void         jg_scene_close(jg_scene *s);
    detached by passing NULL); a scene with no assets behaves exactly as
    before. Returns false (with a reason) when the set has no entry for a
    resource the scene has already bound -- call it right after jg_scene_open. */
-bool         jg_scene_attach_assets(jg_scene *s, const jg_assets *a,
-                                    jg_error *e);
+bool         jg_scene_attach_assets(jg_scene *s, jg_assets *a, jg_error *e);
 
 /* The palette to render with: 4 bytes per entry (R,G,B,0) in container order.
    The manifest's copy when assets are attached (it is the container's, taken at

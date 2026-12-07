@@ -998,9 +998,18 @@ must not be built on.
       Two loader rules were found the hard way and are pinned in the test: the
       export keeps the container's **DIB row order** (flip on load, or every
       sprite draws upside down) and the delivered PNG row is `width`, not
-      `stride` (pad on load). Not yet on this leg: the type-7 WAVs (exported,
-      no loader), and the script/object layers, which still come from the
-      container -- that is the next split, not this one.
+      `stride` (pad on load).
+      **Audio rides the same set (2026-12-07, later):** `jg_assets_sound` turns
+      a manifest sound entry into the mixer source directly -- the WAV is
+      already PCM, so the voice is the *uncoded* path over a lazily cached
+      buffer, while the uid, the high flag byte (gate override) and the
+      authored priority come from the manifest, which is exactly what
+      `jg_audio_source` derives from the 28-byte header on the container side.
+      `jg_dump_audio <scene.BIN> [--assets DIR] --out DIR` dumps PCM + fields
+      for every type-7 resource, and the same gate requires the bytes to match:
+      **628/628 shipped sounds identical**, plus the frames (26/26). Still on
+      the container: the script and object layers -- that is the next split,
+      not this one.
 - [ ] [B1] Menu hover/click handlers firing. The P3 click path landed
       2026-12-07 (`jg_scene_mouse_button`, tag 0x04 regions), so clicks now
       reach the shipped scripts; what is left is *verifying* the menu reacts

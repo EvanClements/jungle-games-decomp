@@ -82,7 +82,7 @@ struct jg_scene {
        container's RLE. Everything else -- scripts, objects, audio -- still
        comes from the container, which is why this is a seam and not a
        replacement. NULL = the container is the only source (default). */
-    const jg_assets *assets;
+    jg_assets      *assets;
     bool            bd_bound;
     uint16_t        bd_uid[2];
     uint8_t        *bd_px;
@@ -164,6 +164,12 @@ static unsigned scene_audio_voice(jg_scene *s, size_t res_index) {
     jg_audio_hdr h;
     jg_audio_src src;
     jg_error e;
+    /* Converted assets, when they carry this sound: the WAV is already PCM, so
+       the source is the uncoded path over the set's cached buffer (which
+       outlives the voice, as the payload view does on the container path). */
+    if (s->assets && jg_assets_has_sound(s->assets, res_index))
+        return jg_assets_sound(s->assets, res_index, &src, &h, &e) == JG_OK
+                   ? jg_mixer_open(&s->mixer, &src) : 0;
     if (jg_container_resource(&s->container, res_index, &res, &e) != JG_OK)
         return 0;
     if (jg_audio_source(&res, &src, &h, &e) != JG_OK) return 0;
@@ -505,7 +511,7 @@ void jg_scene_close(jg_scene *s) {
 
 jg_container *jg_scene_container(jg_scene *s) { return &s->container; }
 
-bool jg_scene_attach_assets(jg_scene *s, const jg_assets *a, jg_error *e) {
+bool jg_scene_attach_assets(jg_scene *s, jg_assets *a, jg_error *e) {
     if (!s) { jg_error_set(e, "scene: no scene"); return false; }
     /* The set is per container and taken from the same bytes, so a sprite it
        lacks (an exporter outlier) simply keeps coming from the container --

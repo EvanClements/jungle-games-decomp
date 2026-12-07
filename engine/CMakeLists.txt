@@ -98,6 +98,9 @@ target_link_libraries(jg_dump_frame PRIVATE jungle)
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 
+add_executable(jg_dump_audio tools/dump_audio.c)
+target_link_libraries(jg_dump_audio PRIVATE jungle)
+
 # --- converted-asset gate: manifest+PNG render vs container render ---
 # Exports each container, renders it both ways and requires byte-identical
 # frames (tests/assets_gate.py). Exits 77 without the containers, python3 or a
@@ -106,7 +109,8 @@ if(Python3_FOUND)
   add_test(NAME assets_gate
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/assets_gate.py
             $<TARGET_FILE:jg_dump_frame>
-            ${CMAKE_CURRENT_SOURCE_DIR}/../tools/assets7l.py)
+            ${CMAKE_CURRENT_SOURCE_DIR}/../tools/assets7l.py
+            $<TARGET_FILE:jg_dump_audio>)
   set_tests_properties(assets_gate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 endif()
 

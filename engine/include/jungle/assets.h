@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "jungle/audio.h"
 #include "jungle/blob.h"
 #include "jungle/error.h"
 #include "jungle/sprite.h"
@@ -18,8 +19,14 @@
    PNG cannot: resource index, uid, width, destination stride, row count, hot
    spot and flags. The PNG carries the palette *indices* pixel for pixel.
 
-   A set is opened once and shared read-only; lookups are by container resource
-   index, which is what the scene asks for. */
+   The type-7 sounds are the other half: the export writes their *decoded* PCM
+   as WAV, and `jg_assets_sound` turns one into the same `jg_audio_src` the
+   container path builds -- only uncoded, because the WAV is already PCM. The
+   decoded buffer is cached in the set (lazily, per sound) and must outlive the
+   mixer voice that streams it, which is why the set has to be non-const here.
+
+   A set is opened once and shared; lookups are by container resource index,
+   which is what the scene asks for. */
 
 typedef struct jg_assets jg_assets;
 
@@ -50,6 +57,16 @@ bool       jg_assets_sprite_header(const jg_assets *a, size_t res,
 jg_status  jg_assets_sprite_decode(const jg_assets *a, size_t res,
                                    uint8_t *dst, size_t dst_cap,
                                    jg_sprite_hdr *h, jg_error *e);
+
+/* True when the set has a sound for container resource `res` (type 7). */
+bool       jg_assets_has_sound(const jg_assets *a, size_t res);
+
+/* Build the mixer source for a type-7 resource from its exported WAV, plus the
+   header fields WAV cannot carry (uid, flags, authored priority). `src->data`
+   points into the set's PCM cache, so it stays valid until the set is closed:
+   exactly the contract jg_audio_source gives for a container payload. */
+jg_status  jg_assets_sound(jg_assets *a, size_t res, jg_audio_src *src,
+                           jg_audio_hdr *h, jg_error *e);
 
 /* The container palette the export copied, as 4 bytes per entry (R,G,B,0) --
    the layout jg_palette_build consumes. NULL when the manifest has none. */

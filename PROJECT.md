@@ -1872,13 +1872,19 @@ time) and `jungle/scene.h` seams every type-1 sprite — objects, kind-2 parts,
 the tag-0x06 backdrop and the pixel hit tests — plus the palette through it. The
 frames are **byte-identical** to the container path: 1,861/1,861 JUNGMAIN
 sprites decode to the same pixels and 26/26 frames across the 13 containers and
-two ticks compare equal (`engine/tests/assets_gate.py`). Still container-side:
-the script/object/audio layers, and the type-7 WAVs (the export writes them;
-no loader reads them yet). `roundtrip7l.py --via-png` pushes sprites through that format and
-back: **11,506/11,506 lossless** (11,478 at the time of writing), identical
-to the in-memory path, so the
-open-format leg provably loses nothing. `render7l.py` keeps writing RGBA
-previews — those are for looking at, and cannot round-trip.
+two ticks compare equal (`engine/tests/assets_gate.py`). The **type-7 audio**
+rides the same set: the manifest's sound entries carry the uid, the high flag
+byte (gate override) and the authored priority that a WAV cannot hold, and the
+loader hands the mixer an *uncoded* source over the decoded PCM instead of the
+container's ADPCM payload — so the encoding field differs while the samples do
+not: `jg_dump_audio` compares equal on **628/628** shipped sounds, which the
+same gate checks alongside the frames. Still container-side: the script and
+object layers.
+
+`roundtrip7l.py --via-png` pushes sprites through that format and back:
+**11,506/11,506 lossless** (11,478 at the time of writing), identical to the
+in-memory path, so the open-format leg provably loses nothing. `render7l.py`
+keeps writing RGBA previews — those are for looking at, and cannot round-trip.
 
 ### The `flags 0x0000` sprites are LZW, and the palette is offset by 10 (2026-07-31)
 

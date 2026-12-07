@@ -114,6 +114,37 @@ static void build_png(buf *out, const uint8_t *rows, uint16_t w, uint16_t h) {
     free(z.data);
 }
 
+static void put_le32(buf *b, uint32_t v) {
+    uint8_t t[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16),
+                     (uint8_t)(v >> 24) };
+    buf_put(b, t, 4);
+}
+
+/* 16-bit mono WAV around the given PCM, as tools/audio7l.py writes it
+   (chunk id first, then the little-endian length -- not the other way round). */
+static void build_wav(buf *out, const void *pcm, uint32_t bytes, uint32_t rate) {
+    buf_put(out, "RIFF", 4);
+    put_le32(out, 36 + bytes);              /* size of everything after this */
+    buf_put(out, "WAVE", 4);
+    buf_put(out, "fmt ", 4);
+    put_le32(out, 16);
+    uint8_t fmt[16];
+    memset(fmt, 0, sizeof fmt);
+    fmt[0] = 1;                             /* PCM */
+    fmt[2] = 1;                             /* mono */
+    fmt[4] = (uint8_t)rate; fmt[5] = (uint8_t)(rate >> 8);
+    fmt[6] = (uint8_t)(rate >> 16); fmt[7] = (uint8_t)(rate >> 24);
+    uint32_t bytesec = rate * 2;
+    fmt[8] = (uint8_t)bytesec; fmt[9] = (uint8_t)(bytesec >> 8);
+    fmt[10] = (uint8_t)(bytesec >> 16); fmt[11] = (uint8_t)(bytesec >> 24);
+    fmt[12] = 2;                            /* block align */
+    fmt[14] = 16;                           /* bits */
+    buf_put(out, fmt, sizeof fmt);
+    buf_put(out, "data", 4);
+    put_le32(out, bytes);
+    buf_put(out, pcm, bytes);
+}
+
 /* ---- JSON ------------------------------------------------------------- */
 
 static int test_json(void) {
@@ -297,6 +328,23 @@ static int test_manifest(void) {
     write_file(path1, png1.data, png1.n);
 
     /* sp1's manifest entry claims a stride of 4 (padded) for its 3x2 image. */
+    /* Sound 20 has a plain priority; 21 sets the high flag byte, which is the
+       gate override and forces the priority to 0 (jg_audio_source's rule). */
+    const int16_t pcm_a[4] = { 100, -200, 300, -32768 };
+    const int16_t pcm_b[2] = { 7, -7 };
+    buf wav0 = { 0 };
+    build_wav(&wav0, pcm_a, (uint32_t)sizeof pcm_a, 22050);
+    char wpath0[256];
+    snprintf(wpath0, sizeof wpath0, "%s/s0.wav", dir);
+    write_file(wpath0, wav0.data, wav0.n);
+    free(wav0.data);
+    buf wav1 = { 0 };
+    build_wav(&wav1, pcm_b, (uint32_t)sizeof pcm_b, 22050);
+    char wpath1[256];
+    snprintf(wpath1, sizeof wpath1, "%s/s1.wav", dir);
+    write_file(wpath1, wav1.data, wav1.n);
+    free(wav1.data);
+
     const char *manifest =
         "{\n"
         "  \"container\": \"TEST.BIN\",\n"
@@ -307,7 +355,14 @@ static int test_manifest(void) {
         "    {\"res\": 12, \"uid\": \"0x8adb\", \"w\": 3, \"h\": 2, \"stride\": 4,\n"
         "     \"hot\": [0, 0], \"flags\": 0, \"file\": \"sp1.png\"}\n"
         "  ],\n"
-        "  \"sounds\": []\n"
+        "  \"sounds\": [\n"
+        "    {\"res\": 20, \"uid\": \"0x8ae3\", \"priority\": -3, \"flags\": 0,\n"
+        "     \"coded\": true, \"rate\": 22050, \"bits\": 16, \"channels\": 1,\n"
+        "     \"file\": \"s0.wav\"},\n"
+        "    {\"res\": 21, \"uid\": \"0x8ae4\", \"priority\": 9, \"flags\": 256,\n"
+        "     \"coded\": true, \"rate\": 22050, \"bits\": 16, \"channels\": 1,\n"
+        "     \"file\": \"s1.wav\"}\n"
+        "  ]\n"
         "}\n";
     char mpath[256];
     snprintf(mpath, sizeof mpath, "%s/manifest.json", dir);
@@ -346,6 +401,27 @@ static int test_manifest(void) {
     /* Short buffer is an error, not a partial write. */
     CHECK(jg_assets_sprite_decode(a, 7, px, 9, &h, &e) == JG_ERR);
 
+    /* --- type-7 sounds: the WAV is already PCM, and the gate rules come from
+       the manifest's fields, so the mixer sees the same voice fields either
+       way. --- */
+    CHECK(jg_assets_has_sound(a, 20) && jg_assets_has_sound(a, 21));
+    CHECK(!jg_assets_has_sound(a, 22));
+    jg_audio_src src;
+    jg_audio_hdr ah;
+    CHECK(jg_assets_sound(a, 20, &src, &ah, &e) == JG_OK);
+    CHECK(src.bits == 16 && !src.coded && src.len == sizeof pcm_a);
+    CHECK(memcmp(src.data, pcm_a, sizeof pcm_a) == 0);
+    CHECK(!src.forced && src.priority == -3);
+    CHECK(ah.uid == 0x8AE3 && ah.rate == 22050 && ah.bits == 16 && !ah.coded);
+    CHECK(ah.flags == 0 && ah.param == -3 && ah.format == 1 && ah.channels == 1);
+    /* High flag byte: gate override, and the priority is forced to 0. */
+    CHECK(jg_assets_sound(a, 21, &src, &ah, &e) == JG_OK);
+    CHECK(src.forced && src.priority == 0);
+    CHECK(src.len == sizeof pcm_b && memcmp(src.data, pcm_b, sizeof pcm_b) == 0);
+    /* The cache: a second call must return the same buffer, not re-read. */
+    const uint8_t *first = src.data;
+    CHECK(jg_assets_sound(a, 21, &src, &ah, &e) == JG_OK && src.data == first);
+
     const jg_blob *pal = jg_assets_palette(a);
     CHECK(pal && pal->size == 8 && pal->data[0] == 1 && pal->data[5] == 5 &&
           pal->data[6] == 6 && pal->data[7] == 0);
@@ -360,7 +436,8 @@ static int test_manifest(void) {
 
     free(png1.data);
     static const char *const leftovers[] = { "manifest.json", "sp0.png",
-                                            "sp1.png", NULL };
+                                            "sp1.png", "s0.wav", "s1.wav",
+                                            NULL };
     remove_dir_with(dir, leftovers);
     return 0;
 }

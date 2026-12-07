@@ -15,16 +15,32 @@ typedef struct {
     char    *file;              /* relative to the set's directory */
 } sprite_entry;
 
+typedef struct {
+    uint16_t res, uid, flags, bits, channels;
+    int16_t  priority;          /* header +8, the authored gate value */
+    uint32_t rate;
+    char    *file;              /* WAV, relative to the set's directory */
+    int16_t *pcm;               /* decoded by load_wav on first use */
+    size_t   pcm_len;           /* bytes */
+} sound_entry;
+
 struct jg_assets {
     char         *dir;
     sprite_entry *sprites;
     size_t        sprite_count;
+    sound_entry  *sounds;
+    size_t        sound_count;
     uint8_t      *pal_bytes;    /* owned; 4 bytes per entry (R,G,B,0) */
     jg_blob       palette;      /* a view of pal_bytes */
 };
 
 static int cmp_entry(const void *a, const void *b) {
     const sprite_entry *x = a, *y = b;
+    return (x->res > y->res) - (x->res < y->res);
+}
+
+static int cmp_sound(const void *a, const void *b) {
+    const sound_entry *x = a, *y = b;
     return (x->res > y->res) - (x->res < y->res);
 }
 
@@ -49,6 +65,11 @@ void jg_assets_close(jg_assets *a) {
     if (!a) return;
     for (size_t i = 0; i < a->sprite_count; i++) free(a->sprites[i].file);
     free(a->sprites);
+    for (size_t i = 0; i < a->sound_count; i++) {
+        free(a->sounds[i].file);
+        free(a->sounds[i].pcm);
+    }
+    free(a->sounds);
     free(a->pal_bytes);
     free(a->dir);
     free(a);
@@ -139,6 +160,132 @@ static bool load_sprites(const jg_json *root, jg_assets *a, jg_error *e) {
     return true;
 }
 
+/* ---- type-7 sounds ---------------------------------------------------- */
+
+/* The export writes the *decoded* PCM as a plain 16-bit WAV (tools/audio7l.py
+   write_wav), so the reader only has to find "fmt " and "data" -- no codec. */
+static uint32_t le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+static uint16_t le16(const uint8_t *p) {
+    return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+/* Load and decode one WAV into entry->pcm. Idempotent: the second call is a
+   no-op. */
+static bool load_wav(jg_assets *a, sound_entry *en, jg_error *e) {
+    if (en->pcm) return true;
+    char *path = join(a->dir, en->file);
+    if (!path) { jg_error_set(e, "assets: out of memory"); return false; }
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        jg_error_set(e, "assets: cannot open %s", path);
+        free(path);
+        return false;
+    }
+    long size;
+    if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 12 ||
+        fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        jg_error_set(e, "assets: %s is not a readable WAV", path);
+        free(path);
+        return false;
+    }
+    uint8_t *data = malloc((size_t)size);
+    bool ok = data && fread(data, 1, (size_t)size, f) == (size_t)size;
+    fclose(f);
+    if (!ok) {
+        free(data);
+        jg_error_set(e, "assets: read error on %s", path);
+        free(path);
+        return false;
+    }
+    bool good = memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WAVE", 4) == 0;
+    uint16_t fmt = 0, channels = 0, bits = 0;
+    uint32_t rate = 0;
+    const uint8_t *pcm = NULL;
+    size_t pcm_len = 0;
+    /* RIFF chunks are {4cc id, u32 length, payload, pad byte if odd}; the whole
+       file is "RIFF" + size + "WAVE" + chunks, so the first chunk starts at 12.
+       (The id comes first -- reading the length at the chunk start silently
+       yields 0x20746D66 for "fmt " and every sound is rejected.) */
+    for (size_t p = 12; good && p + 8 <= (size_t)size; ) {
+        const uint8_t *type = data + p;
+        uint32_t len = le32(data + p + 4);
+        const uint8_t *body = data + p + 8;
+        if (len > (uint32_t)size - p - 8) { good = false; break; }
+        if (memcmp(type, "fmt ", 4) == 0 && len >= 16) {
+            fmt = le16(body);
+            channels = le16(body + 2);
+            rate = le32(body + 4);
+            bits = le16(body + 14);
+        } else if (memcmp(type, "data", 4) == 0) {
+            pcm = body;
+            pcm_len = len;
+        }
+        p += 8 + len + (len & 1);        /* chunks are word aligned */
+    }
+    if (!good || !pcm || fmt != 1 || bits != 16 || channels != 1 ||
+        rate != en->rate || pcm_len == 0) {
+        jg_error_set(e, "assets: %s: expected 16-bit mono PCM at %u Hz "
+                        "(RIFF ok=%d fmt=%u ch=%u bits=%u rate=%u bytes=%zu)",
+                     path, en->rate, good, fmt, channels, bits, rate, pcm_len);
+        free(data);
+        free(path);
+        return false;
+    }
+    en->pcm = malloc(pcm_len);
+    if (!en->pcm) {
+        free(data);
+        jg_error_set(e, "assets: out of memory");
+        free(path);
+        return false;
+    }
+    memcpy(en->pcm, pcm, pcm_len);
+    en->pcm_len = pcm_len;
+    free(data);
+    free(path);
+    return true;
+}
+
+static bool load_sounds(const jg_json *root, jg_assets *a, jg_error *e) {
+    const jg_json *arr = jg_json_get(root, "sounds");
+    size_t n = jg_json_count(arr);
+    if (n == 0) return true;
+    a->sounds = calloc(n, sizeof *a->sounds);
+    if (!a->sounds) { jg_error_set(e, "assets: out of memory"); return false; }
+    for (size_t i = 0; i < n; i++) {
+        const jg_json *s = jg_json_at(arr, i);
+        sound_entry *en = &a->sounds[a->sound_count];
+        long res = jg_json_int(jg_json_get(s, "res"), -1);
+        const char *file = jg_json_str(jg_json_get(s, "file"), NULL);
+        if (res < 0 || res > 65535 || !file || !*file) {
+            jg_error_set(e, "assets: sound entry %zu is missing res/file", i);
+            return false;
+        }
+        en->res = (uint16_t)res;
+        en->flags = (uint16_t)jg_json_int(jg_json_get(s, "flags"), 0);
+        en->priority = (int16_t)jg_json_int(jg_json_get(s, "priority"), 0);
+        en->rate = (uint32_t)jg_json_int(jg_json_get(s, "rate"), 22050);
+        en->bits = (uint16_t)jg_json_int(jg_json_get(s, "bits"), 16);
+        en->channels = (uint16_t)jg_json_int(jg_json_get(s, "channels"), 1);
+        en->file = dupstr(file);
+        if (!en->file) { jg_error_set(e, "assets: out of memory"); return false; }
+        if (!parse_uid(jg_json_str(jg_json_get(s, "uid"), NULL), &en->uid))
+            en->uid = 0;
+        a->sound_count++;
+    }
+    qsort(a->sounds, a->sound_count, sizeof *a->sounds, cmp_sound);
+    for (size_t i = 1; i < a->sound_count; i++)
+        if (a->sounds[i].res == a->sounds[i - 1].res) {
+            jg_error_set(e, "assets: sound resource %u appears twice",
+                         a->sounds[i].res);
+            return false;
+        }
+    return true;
+}
+
 jg_assets *jg_assets_open(const char *dir, jg_error *e) {
     if (!jg_png_supported()) {
         jg_error_set(e, "assets: this build has no zlib, so PNG sprites cannot "
@@ -165,7 +312,8 @@ jg_assets *jg_assets_open(const char *dir, jg_error *e) {
         jg_error_set(e, "assets: out of memory");
         return NULL;
     }
-    bool ok = load_palette(root, a, e) && load_sprites(root, a, e);
+    bool ok = load_palette(root, a, e) && load_sprites(root, a, e) &&
+              load_sounds(root, a, e);
     jg_json_free(root);
     if (!ok) { jg_assets_close(a); return NULL; }
     return a;
@@ -291,6 +439,54 @@ jg_status jg_assets_sprite_decode(const jg_assets *a, size_t res,
     }
     jg_png_free(&png);
     if (h) fill_header(en, h);
+    return JG_OK;
+}
+
+/* Binary search over the sound table (sorted in open, like the sprites). */
+static sound_entry *find_sound(const jg_assets *a, size_t res) {
+    if (!a || a->sound_count == 0) return NULL;
+    size_t lo = 0, hi = a->sound_count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (a->sounds[mid].res == res) return &a->sounds[mid];
+        if (a->sounds[mid].res < res) lo = mid + 1;
+        else hi = mid;
+    }
+    return NULL;
+}
+
+bool jg_assets_has_sound(const jg_assets *a, size_t res) {
+    return find_sound(a, res) != NULL;
+}
+
+jg_status jg_assets_sound(jg_assets *a, size_t res, jg_audio_src *src,
+                          jg_audio_hdr *h, jg_error *e) {
+    if (!a || !src) { jg_error_set(e, "assets: no asset set"); return JG_ERR; }
+    sound_entry *en = find_sound(a, res);
+    if (!en) { jg_error_set(e, "assets: no sound for resource %zu", res); return JG_ERR; }
+    if (!load_wav(a, en, e)) return JG_ERR;
+    if (h) {
+        memset(h, 0, sizeof *h);
+        h->payload_len = (uint32_t)en->pcm_len;
+        h->flags = en->flags;
+        h->coded = 0;                 /* the WAV is already PCM */
+        h->param = en->priority;
+        h->uid = en->uid;
+        h->format = 1;
+        h->channels = 1;
+        h->rate = en->rate;
+        h->avg_bytes = en->rate * 2u;
+        h->align = 2;
+        h->bits = 16;
+    }
+    src->data = (const uint8_t *)en->pcm;
+    src->len = en->pcm_len;
+    src->bits = 16;
+    src->coded = false;
+    /* jg_audio_source's rules, from the fields the manifest carries: the high
+       flag byte is the gate override and it also forces the priority to 0. */
+    src->forced = (en->flags >> 8) != 0;
+    src->priority = src->forced ? 0 : en->priority;
     return JG_OK;
 }
 
