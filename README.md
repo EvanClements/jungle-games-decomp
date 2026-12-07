@@ -67,9 +67,29 @@ floors -- it is the only test that measures the rewrite against the original.
 
 ### Comparing the engine against the original
 
+`tools/oracle.sh` stands the reference environment up from scratch -- Windows
+3.1 installed from the shipped floppies, the game copied in, headless under
+dosbox-automation, driven over its REST API:
+
+```bash
+./tools/oracle.sh prep        # extract media, merge the install source, write the config
+./tools/oracle.sh install     # unattended Windows 3.1 setup (answer file, ~1 min)
+./tools/oracle.sh snapshot    # cache C: so later spins are a restore
+./tools/oracle.sh run         # cold boot + launch the game, wait for VESA 0x101
+./tools/oracle.sh capture     # save reference frames (PNG + raw + info/text)
+./tools/oracle.sh verify      # diff the engine against the capture
+./tools/oracle.sh doctor      # what is present, what is missing
+```
+
+Everything it creates stays in `$ORACLE_DIR` (`~/.cache/jungle-oracle`), never
+in the repo; the S3 256-colour driver is the one input it cannot fetch (the
+game refuses to start on Windows' own VGA driver) -- drop the archive in
+`ORACLE_DRIVER` once, run `driver`, and `snapshot`. Recipe and gotchas:
+`findings/oracle.md`.
+
 `jg_dump_frame` renders one scene to a raw indexed frame without SDL, and
 `tools/compare_frames.py` diffs it against a frame captured from the original
-game (capture recipe: `findings/oracle.md`):
+game:
 
 ```bash
 cmake --build build --target jg_dump_frame

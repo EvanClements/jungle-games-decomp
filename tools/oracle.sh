@@ -1,0 +1,590 @@
+#!/bin/sh
+# Reproducible reference oracle: Windows 3.1 + the S3 256-colour driver + the
+# shipped game, headless under dosbox-automation, driven over its REST API.
+#
+#   tools/oracle.sh prep        extract the floppies, merge the install source,
+#                               copy the game, write the instance config
+#   tools/oracle.sh install     unattended Windows 3.1 setup into the C: image
+#   tools/oracle.sh driver      install the S3 driver disk (needs $ORACLE_DRIVER)
+#   tools/oracle.sh snapshot    archive C: so a later spin is a restore
+#   tools/oracle.sh run         boot Windows and the game, wait for the menu
+#   tools/oracle.sh capture     save reference frames (+ raw, info, text)
+#   tools/oracle.sh verify      check VESA 0x101 and diff the engine against it
+#   tools/oracle.sh all         prep, restore-or-install, driver, run, capture,
+#                               verify
+#   tools/oracle.sh doctor      report what is present and what is missing
+#
+# Everything it creates lives outside the repository ($ORACLE_DIR), because
+# Windows 3.1 and the game data are copyrighted: the repo keeps the recipe,
+# this script and the measured numbers, never the bytes. The engine only ever
+# reads originals the user supplies.
+#
+# Environment:
+#   JUNGLE_DATA    directory holding the shipped .BIN/.DLL/.EXE (default: the
+#                  parent of the repo, i.e. ~/Games/Jungle for this checkout)
+#   ORACLE_DIR     state directory (default: ~/.cache/jungle-oracle)
+#   ORACLE_ZIP     Windows 3.1 media zip (default: $JUNGLE_DATA/Windows 3.1.zip)
+#   ORACLE_DRIVER  S3 Trio64V+ Win 3.1 driver: a directory or a zip
+#   ORACLE_PORT    REST port (default 8387; the MCP bridge owns 8386)
+#   DOSBOX_BIN     engine binary (default: the dosbox-automation install)
+#
+# The driver is the one item this script cannot fetch: the S3 "DOSBOX-Win 3xx
+# s3drivers" archive is third-party content. Drop it in ORACLE_DRIVER once (or
+# install it by hand inside Windows) and `snapshot` after; every later spin is
+# a restore and needs nothing external.
+#
+# Requires: curl, python3, mtools (mcopy) for the floppy images, tar+gzip.
+
+set -eu
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+: "${JUNGLE_DATA:=$(cd "$REPO/.." && pwd)}"
+: "${ORACLE_DIR:=$HOME/.cache/jungle-oracle}"
+: "${ORACLE_ZIP:=$JUNGLE_DATA/Windows 3.1.zip}"
+: "${ORACLE_PORT:=8387}"
+: "${DOSBOX_BIN:=$HOME/.local/opt/dosbox-automation/bin/dosbox}"
+
+C=$ORACLE_DIR/c            # the emulated C: drive (one directory)
+SRC=$ORACLE_DIR/w31src     # merged Windows 3.1 install source (C:\W31)
+FLOP=$ORACLE_DIR/floppies  # the six Win 3.1 disks, extracted
+REFS=$ORACLE_DIR/refs      # captured reference frames
+CONF=$ORACLE_DIR/oracle.conf
+TOKEN_FILE=$ORACLE_DIR/api_token
+PIDFILE=$ORACLE_DIR/dosbox.pid
+LOGFILE=$ORACLE_DIR/dosbox.log
+SNAP=$ORACLE_DIR/c-drive.tar.gz
+API="http://127.0.0.1:$ORACLE_PORT/api/v1"
+
+say()  { printf '%s\n' "$*"; }
+step() { printf '\n== %s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "missing dependency: $1"; }
+
+# api METHOD PATH [JSON]. stdin is closed for curl: callers loop over a pipe of
+# commands and curl must not swallow the next line (send() would type nothing).
+api() {   # api METHOD PATH [JSON]
+    _m=$1; _p=$2
+    if [ $# -ge 3 ]; then
+        curl -sS -m 20 -X "$_m" -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+             -H 'X-Client: oracle' -H 'Content-Type: application/json' \
+             --data "$3" "$API/$_p" </dev/null
+    else
+        curl -sS -m 20 -X "$_m" -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+             -H 'X-Client: oracle' "$API/$_p" </dev/null
+    fi
+}
+
+json_str() { python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))' <<EOF
+$1
+EOF
+}
+
+api_up() { curl -sS -m 2 -o /dev/null -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null || echo x)" "$API/status" 2>/dev/null; }
+
+wait_api() {   # wait_api SECONDS
+    _n=0
+    while [ "$_n" -lt "$1" ]; do
+        if api_up; then return 0; fi
+        sleep 1; _n=$((_n + 1))
+    done
+    return 1
+}
+
+screen() { api GET video/text | python3 -c 'import json,sys;print(json.load(sys.stdin)["text"])'; }
+
+# type_text TEXT: literal characters (no escape processing). The engine also
+# refuses input while a sequence replay drains, so retry until it takes it.
+type_text() {
+    _body=$(python3 -c 'import json,sys;print(json.dumps({"text":sys.argv[1]}))' "$1")
+    _n=0
+    while [ "$_n" -lt 40 ]; do
+        _r=$(api POST input/type "$_body" 2>/dev/null || true)
+        case "$_r" in
+            *'"chars"'*) return 0 ;;
+        esac
+        sleep 0.25 2>/dev/null || sleep 1
+        _n=$((_n + 1))
+    done
+    warn "keystrokes never accepted: $1"
+    return 1
+}
+
+# key NAME: press+release one KBD_* key. The engine admits one replay at a
+# time and answers 409 while the previous one drains, so retry.
+key() {
+    _n=0
+    while [ "$_n" -lt 40 ]; do
+        _r=$(api POST input/sequence \
+             "{\"events\":[{\"type\":\"key\",\"key\":\"$1\",\"pressed\":true,\"delay_ms\":30},{\"type\":\"key\",\"key\":\"$1\",\"pressed\":false,\"delay_ms\":30}]}" 2>/dev/null || true)
+        case "$_r" in
+            *'"status": "ok"'*) return 0 ;;
+        esac
+        sleep 0.25 2>/dev/null || sleep 1
+        _n=$((_n + 1))
+    done
+    warn "key $1 never accepted (replay busy?)"
+    return 1
+}
+
+# send TEXT: type the printable part and press Enter for each \r it contains,
+# so a command reads the way it looks ("c:\r" is "c:" then Enter). Other
+# backslashes are left alone, which matters for DOS paths ("cd \\w31").
+# send TEXT: interpret each \r as "press Enter" and type the text between
+# them, so a command reads the way it looks ("c:\r" is "c:" then Enter).
+# Other backslashes are left alone, which matters for DOS paths ("cd \\w31").
+# python emits one action per line ("t<TAB>text" or "k" for Enter) so the loop
+# never has to guess where a segment ends.
+send() {
+    python3 -c '
+import sys
+t = sys.argv[1].replace("\\r", "\n")
+segs = t.split("\n")
+for i, seg in enumerate(segs):
+    if seg:
+        print("t\t" + seg)
+    if i < len(segs) - 1:
+        print("k")
+' "$1" | while IFS="$(printf '\t')" read -r _op _arg; do
+        case "$_op" in
+            t) type_text "$_arg" ;;
+            k) key KBD_enter ;;
+        esac
+    done
+}
+
+wait_screen() {   # wait_screen SECONDS REGEX  -> prints the matching screen
+    _n=0
+    while [ "$_n" -lt "$1" ]; do
+        _s=$(screen 2>/dev/null || true)
+        if printf '%s' "$_s" | grep -qiE "$2"; then
+            printf '%s\n' "$_s"; return 0
+        fi
+        sleep 2; _n=$((_n + 2))
+    done
+    return 1
+}
+
+# --- prep ----------------------------------------------------------------
+
+prep() {
+    need python3; need curl; need mcopy; need unzip; need tar
+    mkdir -p "$ORACLE_DIR" "$C" "$REFS"
+
+    if [ ! -x "$DOSBOX_BIN" ]; then
+        die "DOSBox binary not found at $DOSBOX_BIN (set DOSBOX_BIN). See findings/oracle.md for the dosbox-automation install."
+    fi
+
+    step "Windows 3.1 media"
+    if [ ! -f "$FLOP/Disk01.img" ]; then
+        [ -f "$ORACLE_ZIP" ] || die "Windows 3.1 media zip not found at $ORACLE_ZIP (set ORACLE_ZIP)."
+        rm -rf "$ORACLE_DIR/_x"; mkdir -p "$ORACLE_DIR/_x"
+        unzip -q -o "$ORACLE_ZIP" -d "$ORACLE_DIR/_x"
+        mkdir -p "$FLOP"
+        _d=$(dirname "$(find "$ORACLE_DIR/_x" -name 'Disk01.img' | head -1)")
+        [ -n "$_d" ] || die "no Disk01.img inside $ORACLE_ZIP"
+        cp "$_d"/*.img "$FLOP"/
+        rm -rf "$ORACLE_DIR/_x"
+        say "extracted media to $FLOP"
+    else
+        say "media already extracted in $FLOP"
+    fi
+
+    step "merged install source (C:\\W31)"
+    if [ ! -f "$SRC/SETUP.EXE" ]; then
+        rm -rf "$SRC"; mkdir -p "$SRC"
+        for i in 01 02 03 04 05 06; do
+            [ -f "$FLOP/Disk$i.img" ] || die "missing $FLOP/Disk$i.img"
+            mcopy -s -m -o -i "$FLOP/Disk$i.img" "::*" "$SRC"/ 2>/dev/null
+        done
+        say "merged 6 disks into $SRC ($(du -sh "$SRC" | cut -f1))"
+    else
+        say "install source already merged in $SRC"
+    fi
+    # C:\W31 is the /S: source Windows Setup copies from.
+    rm -rf "$C/W31"; cp -a "$SRC" "$C/W31"
+
+    step "game files (from JUNGLE_DATA)"
+    [ -d "$JUNGLE_DATA" ] || die "JUNGLE_DATA ($JUNGLE_DATA) is not a directory"
+    [ -f "$JUNGLE_DATA/JUNGLE.EXE" ] || die "$JUNGLE_DATA/JUNGLE.EXE not found"
+    mkdir -p "$C/JUNGLE"
+    cp "$JUNGLE_DATA/JUNGLE.EXE" "$JUNGLE_DATA"/*.DLL "$JUNGLE_DATA"/*.BIN "$C/JUNGLE"/
+    say "copied $(ls "$C/JUNGLE" | wc -l) game files into $C/JUNGLE"
+
+    step "answer file"
+    # SETUP.SHH is the shipped automated-setup profile; turn off the review
+    # screen and drop the network client so Setup runs end to end.
+    sed -e 's/^showsysinfo *= *yes/showsysinfo=no/' \
+        -e 's/^network *=.*/network=/' \
+        "$SRC/SETUP.SHH" > "$C/W31/SETUPJ.SHH"
+
+    step "instance config"
+    [ -f "$TOKEN_FILE" ] || (head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$TOKEN_FILE"; chmod 600 "$TOKEN_FILE")
+    cat > "$CONF" <<EOF
+# Generated by tools/oracle.sh -- edit the script, not this file.
+[dosbox]
+machine = svga_s3
+memsize = 16
+[webserver]
+webserver_enabled = true
+webserver_port = $ORACLE_PORT
+webserver_token_file = false
+[cpu]
+core = auto
+cycles = auto
+[autoexec]
+mount C "$C"
+SET PATH=C:\\WINDOWS;C:\\DOS
+C:
+EOF
+    if [ -n "${ORACLE_DRIVER:-}" ]; then
+        if [ -d "$ORACLE_DRIVER" ]; then
+            mkdir -p "$C/S3DRV"; cp -a "$ORACLE_DRIVER"/. "$C/S3DRV"/
+        elif [ -f "$ORACLE_DRIVER" ]; then
+            mkdir -p "$C/S3DRV"; unzip -q -o "$ORACLE_DRIVER" -d "$C/S3DRV"
+        else
+            warn "ORACLE_DRIVER set but neither a directory nor a zip: $ORACLE_DRIVER"
+        fi
+    fi
+    say "wrote $CONF"
+}
+
+# --- instance ------------------------------------------------------------
+
+running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+
+# Every instance started from *our* config, whether or not the pidfile is
+# current (a stale pidfile used to leave an old instance holding the port).
+our_pids() { pgrep -f "^$DOSBOX_BIN --conf $CONF" 2>/dev/null || true; }
+
+start() {
+    [ -f "$CONF" ] || die "no config yet: run 'tools/oracle.sh prep'"
+    if running; then say "already running (pid $(cat "$PIDFILE"))"; return 0; fi
+    if _p=$(our_pids) && [ -n "$_p" ]; then
+        # An instance from this config is up but the pidfile points elsewhere:
+        # adopt it rather than starting a second one that cannot bind the port.
+        _first=$(printf '%s\n' "$_p" | head -1)
+        if api_up; then
+            echo "$_first" > "$PIDFILE"
+            say "adopted running instance (pid $_first, $API)"
+            return 0
+        fi
+    fi
+    export DOSBOX_API_TOKEN=$(cat "$TOKEN_FILE")
+    # Dummy video driver: the frame the API serves is the adapter's own, so
+    # nothing is lost by not opening a window.
+    SDL_VIDEODRIVER=dummy "$DOSBOX_BIN" --conf "$CONF" --noprimaryconf --nolocalconf \
+        >>"$LOGFILE" 2>&1 &
+    echo $! > "$PIDFILE"
+    if ! wait_api 20; then
+        warn "instance did not answer on port $ORACLE_PORT; tail of $LOGFILE:"
+        tail -20 "$LOGFILE" >&2 || true
+        return 1
+    fi
+    say "instance up (pid $(cat "$PIDFILE"), $API)"
+}
+
+stop() {
+    api POST dosbox/shutdown '{}' >/dev/null 2>&1 || true
+    _n=0
+    while [ -n "$(our_pids)" ] && [ "$_n" -lt 10 ]; do sleep 1; _n=$((_n + 1)); done
+    for _p in $(our_pids); do kill "$_p" 2>/dev/null || true; done
+    sleep 1
+    for _p in $(our_pids); do kill -9 "$_p" 2>/dev/null || true; done
+    rm -f "$PIDFILE"
+    if [ -n "$(our_pids)" ]; then warn "instances still alive"; return 1; fi
+    say "stopped"
+}
+
+# --- install -------------------------------------------------------------
+
+# The Windows 3.1 batch setup is text-mode and asks a handful of questions even
+# with an answer file. This drives it: each rule is (screen regex, keys). The
+# keys are sent as a line unless the rule starts with '!' (sent raw).
+LOCK=$ORACLE_DIR/lock
+
+# Two drivers typing into one guest is chaos, so install/driver/all take a
+# lock. A stale one (a killed run) is reported, not silently stolen.
+take_lock() {
+    if ! mkdir "$LOCK" 2>/dev/null; then
+        if [ "$(cat "$LOCK/pid" 2>/dev/null || echo)" = "$$" ]; then
+            return 0                      # re-entrant (all -> install)
+        fi
+        if [ ! -f "$LOCK/pid" ] || ! kill -0 "$(cat "$LOCK/pid" 2>/dev/null || echo 0)" 2>/dev/null; then
+            warn "removing a stale lock ($(cat "$LOCK/pid" 2>/dev/null || echo 'no pid'))"
+            rm -rf "$LOCK"
+        else
+            die "another oracle.sh run holds $LOCK (pid $(cat "$LOCK/pid" 2>/dev/null || echo '?')); remove it if that is wrong"
+        fi
+    fi
+    echo $$ > "$LOCK/pid"
+    trap 'rm -rf "$LOCK"' EXIT INT TERM
+}
+
+install() {
+    take_lock
+    start
+    step "Windows 3.1 setup"
+    if [ -f "$C/WINDOWS/WIN.COM" ]; then
+        say "C:\\WINDOWS already installed; nothing to do (use 'driver' next)"
+        return 0
+    fi
+    send "c:\r"; sleep 1
+    send "\r"
+    send "cd \\w31\r"; sleep 1
+    send "setup /H:SETUPJ.SHH /S:C:\\W31\r"
+
+    _n=0
+    while [ "$_n" -lt ${ORACLE_INSTALL_TIMEOUT:-1800} ]; do
+        _s=$(screen 2>/dev/null || true)
+        # Setup's prompts, in the order the text-mode installer asks them.
+        case "$_s" in
+            *"Continue"*|*"ENTER to continue"*|*"Press ENTER"*|*"press ENTER"*)
+                send "\r" ;;
+            *"Insert"*"disk"*|*"insert"*"disk"*)
+                send "\r" ;;
+            *"Do you want to"*)
+                send "n\r" ;;
+        esac
+        if [ -f "$C/WINDOWS/WIN.COM" ]; then
+            _g=$(api GET video/frame/info 2>/dev/null | python3 -c 'import json,sys
+try: print(json.load(sys.stdin)["video_mode"]["is_graphics_mode"])
+except Exception: print("False")' 2>/dev/null || true)
+            if [ "$_g" = "True" ]; then
+                say "setup finished (WIN.COM present, Windows is in graphics mode)"
+                firstrun
+                return 0
+            fi
+        fi
+        sleep 3; _n=$((_n + 3))
+        [ $((_n % 30)) -eq 0 ] && say "  ... installing (${_n}s)"
+    done
+    warn "setup did not finish within ${ORACLE_INSTALL_TIMEOUT:-1800}s"
+    return 1
+}
+
+# Windows 3.1's first boot asks about the tutorial; the dialog is modal and
+# would swallow the game launch. Escape closes it on the installs seen here;
+# the snapshot taken afterwards keeps later spins clean.
+firstrun() {
+    step "dismissing the first-boot tutorial prompt"
+    key KBD_esc || true
+    sleep 2
+    key KBD_esc || true
+    sleep 2
+}
+
+# reset: drop the installed Windows (keeping the media and the game) so
+# 'install' can run from scratch.
+reset() {
+    stop
+    step "reset"
+    rm -rf "$C/WINDOWS" "$C/DOS" "$C/AUTOEXEC.BAT" "$C/CONFIG.SYS" 2>/dev/null || true
+    rm -rf "$C/W31"; cp -a "$SRC" "$C/W31"
+    [ -f "$C/W31/SETUPJ.SHH" ] || sed -e 's/^showsysinfo *= *yes/showsysinfo=no/' \
+        -e 's/^network *=.*/network=/' "$SRC/SETUP.SHH" > "$C/W31/SETUPJ.SHH"
+    say "C: reset to the install source (game files kept)"
+}
+
+# The S3 driver: Windows Setup (from Program Manager) with an OEM disk. The
+# keystrokes are only reached when ORACLE_DRIVER was supplied at prep time;
+# doing it by hand once and snapshotting is equally valid.
+driver() {
+    take_lock
+    start
+    step "S3 256-colour driver"
+    if [ ! -d "$C/S3DRV" ] || [ -z "$(ls -A "$C/S3DRV" 2>/dev/null)" ]; then
+        warn "no driver disk staged: set ORACLE_DRIVER (directory or zip) and re-run 'prep'"
+        warn "the archive is the third-party 'DOSBOX-Win 3xx s3drivers' set; it is"
+        warn "deliberately not fetched by this script. Installing it by hand inside"
+        warn "Windows and then running 'snapshot' is equivalent."
+        return 1
+    fi
+    if grep -qi "s3" "$C/WINDOWS/SYSTEM.INI" 2>/dev/null; then
+        say "display driver already references S3; nothing to do"
+        return 0
+    fi
+    send "win\r"
+    wait_screen 90 "program manager" >/dev/null || warn "Program Manager not seen"
+    send "\r"
+    # File > Run in Program Manager, then Windows Setup's own driver path.
+    send "\r"
+    sleep 2
+    send "setup\r"
+    wait_screen 60 "windows setup" >/dev/null || true
+    send "\r"                                   # Continue
+    wait_screen 30 "display" >/dev/null || true
+    send "\r"                                   # Display:
+    wait_screen 30 "other" >/dev/null || true
+    send "o"                                    # Other (requires a disk)
+    send "\r"
+    send "c:\\s3drv\r"
+    wait_screen 30 "s3" >/dev/null || true
+    send "\r"
+    wait_screen 60 "ok|restart" >/dev/null || true
+    send "\r"
+    warn "driver steps are best-effort; verify with ../oracle.sh status and snapshot when the menu renders in 256 colours"
+}
+
+# --- persistence ---------------------------------------------------------
+
+snapshot() {
+    [ -d "$C/WINDOWS" ] || die "no installed C: to snapshot (run 'install' first)"
+    step "snapshot"
+    tar -C "$ORACLE_DIR" -czf "$SNAP" c
+    say "wrote $SNAP ($(du -h "$SNAP" | cut -f1))"
+}
+
+restore() {
+    [ -f "$SNAP" ] || return 1
+    step "restore"
+    rm -rf "$C"; tar -C "$ORACLE_DIR" -xzf "$SNAP"
+    say "restored C: from $SNAP"
+}
+
+# --- run / capture / verify ---------------------------------------------
+
+boot_game() {
+    # Always from a cold boot: `run` must not type into a live Program Manager
+    # (that goes to whatever window has focus), and a warm restart is exactly
+    # what leaves the adapter in SVGA 800x600x16.
+    step "cold boot"
+    stop >/dev/null 2>&1 || true
+    start
+    step "booting the game"
+    send "win c:\\jungle\\jungle.exe\r"
+    # VESA 0x101 = 640x480x256 is the mode the game requires; a warm restart
+    # can leave the adapter in SVGA 800x600x16, where the game refuses.
+    _n=0
+    while [ "$_n" -lt ${ORACLE_BOOT_TIMEOUT:-240} ]; do
+        _info=$(api GET video/frame/info 2>/dev/null || true)
+        _mode=$(printf '%s' "$_info" | python3 -c 'import json,sys
+try: d=json.load(sys.stdin); print(d.get("video_mode",{}).get("bios_mode_number",""))
+except Exception: print("")' 2>/dev/null || true)
+        if [ "$_mode" = "257" ]; then
+            say "VESA 0x101 (640x480x256) up after ${_n}s"
+            return 0
+        fi
+        sleep 3; _n=$((_n + 3))
+    done
+    warn "adapter never reached VESA 0x101; see findings/oracle_timebase.md"
+    if ! grep -qi "s3" "$C/WINDOWS/SYSTEM.INI" 2>/dev/null; then
+        warn "SYSTEM.INI has no S3 display driver: Windows is running its VGA"
+        warn "(640x480x16) driver, so the game stops at 'requires 256 colors'."
+        warn "Set ORACLE_DRIVER, run 'tools/oracle.sh driver', and snapshot."
+    fi
+    return 1
+}
+
+capture() {   # capture [count] [interval_ms]
+    _count=${1:-1}; _ms=${2:-300}
+    start
+    mkdir -p "$REFS"
+    step "capture"
+    _i=0
+    while [ "$_i" -lt "$_count" ]; do
+        _name="JUNGMAIN_menu"
+        [ "$_count" -gt 1 ] && _name=$(printf 'JUNGMAIN_menu_%03d' "$_i")
+        curl -sS -m 20 -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+             -H 'X-Client: oracle' -H 'Accept: image/png' \
+             "$API/video/frame" -o "$REFS/$_name.png"
+        curl -sS -m 20 -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+             -H 'X-Client: oracle' -H 'Accept: application/octet-stream' \
+             "$API/video/frame" -o "$REFS/$_name.raw.bin"
+        api GET video/frame/info > "$REFS/$_name.info.json"
+        api GET video/text > "$REFS/$_name.text.json"
+        say "  $REFS/$_name.png"
+        _i=$((_i + 1))
+        [ "$_i" -lt "$_count" ] && sleep "$(python3 -c "print(${_ms}/1000)")"
+    done
+    say "reference frames are copyrighted: they stay in $REFS"
+}
+
+verify() {
+    step "verify"
+    _info=$(api GET video/frame/info 2>/dev/null || true)
+    _mode=$(printf '%s' "$_info" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("video_mode",{}).get("bios_mode_number",""))
+except Exception: print("")' 2>/dev/null || true)
+    if [ "$_mode" != "257" ]; then
+        warn "adapter is not in VESA 0x101 (640x480x256): bios_mode ${_mode:-unknown}"
+        warn "restart the instance and boot again before trusting any number"
+        return 1
+    fi
+    _ref=$(ls -t "$REFS"/JUNGMAIN_menu*.png 2>/dev/null | head -1)
+    [ -n "$_ref" ] || die "no reference frame: run 'tools/oracle.sh capture' first"
+    [ -f "$REPO/build/jg_dump_frame" ] || die "build the engine first (build/jg_dump_frame missing)"
+    say "reference: $_ref"
+    python3 "$REPO/tools/compare_frames.py" \
+        --container "$JUNGLE_DATA/JUNGMAIN.BIN" \
+        --reference "$_ref" \
+        --json "$REFS/compare.json"
+}
+
+doctor() {
+    step "environment"
+    _yes() { printf '  [x] %s\n' "$*"; }
+    _no()  { printf '  [ ] %s\n' "$*"; }
+    [ -x "$DOSBOX_BIN" ] && _yes "engine: $DOSBOX_BIN" || _no "engine missing: $DOSBOX_BIN"
+    for t in curl python3 mcopy unzip tar; do
+        command -v "$t" >/dev/null 2>&1 && _yes "$t" || _no "$t"
+    done
+    [ -f "$ORACLE_ZIP" ] && _yes "Win 3.1 media: $ORACLE_ZIP" || _no "Win 3.1 media: set ORACLE_ZIP"
+    [ -f "$SRC/SETUP.EXE" ] && _yes "merged install source" || _no "not prepared (run prep)"
+    [ -f "$C/WINDOWS/WIN.COM" ] && _yes "Windows installed in C:" || _no "Windows not installed (run install)"
+    if grep -qi "s3" "$C/WINDOWS/SYSTEM.INI" 2>/dev/null; then
+        _yes "S3 display driver referenced by SYSTEM.INI"
+    else
+        _no "S3 driver not installed (set ORACLE_DRIVER, run driver, or install by hand)"
+    fi
+    [ -f "$SNAP" ] && _yes "snapshot: $SNAP" || _no "no snapshot (run snapshot after a good install)"
+    [ -d "$C/JUNGLE" ] && _yes "game files in C:\\JUNGLE" || _no "game files missing (run prep)"
+    if running; then
+        _yes "instance running (pid $(cat "$PIDFILE"))"
+        _mode=$(api GET video/frame/info 2>/dev/null | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("video_mode",{}).get("bios_mode_number",""))
+except Exception: print("")' 2>/dev/null || true)
+        [ "$_mode" = "257" ] && _yes "VESA 0x101 (640x480x256)" || _no "video mode ${_mode:-?} (0x101 wanted)"
+    else
+        _no "instance not running (run start)"
+    fi
+    ls "$REFS"/*.png >/dev/null 2>&1 && _yes "reference frames in $REFS" || _no "no reference frames (run capture)"
+}
+
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
+
+cmd=${1:-usage}; shift 2>/dev/null || true
+case "$cmd" in
+    prep)     prep ;;
+    start)    start ;;
+    stop)     stop ;;
+    status)   doctor ;;
+    doctor)   doctor ;;
+    text)     screen ;;
+    type)     type_text "$*" ;;                  # literal, no Enter
+    key)      key "$1" ;;                        # one KBD_* press+release
+    send)     send "$*" ;;                       # \r = Enter
+    install)  install ;;
+    reset)    reset ;;
+    firstrun) start; firstrun ;;
+    driver)   driver ;;
+    snapshot) snapshot ;;
+    restore)  restore || die "no snapshot to restore" ;;
+    run)      boot_game ;;
+    capture)  capture "$@" ;;
+    verify)   verify ;;
+    reboot)
+        # Cold-boot the guest: the warm path is what loses 256-colour mode.
+        stop; start; boot_game ;;
+    all)
+        take_lock
+        prep
+        restore || install
+        [ -n "${ORACLE_DRIVER:-}" ] && driver || true
+        boot_game
+        capture "${1:-1}" "${2:-300}"
+        verify
+        snapshot ;;
+    usage|-h|--help|"") usage ;;
+    *) die "unknown command '$cmd' (see tools/oracle.sh usage)" ;;
+esac

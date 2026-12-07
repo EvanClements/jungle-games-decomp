@@ -759,9 +759,14 @@ must not be built on.
       lands in the big region). Divergences: drag tail and the payload+0x11
       path unmodelled; tables capped (32 regions / 128 handles).
 - [ ] [B5] **Live-oracle blocker:** a warm Windows restart falls back to SVGA
-      800x600x16 and the game refuses to start. Confirm `screen_info` reports
-      VESA 0x101 (640x480x256) before launching; if not, restart the emulator
-      instance (see the note in `findings/oracle_timebase.md`).
+      800x600x16 and the game refuses to start. `tools/oracle.sh run` now cold
+      boots and polls `bios_mode_number == 257` for exactly this, and
+      `oracle.sh verify` refuses to print numbers otherwise. **The instance
+      itself is still missing the S3 256-colour driver** (2026-12-07): Windows
+      installs and boots from `tools/oracle.sh`, the game launches, and it
+      stops on "This program requires 256 colors or more to run." Restore that
+      by supplying `ORACLE_DRIVER` (the third-party S3 driver archive) or by
+      installing it by hand once, then `oracle.sh snapshot`.
 
 ### P4 — Side-by-side verification harness (STARTED 2026-12-03)
 - [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1
@@ -878,6 +883,16 @@ must not be built on.
       what showed the menu residual is absent sprites (6,892 px Pumbaa, 5,844
       px waterfall, 1,644 px frog), not animation phase -- see
       `findings/script_frames.md` §4.
+- [x] **The oracle environment is reproducible (2026-12-07).** `tools/oracle.sh`
+      extracts the media, merges the six Win 3.1 disks, runs the unattended
+      setup with an answer file (`network=` must be cleared or a LAN Manager
+      dialog blocks the first boot), copies the game in, snapshots `C:` (53 MB)
+      so a re-spin is a restore, and drives the instance over the REST API:
+      `run` cold boots and waits for VESA 0x101, `capture` saves PNG + raw +
+      info/text reference frames, `verify` diffs the engine against them,
+      `doctor` prints the checklist. Measured here: install ~60 s, and with no
+      S3 driver the game reproduces the "requires 256 colors" refusal. Recipe
+      and API gotchas: `findings/oracle.md`; README shows the commands.
 - [ ] [L6] Keep the documented-divergence list current (mesh with `findings/`), so
       drift stays visible now that the comparison is index-for-index.
 

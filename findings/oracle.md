@@ -65,6 +65,42 @@ C:
   game runs (the DOS shell context stays resident) — do not read it as "the
   game exited".
 
+## Reproducing it: `tools/oracle.sh` (2026-12-07)
+
+The recipe above was a hand-driven session; `tools/oracle.sh` makes it
+repeatable. It keeps every citation-free artefact outside the repo
+(`$ORACLE_DIR`, default `~/.cache/jungle-oracle`) and drives the instance over
+the REST API the same way `dosbox-mcp` does, so the MCP bridge is not needed
+(the two can coexist: the bridge owns port 8386, the script uses 8387).
+
+| step | what it does | gotcha it encodes |
+|---|---|---|
+| `prep` | unzips the media, merges the six Win 3.1 disks with `mcopy`, copies the game, writes `oracle.conf` + token | the merged directory must be on the DOS side as `C:\W31` for `/S:C:\W31`; the `[autoexec]` needs `SET PATH=C:\WINDOWS` or `win` is "illegal command" |
+| `install` | `setup /H:SETUPJ.SHH /S:C:\W31` with an answer file, then polls the screen | `SETUP.SHH` writes `network = lanman/...` **with spaces**, so clearing it needs `s/^network *=.*/network=/`; a LAN Manager dialog otherwise blocks the first boot. Windows 3.1's own "Run Tutorial" prompt is modal and is dismissed with Escape |
+| `driver` | best-effort S3 driver install from an OEM disk | the driver archive is third-party and deliberately not fetched; installing by hand once + `snapshot` is equivalent |
+| `snapshot` / `restore` | tar/untar `C:` (53 MB gzip) | the slow part (install) is cached; a re-spin is a restore |
+| `run` | **cold** boots, then `win c:\jungle\jungle.exe`, waits for `bios_mode_number == 257` | typing `win` into a live Program Manager opens whatever the keystrokes match; a warm restart is also what loses 256-colour mode |
+| `capture` | `/video/frame` with `Accept: image/png` (and `application/octet-stream` for the raw body), plus `/video/frame/info` and `/video/text` | the API's default frame body is **JPEG**; index comparisons need the PNG or raw form |
+| `verify` | refuses to print numbers unless `bios_mode_number == 257`, then runs `tools/compare_frames.py` | a 16-colour adapter invalidates every coverage/match number |
+| `doctor` | checklist of engine, media, install, driver, snapshot, game files, VESA mode | it is what `B5` asks a human to eyeball |
+
+Measured on this machine (dosbox-automation 0.85.1): `prep` 0.1 s, `install`
+about 60 s to a 640x480x16 Program Manager (VGA driver), `snapshot` 53 MB.
+With no S3 driver the game starts and stops on its own message box,
+**"This program requires 256 colors or more to run."**, which is exactly the
+state `B5` describes -- so the script also pins that gate.
+
+REST endpoints used (all under `/api/v1`, bearer token in
+`$ORACLE_DIR/api_token`): `status`, `program/state`, `video/frame`,
+`video/frame/info`, `video/text`, `input/type`, `input/sequence`,
+`dosbox/shutdown`. Two behaviours worth knowing:
+
+- `input/type` types printable characters only; Enter is a
+  `KBD_enter` press+release in `input/sequence`.
+- the engine admits **one sequence replay at a time** and answers
+  `409 Replay already in progress` while the previous one drains, so every
+  key send has to retry (a 40 x 250 ms back-off is enough here).
+
 ## The palette, proven exactly
 
 The captured frame is 640x480 8bpp VESA, delivered as BGRX32. Reconstruction
