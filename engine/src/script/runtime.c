@@ -2477,13 +2477,27 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
                object -- a312's third argument is the object (it resolves it
                through FUN_1008_669c(0xF)). `18 00 fe 13 12 8d ff 13` (res557)
                is therefore new=res1004, object=uid 0x8D12, behaviour=v13FF.
-               The engine currently keeps the OPPOSITE mapping (word1 =
-               object): with the decompiled order the menu oracle regresses by
-               2004 px at tick 0, because e0ca's state transfer and the v0022
-               phase selector (which decides whether res1000 has instantiated
-               res1004's object at all) are not modelled yet. Revisit with
-               those two; the shipped timeline path that needs the correct
-               order is res557 (res1002 -> Pumbaa). */
+               The engine deliberately keeps the OPPOSITE mapping (word1 =
+               object == `objw` above): with the decompiled order the menu
+               oracle regressed by 2004 px at tick 0, because e0ca's state
+               transfer and the v0022 phase selector are not modelled yet.
+
+               Re-verified instruction-by-instruction on 2026-12-07 (flat
+               0xf986): type_gate(0xF, rec+2); type_gate(0xF, rec+4);
+               e0ca(rec+8?/flag rec+0x0A, source rec+2, target rec+4);
+               7698(rec+2) destroys the SOURCE object; a312(flag rec+0x0B,
+               behaviour rec+6, object rec+4) binds the behaviour to the
+               TARGET. So the literal order is source@+2, target@+4 -- the
+               code above is knowingly inverted and must be flipped together
+               with (a) e0ca's state transfer and (b) the v0022 gate, not
+               before. v0022 has no writer at all in the shipped build: its
+               only intended writer is `RtLibInit` reached through
+               GetProcAddress("RtLibInit"), and no shipped DLL exports that
+               name (0 occurrences in all four), so the call is skipped and
+               the slot keeps BSS zero -- see findings/warthog_phase.md.
+               The shipped path that needs the real order is res557
+               (res1002 -> Pumbaa) and res559 `18 00 12 8d 76 90 79 90`
+               (source 0x8D12 -> target res1447). */
             if (rt->ops.res_type &&
                 rt->ops.res_type(rt->ops.ctx, neww) == 15 &&
                 rt->ops.res_type(rt->ops.ctx, objw) == 15) {

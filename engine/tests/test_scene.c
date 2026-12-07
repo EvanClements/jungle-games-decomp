@@ -51,6 +51,17 @@ static int test_jungmain(const char *dir) {
     CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
 
     jg_runtime *rt = jg_scene_runtime(s);
+    /* v0022 (uid 0x22) is the phase selector res578 switches on, and nothing
+       in the shipped build ever writes it: the only intended writer is
+       `RtLibInit` via GetProcAddress, and no shipped DLL exports that name,
+       so the call is skipped (see findings/warthog_phase.md). The slot must
+       therefore still be BSS zero after the whole menu load -- res578 takes
+       its `0` case (call res1000), which is what keeps tag 0x20 passing. */
+    CHECK(jg_runtime_var_get(rt, 0x0022) == 0);
+    /* v0024 is the animation *step* id and is script-written (res551 sets it
+       from its argument, the res536..542 setters write 583..600); the engine
+       holds 1005 here today, which is part of B2's fix list, so this test
+       deliberately pins only the no-host-writer variable. */
     /* The main script's prologue sets these; the IF at +0x0083 takes the
        true arm (v13a7 is 0 and v000c is builtin 140 -> 0, so 0 <= 53). */
     CHECK(jg_runtime_var_get(rt, 0x13A7) == 1);

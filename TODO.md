@@ -1013,7 +1013,24 @@ must not be built on.
       record per interval (2.88 s at a 16 ms tick, 2.57 s at 14 ms). Oracle
       pixels are phase-limited and unchanged within noise. See
       `findings/behaviour_records.md` §13.
-- [ ] [B2] **The warthog's anchor path (former top item).** A fresh-boot
+- [ ] [B2] **The warthog's phase — re-analysed 2026-12-07, the premise was
+      wrong.** `v0022` is **never written**: it lives at `DS:0x1562`
+      (0x151E + 2·0x22; the old 0x1540 was one-byte arithmetic), no shipped
+      script stores it (byte scan of every type-14/9 record: 0 hits), and the
+      only intended writer — `RtLibInit` via `GetProcAddress` — is absent from
+      all four shipped DLLs, so the call is skipped and the slot stays BSS
+      zero. res578 therefore always takes its `0` case (call res1000), which
+      creates res1049 **and** res1004 and makes tag 0x20's gate pass. The
+      reference's `(446,326)-(487,369)` is exactly **res579 frame 113 =
+      res693** at anchor (0,0) — no anchor path is missing; the engine is on
+      the wrong *object and bank* and consumes res599's window in one tick
+      instead of 3 × 125 ms. Full evidence, the fix list (tag-0x18 word order
+      is source@+2/target@+4 and the engine knowingly inverts it; e0ca state
+      transfer; tag 0x20 must always be on; the 10 s idle timer chain that
+      makes the reference pose exist at all; window cadence) and what the
+      floors can certify: `findings/warthog_phase.md`. Nothing in this item is
+      measurable without the live capture.
+      (The old note follows, kept for the numbers.) A fresh-boot
       capture burst (12 frames, 300 ms apart) matches the engine best at
       96.51 %, but the warthog is still the largest cluster (2,126 px) and the
       trace shows why: the engine reaches behaviour 599 (res579 frame 112, box
