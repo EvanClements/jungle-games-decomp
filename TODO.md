@@ -790,12 +790,17 @@ must not be built on.
 - [ ] [B5] **Live-oracle blocker:** a warm Windows restart falls back to SVGA
       800x600x16 and the game refuses to start. `tools/oracle.sh run` now cold
       boots and polls `bios_mode_number == 257` for exactly this, and
-      `oracle.sh verify` refuses to print numbers otherwise. **The instance
-      itself is still missing the S3 256-colour driver** (2026-12-07): Windows
-      installs and boots from `tools/oracle.sh`, the game launches, and it
-      stops on "This program requires 256 colors or more to run." Restore that
-      by supplying `ORACLE_DRIVER` (the third-party S3 driver archive) or by
-      installing it by hand once, then `oracle.sh snapshot`.
+      `oracle.sh verify` refuses to print numbers otherwise. **The driver
+      arrived and the mode gate is solved (2026-12-07).** The `S3 Trio 64V+
+      Win31 Win95 Drivers.img` OEM disk is sufficient: its Win 3.1 side
+      (`::/WIN31`) has `OEMSETUP.INF` profile `D0608` = 640x480 256 colours,
+      and `oracle.sh driver` installs it deterministically (file copy + 15
+      `SYSTEM.INI` keys, no keystrokes; the shipped VDD must stay `*vddvga`).
+      Result: **VESA 0x101 (640x480x256) up in 3 s**. New blocker: the palette
+      never loads — the frame is all zeros and frozen while the driver writes
+      port `0xBEE9`, i.e. its extended DAC/accelerator path is not emulated by
+      dosbox-automation 0.85.1. Toggle list and evidence: `findings/oracle.md`
+      section "The S3 256-colour driver".
 
 ### P4 — Side-by-side verification harness (STARTED 2026-12-03)
 - [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1

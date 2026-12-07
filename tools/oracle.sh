@@ -238,12 +238,21 @@ SET PATH=C:\\WINDOWS;C:\\DOS
 C:
 EOF
     if [ -n "${ORACLE_DRIVER:-}" ]; then
+        rm -rf "$C/S3DRV"; mkdir -p "$C/S3DRV"
         if [ -d "$ORACLE_DRIVER" ]; then
-            mkdir -p "$C/S3DRV"; cp -a "$ORACLE_DRIVER"/. "$C/S3DRV"/
+            cp -a "$ORACLE_DRIVER"/. "$C/S3DRV"/
+        elif mdir -i "$ORACLE_DRIVER" :: >/dev/null 2>&1; then
+            # A 1.44 MB OEM floppy image (the S3 "BRAVO VGA" disk layout: the
+            # Win 3.1 drivers live under ::/WIN31, Win 95 under ::/WIN95).
+            if mdir -i "$ORACLE_DRIVER" ::/WIN31 >/dev/null 2>&1; then
+                mcopy -s -m -o -i "$ORACLE_DRIVER" "::/WIN31/*" "$C/S3DRV"/ 2>/dev/null
+            else
+                mcopy -s -m -o -i "$ORACLE_DRIVER" "::/*" "$C/S3DRV"/ 2>/dev/null
+            fi
         elif [ -f "$ORACLE_DRIVER" ]; then
-            mkdir -p "$C/S3DRV"; unzip -q -o "$ORACLE_DRIVER" -d "$C/S3DRV"
+            unzip -q -o "$ORACLE_DRIVER" -d "$C/S3DRV"
         else
-            warn "ORACLE_DRIVER set but neither a directory nor a zip: $ORACLE_DRIVER"
+            warn "ORACLE_DRIVER set but not a directory, zip or floppy image: $ORACLE_DRIVER"
         fi
     fi
     say "wrote $CONF"
@@ -392,38 +401,71 @@ reset() {
 driver() {
     take_lock
     start
-    step "S3 256-colour driver"
+    step "S3 256-colour driver (OEMSETUP.INF profile D0608)"
     if [ ! -d "$C/S3DRV" ] || [ -z "$(ls -A "$C/S3DRV" 2>/dev/null)" ]; then
-        warn "no driver disk staged: set ORACLE_DRIVER (directory or zip) and re-run 'prep'"
-        warn "the archive is the third-party 'DOSBOX-Win 3xx s3drivers' set; it is"
-        warn "deliberately not fetched by this script. Installing it by hand inside"
-        warn "Windows and then running 'snapshot' is equivalent."
+        warn "no driver disk staged: set ORACLE_DRIVER (dir / zip / 1.44 MB OEM image)"
+        warn "and re-run 'prep'. The S3 'BRAVO VGA' disk used here keeps the"
+        warn "Win 3.1 side under ::/WIN31 with OEMSETUP.INF + S3TRIO.DRV."
         return 1
     fi
-    if grep -qi "s3" "$C/WINDOWS/SYSTEM.INI" 2>/dev/null; then
-        say "display driver already references S3; nothing to do"
+    if grep -qi "s3trio" "$C/WINDOWS/SYSTEM.INI" 2>/dev/null; then
+        say "SYSTEM.INI already selects s3trio.drv; nothing to do"
         return 0
     fi
-    send "win\r"
-    wait_screen 90 "program manager" >/dev/null || warn "Program Manager not seen"
-    send "\r"
-    # File > Run in Program Manager, then Windows Setup's own driver path.
-    send "\r"
-    sleep 2
-    send "setup\r"
-    wait_screen 60 "windows setup" >/dev/null || true
-    send "\r"                                   # Continue
-    wait_screen 30 "display" >/dev/null || true
-    send "\r"                                   # Display:
-    wait_screen 30 "other" >/dev/null || true
-    send "o"                                    # Other (requires a disk)
-    send "\r"
-    send "c:\\s3drv\r"
-    wait_screen 30 "s3" >/dev/null || true
-    send "\r"
-    wait_screen 60 "ok|restart" >/dev/null || true
-    send "\r"
-    warn "driver steps are best-effort; verify with ../oracle.sh status and snapshot when the menu renders in 256 colours"
+    [ -f "$C/S3DRV/S3TRIO.DRV" ] || { warn "S3TRIO.DRV missing from $C/S3DRV"; return 1; }
+    [ -f "$C/S3DRV/OEMSETUP.INF" ] || warn "OEMSETUP.INF missing; installing the known D0608 file set"
+
+    step "files"
+    for f in S3TRIO.DRV VGACOLOR.2GR VGALOGO.LGO VGALOGO.RLE VDDS3764.386 \
+             S3911GRB.3GR RFMK2V.INI 8811_SWC.INI RFMK2V.DLL RFMDCI.DRV; do
+        if [ -f "$C/S3DRV/$f" ]; then
+            cp "$C/S3DRV/$f" "$C/WINDOWS/SYSTEM/$f"
+            say "  SYSTEM/$f"
+        else
+            warn "  $f not on the disk"
+        fi
+    done
+
+    step "SYSTEM.INI"
+    cp -n "$C/WINDOWS/SYSTEM.INI" "$ORACLE_DIR/SYSTEM.INI.vga" 2>/dev/null || true
+    # OEMSETUP.INF profile D0608 ("S3 Trio64V 1.64.06 640x480 256 col"):
+    #   the [display] line  -> display.drv=s3trio.drv, 386grabber=vgacolor.2gr,
+    #                          vdd=vdds3764.386, logo=vgalogo.lgo/rle,
+    #                          font=s3911grb.3gr;
+    #   section [D0608]     -> the [DISPLAY] keys below (color-format=8 is
+    #                          256 colours, screen-size=640 is 640 px wide).
+    # Win 3.1 keeps display settings in SYSTEM.INI sections [boot],
+    # [boot.description], [386Enh] and [display].
+    ini="$C/WINDOWS/SYSTEM.INI"
+    set_ini() { python3 "$REPO/tools/ini_set.py" "$ini" "$1" "$2" "$3"; }
+    set_ini boot              386grabber     vgacolor.2gr
+    set_ini boot              display.drv    s3trio.drv
+    set_ini boot.description  display.drv    "S3 Trio64V 640x480 256"
+    set_ini 386Enh            display        '*vdds3764'
+    set_ini display           dac-type       nbt
+    set_ini display           polygon-support on
+    set_ini display           ellipse-support on
+    set_ini display           font-caching   ''
+    set_ini display           scache         on
+    set_ini display           textrmw        0
+    set_ini display           fastmmio       off   # the MMIO blit path spins
+    set_ini display           screen-size    640
+    set_ini display           color-format   8
+    set_ini display           dpi            96
+    set_ini display           virtualize-vga ''
+    say "  15 keys set from the INF"
+
+    step "verify"
+    grep -qiE "^display\.drv=s3trio\.drv" "$C/WINDOWS/SYSTEM.INI" \
+        && say "  display.drv=s3trio.drv" || warn "  display.drv not set"
+    grep -qiE "^color-format=8" "$C/WINDOWS/SYSTEM.INI" \
+        && say "  color-format=8 (256 colours)" || warn "  color-format missing"
+    say "boot the guest and check 'oracle.sh run' reaches VESA 0x101"
+    warn "known limitation: the S3 driver's extended DAC/accelerator path is"
+    warn "not emulated by dosbox-automation 0.85.1, so the screen can stay"
+    warn "black while the driver writes port 0xBEE9. Toggle [display]"
+    warn "scache/polygon-support/ellipse-support/textrmw, or use another"
+    warn "S3TRIO.DRV build. See findings/oracle.md."
 }
 
 # --- persistence ---------------------------------------------------------

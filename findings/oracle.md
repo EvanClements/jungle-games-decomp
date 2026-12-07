@@ -101,6 +101,75 @@ REST endpoints used (all under `/api/v1`, bearer token in
   `409 Replay already in progress` while the previous one drains, so every
   key send has to retry (a 40 x 250 ms back-off is enough here).
 
+## The S3 256-colour driver (2026-12-07): disk is sufficient, palette is not
+
+The missing piece was the driver disk. `S3 Trio 64V+ Win31 Win95 Drivers.img`
+(1.44 MB, volume label **BRAVO VGA**, from archive.org) has both halves in
+directories: `::/WIN31` and `::/WIN95`. The Win 3.1 side is a normal OEM disk —
+`OEMSETUP.INF` plus the driver — and the INF is self-describing:
+
+```
+[display]
+D608 = 1:s3trio.drv, "S3 Trio64V 1.64.06  640x480  256 col","100,96,96",
+       1:vgacolor.2gr, 1:vgalogo.lgo, 1:vdds3764.386, 1:s3911grb.3gr,,
+       1:vgalogo.rle, D0608
+[D0608]
+1:RFMK2V.INI, 0: ; 1:8811_swc.ini, 0: ; 1:dciman.dll, 0:system
+1:udh.dll, 0:system, ... ; 1:rfmdci.drv ... ; 1:rfmk2v.dll, 0:system
+,,system.ini, DISPLAY, "screen-size=",     "screen-size=640"
+,,system.ini, DISPLAY, "color-format=",    "color-format=8"
+,,system.ini, DISPLAY, "dac-type",         "dac-type=nbt"
+... polygon/ellipse support, scache, textrmw, fastmmio, dpi, virtualize-vga
+```
+
+That gives an install with **no keystrokes** (what `tools/oracle.sh driver`
+does): copy `S3TRIO.DRV`, `VGACOLOR.2GR`, `VGALOGO.LGO/.RLE`, `S3911GRB.3GR`,
+`VDDS3764.386`, `RFMK2V.INI`, `8811_SWC.INI`, `RFMK2V.DLL`, `RFMDCI.DRV` into
+`C:\WINDOWS\SYSTEM`, then set in `SYSTEM.INI`:
+
+| section | key | value |
+|---|---|---|
+| `[boot]` | `display.drv` | `s3trio.drv` |
+| `[boot]` | `386grabber` | `vgacolor.2gr` |
+| `[boot.description]` | `display.drv` | `S3 Trio64V 640x480 256` |
+| `[386Enh]` | `display` | **`*vddvga`** (the shipped VDD stays) |
+| `[display]` | `screen-size` / `color-format` | `640` / `8` (256 colours) |
+| `[display]` | `dac-type`, `scache`, `textrmw`, `dpi` | `nbt`, `on`, `0`, `96` |
+| `[display]` | `polygon-support`, `ellipse-support` | `on`, `on` |
+| `[display]` | `fastmmio` | `off` (see below) |
+| `[display]` | `font-caching`, `virtualize-vga` | empty |
+
+**The third-party VDD is not usable here.** `[386Enh] display=*vdds3764` makes
+WIN386 abort with *"Cannot find a device file that may be needed to run Windows
+in 386 enhanced mode … vdds3764"* even with `VDDS3764.386` in `SYSTEM` *and* in
+the Windows root (the VxDs named with `*` there are the ones embedded in
+`WIN386.EXE` — note `VDDVGA.386` is not on disk at all), and
+`[386Enh] device=vdds3764.386` stops the adapter reaching 0x101. Keeping the
+built-in VDD is what works.
+
+**Result: the mode gate is solved.** With the above, `tools/oracle.sh run`
+reports *"VESA 0x101 (640x480x256) up after 3s"*, and
+`/video/frame/info` returns `bios_mode_number 257`, `256-colour`, `VESA`,
+`640x480`, graphics mode.
+
+**Remaining blocker: the palette never loads.** The frame stays **all zeros**
+(the API expands the 8-bit buffer through the current DAC; `pixel_format
+BGRX32`), the image is byte-identical across seconds, and the engine log fills
+with `XGA: Wrote to port bee9 with 0, IO width=2` — the S3 driver's extended
+DAC/accelerator path. So the driver draws through registers that
+dosbox-automation 0.85.1 does not emulate: the game runs, the screen is black
+and frozen.
+
+Toggles to work through next (each is a `[display]` key the INF itself lists,
+so they are meant to be turned off one at a time), in this order:
+`dac-type` (`nbt` reached 0x101; **`byt` did not** — Windows missed the mode
+within 60 s, so treat it as a dead end), `scache=off`, `polygon-support=off` +
+`ellipse-support=off`, `textrmw=1`, then a different `S3TRIO.DRV` build (the
+disk has only the 1996-04 one) or an S3 emulation option in the engine
+(`dosbox-automation --printconf` to see whether it exposes S3 quirks).
+`$ORACLE_DIR/SYSTEM.INI.vga` keeps the original VGA-system INI, so
+`oracle.sh reset` (or copying that file back) reverts cleanly.
+
 ## The palette, proven exactly
 
 The captured frame is 640x480 8bpp VESA, delivered as BGRX32. Reconstruction
