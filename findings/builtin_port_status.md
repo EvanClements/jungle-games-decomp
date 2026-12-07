@@ -67,8 +67,9 @@ contents still an open decode (documented in TODO P0 and
 findings/string_builtin.md §9.4),
 116 (getchar), 117 (setchar), 118 (strcpy). Geometry: 125 (binary op, **dead**: zero call sites) -- 124 ported
 2026-12-04 (see findings/collide.md). Sprite/object wrappers: none left.
-Window/GDI/input: 27, 104, 120 (the last *used* id; S_076 is decoded but left
-a documented stub, see findings/input_path.md §6), 137.
+Window/GDI/input: 27, 104, 120 (the last *used* id; ported 2026-12-07 as an
+explicit documented no-op -- S_076 is a window scroll and the engine has no DC,
+see findings/input_path.md §6), 137 (ported 2026-12-07, real 488e body).
 See the call-site census below before picking one — 10 of these are never
 called by shipped content.
 
@@ -349,8 +350,9 @@ bundle's segment byte applying to all entries.
 
 ### TODO — window / GDI / input (low priority, mostly unused)
 
-27 (debug output), 104 (print, unused in shipped scripts), 120 (S_076
-window/dialog), 137 (input-device select).
+27 (debug output), 104 (print, unused in shipped scripts), 120 (S_076 window
+scroll, no-op by design -- engine redraws whole frames), 137 (input-device
+select, real 488e body).
 
 ## Remaining-cluster decode notes (2026-12-02)
 

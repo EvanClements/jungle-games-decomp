@@ -414,8 +414,10 @@ typedef struct { uint8_t type; uint8_t status; uint8_t base; } jg_input_device;
 jg_input_device   jg_runtime_input_device(const jg_runtime *rt, unsigned player);
 
 /* Write the device slot the original keeps at DS:0x44BA + player*0x200. The
-   engine has no device-open path (that is builtin 120's S_076 window), so the
-   platform seam and the tests set `kind`/`base` here. */
+   engine has no device-open path (the original fills the slot from the WIN.INI
+   InputMethod1/InputMethod2 profile, a path that is not ported; builtin 120 is
+   an unrelated window scroll), so the platform seam and the tests set
+   `kind`/`base` here. */
 void              jg_runtime_input_set_device(jg_runtime *rt, unsigned player,
                                               uint8_t kind, uint8_t base);
 

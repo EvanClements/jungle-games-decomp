@@ -1934,6 +1934,45 @@ static size_t script_post(buf_t *b, uint16_t target, uint16_t arg1,
     return 8;
 }
 
+/* Builtin 120 (1008:155a -> JUNGS01 S_076): a whole-window scroll. The
+   shipped sites are JUNGBUGD res0994/res1022 `120 0 8` and JUNGPINB res0607
+   `120 2 0`, all argc 2 and all statement position -- the wrapper's result is
+   the callee's unset AX, so nothing reads it. The engine models it as a
+   documented no-op: no window, no DC, and whole frames are re-composited every
+   tick, so there is no scroll to perform. The test pins that shape: the call
+   answers 0, posts nothing and arms nothing. */
+static int test_builtin_120(void) {
+    event_log l;
+    memset(&l, 0, sizeof l);
+    l.repost_at = -1;
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.call_script = event_script;
+    ops.ctx = &l;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    l.rt = rt;
+
+    /* Both shipped argument shapes, and both engines' conventions: argc 2. */
+    const int32_t bugd[2] = { 0, 8 };
+    CHECK(builtin_n(rt, 120, bugd, 2) == 0);
+    const int32_t pinb[2] = { 2, 0 };
+    CHECK(builtin_n(rt, 120, pinb, 2) == 0);
+
+    /* Being a scroll, it touches nothing the rest of the runtime owns. */
+    CHECK(l.calls == 0);                        /* no script called */
+    CHECK(jg_runtime_event_dispatch(rt) == 0);  /* no event posted */
+    CHECK(jg_runtime_timer_count(rt) == 0);     /* no timer armed */
+    CHECK(jg_runtime_object_count(rt) == 0);    /* no object created */
+
+    /* Too few arguments is a no-op like every other builtin. */
+    const int32_t one[1] = { 0 };
+    CHECK(builtin_n(rt, 120, one, 1) == 0);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 static int test_tag1e_queue(void) {
     event_log l;
     memset(&l, 0, sizeof l);
@@ -3446,6 +3485,7 @@ int main(void) {
     if (test_builtin_107()) return 1;
     if (test_builtin_137()) return 1;
     if (test_builtin_137_semantics()) return 1;
+    if (test_builtin_120()) return 1;
     if (test_tag1e_queue()) return 1;
     if (test_tag4_click()) return 1;
     if (test_builtin_strcmp()) return 1;

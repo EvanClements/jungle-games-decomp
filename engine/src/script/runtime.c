@@ -2125,7 +2125,9 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                                          sites are all `137 v13fe 1`, i.e. an
                                          attach with no device opened, so base
                                          is 0 until the platform seam sets it
-                                         (builtin 120's S_076 window). */
+                                         (the WIN.INI InputMethod1/2 profile
+                                         path the original uses is not
+                                         ported). */
         if (argc < 2) return 0;
         uint16_t player = (uint16_t)args[0];
         if (player > 1) return 0;
@@ -2164,6 +2166,36 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
             break;                                    /* 3d06 / 73fe stubs */
         }
         if (args[1] != 0) d->type = JG_INPUT_TYPE_KEYBOARD;  /* stub */
+        return 0;
+    }
+    case 120: {                       /* 1008:155a -> JUNGS01 S_076 (ordinal
+                                         77): a whole-window scroll, not a
+                                         dialog. The wrapper pushes the
+                                         module hwnd (DS:0x0E1E), then the two
+                                         script words, and returns the
+                                         callee's AX, which S_076 (`lret 6`,
+                                         JUNGS01 seg1 0x6df8 / file 0x7648)
+                                         never sets -- so the result is
+                                         undefined; all 5 shipped sites are
+                                         statement position and discard it.
+                                         The body stores the sprite object in
+                                         the module global, GETCLIENTRECTs,
+                                         derives the exposed strips from the
+                                         object's +0x862..+0x868 rect/scroll
+                                         fields, COPYRECTs, SCROLLDC x3,
+                                         VALIDATERECTs and redraws the exposed
+                                         borders through S_028. The engine has
+                                         no window or DC and composites whole
+                                         frames every tick, so a scroll has no
+                                         observable effect: modelled as a
+                                         no-op with a 0-based return rather
+                                         than guessing a message box. Sites:
+                                         JUNGBUGD res0994/res1022 `120 0 8`
+                                         (player-out presentation) and
+                                         JUNGPINB res0607 `120 2 0` (the
+                                         milestone branch), all argc 2. See
+                                         findings/input_path.md section 6. */
+        if (argc < 2) return 0;
         return 0;
     }
     case 112:                         /* A_025: audio play; not wired yet */

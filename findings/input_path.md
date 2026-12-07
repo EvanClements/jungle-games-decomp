@@ -424,6 +424,18 @@ initialised (the profile `InputMethod1/2` path) and the exact return value
 - `JUNGPINB res0607 +0x004c`: `120 2 0` (when `v0758 == 4`, immediately
   followed by a script call and ESC/space rebinding).
 
+**Implemented 2026-12-07 as an explicit no-op with a 0-based return**
+(`runtime.c` `case 120`, `test_builtin_120`). The wrapper's calling convention
+is now read off the image rather than inferred: flat `0x273a` pops the two
+script words, pushes the module hwnd `DS:0x0E1E` and then them, and returns the
+callee's AX; `S_076` ends `lret 6` (three args, far) and never assigns AX, so
+the result is undefined and all five sites discard it (census:
+`tools/builtin_usage.py --sites 120` = JUNGBUGD res0994/res1022 `120 0 8`,
+JUNGPINB res0607 `120 2 0`, argc 2 each). The engine has no window or DC and
+composites whole frames every tick, so the scroll has no observable effect; the
+sprite-object fields it rewrites (`+0x862..+0x868`) are not modelled. Do not
+turn it into a message box.
+
 **Decoded 2026-12-04 (JUNGS01 seg1 0x6df8, headless Ghidra).** `S_076` is a
 window scroll, not a dialog: it takes `(dx, dy, object/context)`, stores the
 context in the module global, `GETCLIENTRECT`s, computes the exposed strips

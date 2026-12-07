@@ -573,8 +573,20 @@ Do the ones shipped content actually calls first.
       `test_builtin_137`. The per-kind binder dispatch
       (`3d06/4fde/73fe`) and the joySetCapture/GetKeyState backend are the
       remaining input-path work.
-- [ ] [L3] **120 (S_076 window), 5 sites.** Small, self-contained; port from
-      the decompiled bodies (S_076 is at JUNGS01 seg1 0x6df8 / file 0x7648).
+- [x] **120 (S_076 window), 5 sites — ported 2026-12-07 as a documented
+      no-op.** `S_076` (JUNGS01 seg1 0x6df8 / file 0x7648, `lret 6`) is a
+      whole-window scroll: store the sprite object in the module global,
+      GETCLIENTRECT, derive the exposed strips from the object's
+      `+0x862..+0x868` fields, COPYRECT, SCROLLDC x3, VALIDATERECT, redraw the
+      borders via S_028. The wrapper (flat `0x273a`) pushes the module hwnd
+      plus the two script words and returns the callee's AX, which S_076 never
+      sets -- all five sites are statement position. The engine has no window
+      or DC and re-composites whole frames, so the scroll is unobservable; it
+      is now an explicit case with a 0 return, not the default stub, and
+      `test_builtin_120` pins that it posts, arms and creates nothing.
+      Correction: builtin 120 is **not** the input-device open path (that is
+      the WIN.INI `InputMethod1/2` profile, unported); the 137 comment and
+      this file said so before. Detail: `findings/input_path.md` §6.
 - [ ] [note] **Zero-call-site ids: 27, 58, 99, 100, 104, 114, 116, 117, 118, 125.**
       Stub with a documented divergence (or port opportunistically when
       their dependency already exists). 125's decode (a destructive overlap
