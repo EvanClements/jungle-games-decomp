@@ -162,6 +162,62 @@ static int check_strcmp_resource_ns(const char *dir) {
 /* Decode every flags==0x0000 sprite in one container and check the size gate.
    Reads JUNGLE_DATA (a directory) and tries JUNGMAIN.BIN inside it.
    Exit 77 => ctest SKIP when JUNGLE_DATA is unset. */
+/* The sprite header's third word is the row stride, and it is always `width`
+   rounded up to a 4-byte boundary -- 11,506/11,506 type-1 sprites across the
+   13 shipped containers, 0 exceptions (PROJECT.md, sprite format section;
+   317 distinct (width, stride) pairs, 233 of them padded). Pinning it keeps a
+   future repack from silently changing what "stride" means, and keeps the
+   scatter form's `width == stride` requirement visible. Totals are pinned for
+   the same reason the other corpus tests pin theirs: change them deliberately. */
+static int check_sprite_stride(const char *dir) {
+    static const char *const names[] = {
+        "JUNGLE.BIN", "JUNGMAIN.BIN", "JUNGBUGD.BIN", "JUNGBURP.BIN",
+        "JUNGHIPP.BIN", "JUNGPINB.BIN", "JUNGSHOT.BIN",
+        "JUNGINT1.BIN", "JUNGINT2.BIN", "JUNGCRED.BIN", "JUNGOPTS.BIN",
+        "JUNGPRTY.BIN", "JUNGSCOR.BIN",
+    };
+    size_t sprites = 0, scatter = 0, padded = 0, bad = 0;
+    for (size_t k = 0; k < sizeof names / sizeof names[0]; k++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, names[k]);
+        jg_container c;
+        jg_error e;
+        if (jg_container_open(path, &c, &e) != JG_OK) {
+            fprintf(stderr, "open %s failed: %s\n", path, e.msg);
+            return 1;
+        }
+        for (size_t i = 0; i < c.index_count; i++) {
+            if (c.index[i].type != 1) continue;
+            jg_blob res;
+            if (jg_container_resource(&c, i, &res, &e) != JG_OK) continue;
+            jg_sprite_hdr h;
+            if (jg_sprite_parse_header(&res, &h, &e) != JG_OK) continue;
+            sprites++;
+            if (h.flags == 0x0000) scatter++;
+            if (h.stride != h.width) padded++;
+            uint16_t want = (uint16_t)((h.width + 3u) & ~3u);
+            if (h.stride != want) {
+                if (bad++ < 8)
+                    fprintf(stderr, "%s res %zu: width %u stride %u (want %u)\n",
+                            names[k], i, h.width, h.stride, want);
+            }
+            if (h.flags == 0x0000 && h.stride != h.width) {
+                if (bad++ < 8)
+                    fprintf(stderr, "%s res %zu: scatter width %u != stride %u\n",
+                            names[k], i, h.width, h.stride);
+            }
+        }
+        jg_container_close(&c);
+    }
+    CHECK(bad == 0);                        /* stride != align4(width) */
+    CHECK(sprites == 11506);                /* type-1 sprite count changed */
+    CHECK(scatter == 28);                   /* flags-0 sprite count changed */
+    CHECK(padded == 8682);                  /* padded-stride count changed */
+    printf("sprite strides: %zu sprites, %zu padded, %zu scatter\n",
+           sprites, padded, scatter);
+    return 0;
+}
+
 int main(void) {
     const char *dir = getenv("JUNGLE_DATA");
     if (!dir || !dir[0]) { fprintf(stderr, "JUNGLE_DATA unset; skipping\n"); return 77; }
@@ -198,5 +254,6 @@ int main(void) {
     if (check_strcmp_sites(dir)) return 1;
     if (check_names_table(dir)) return 1;
     if (check_strcmp_resource_ns(dir)) return 1;
+    if (check_sprite_stride(dir)) return 1;
     return 0;
 }

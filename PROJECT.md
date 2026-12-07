@@ -170,6 +170,15 @@ clears the bit (decompress-once cache).
 The sprite `uid` fields ascend across the container and are the IDs the
 directory/script stream references.
 
+The stride word is **`width` rounded up to a 4-byte boundary** — checked
+exhaustively over all **11,506** type-1 sprites in the 13 containers, 0
+exceptions (`stride == (width + 3) & ~3`; 317 distinct `(width, stride)` pairs,
+8,682 of the sprites padded, e.g. 93->96, 99->100, 46->48, 57->60). So the pad
+is an alignment artefact of the original's DWORD row writers, not content:
+a rewrite may keep the padded stride or repack, as long as the index list (not
+`width`) is treated as authoritative. The scatter form (`flags == 0`, 28
+sprites) is decoded only when `width == stride`, and every shipped one does.
+
 ### Command-stream architecture (decoded 2026-07-16)
 
 How JUNGLE.EXE consumes the directory/command stream — all addresses are

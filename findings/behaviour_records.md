@@ -476,11 +476,15 @@ the corpus test's three 20 ms ticks and loses its two no-ops.
 
 ### The original's arm and poll, instruction by instruction
 
-Two functions settle the decode, both in JUNGLE.EXE segment 2 (file offsets
-`0xEFB6` and `0xF116`, i.e. `segment 2 offset 0xDDB6` / `0xDF36` with segment 2
-at file `0x11E0`):
+Two functions settle the decode, both in JUNGLE.EXE's second segment (Code2,
+Ghidra `1008:xxxx`, file base `0x11E0`): the executor is **`1008:ddd6` =
+`FUN_1008_ddd6`** (file `0xEFB6`) and the poll is **`1008:df36` =
+`FUN_1008_df36`** (file `0xF116`). The earlier note's "segment 2 offset
+`0xDDB6`" is `FUN_1008_dda6`, the *neighbouring* remover for the other table
+(`DS:0x5711`, 13-byte stride, count `DS:0x1502`) — off by `0x20`; the field
+map below is re-read from the decompiled body, not from the note.
 
-- **`0xEFB6` = the tag-0x13 executor** (far, one record-pointer argument).
+- **`1008:ddd6` = the tag-0x13 executor** (near, one record-pointer argument).
   `rec+0x0A != 0` -> the delay is a **variable uid** at `rec+6` resolved by the
   standard uid rule (`> 0x159E` handle, `>= 0x13FE` locals, else globals — the
   same math as `jg_runtime_var_get`); `rec+0x0A == 0` -> a literal 32-bit
@@ -490,7 +494,7 @@ at file `0x11E0`):
   inserts or overwrites: `+0` = due (32-bit now + delay), `+4` = interval (the
   delay), `+8` = `rec+2`, `+10` = **`rec+4`** (the script uid that fires),
   `+12` = `rec+0x0B`.
-- **`0xF116` = the poll.** Skips when `DS:0x5A5E` is set; takes `timeGetTime`
+- **`1008:df36` = the poll.** Skips when `DS:0x5A5E` is set; takes `timeGetTime`
   (`lcall 0xDF8B`); for each live entry, if `now > due` it loads `entry+10`,
   then if `entry+12` (i.e. `rec+0x0B`) is **non-zero it re-arms**
   (`due = now + entry+4`) and otherwise **removes the entry** (`call 0xEEA2`),
@@ -502,11 +506,46 @@ shipped code does, and the fired word is the uid that `0xE1C2` resolves — whic
 is why resolving it at fire time (as `jg_scene_tick` now does) is the faithful
 choice, not a workaround.
 
-**What it does not reach.** The chain stops at `v0011 == 1`: res60 runs once,
-so res61's step 5 (the record that calls res544 -> res545 -> res546, which
-creates 0x9049 and res1447 and calls 551(1450)) is never selected. Nothing in
-the shipped streams re-arms res12 (the timer is one-shot) and res559 — called
-once per tick from the animation path — does not re-enter res60, so a second
-driver for `v0011` is still missing. That is the next piece of B2 item 4, and
-it needs the capture or a live trace to settle which path advances the counter
-in the original.
+### The timer census, and why `v0011` cannot pass 1 from the shipped data
+
+A framed-record scan of **every** type-14 and type-9 resource in JUNGMAIN finds
+exactly **two** tag-0x13 records, both one-shot (`flags = 0`), both with a
+`mode = 1` (variable) delay:
+
+| record | slot | word (fires) | delay | meaning |
+|---|---|---|---|---|
+| `res12 +0x4b` | 0 | `0x8ADD` = res14 | uid `v0008` = 10000 ms | the menu idle chain |
+| `res142 +0x29` | 1 | `0x8B5E` = res143 | uid `v13fe` (builtin 46's random 5000..15000) | a click timer |
+
+`res142` computes `v13fe = 46(5000, 15000)` (a random millisecond delay) and
+arms slot 1 with it, so res143 fires once, 5-15 s after load. res143 is a
+wrapper around a tag-0x04 click region and the sprite pair it re-points on
+object `0x8BDB` (res268) — it is not a warthog driver.
+
+**Nothing else references res60.** Scanning every record of every resource for
+the uid `0x8B0B`, for the literal index `60` in a call or a store, and for
+`556 60` (the step idiom) finds **zero** hits; the indirect calls in the file
+are only `v0001` (res11/res12) and `v0009` (res14). `v0009` is written in one
+place — `res13 +0xc: &v0009 = v13fe` — and the only caller of res13 is
+res55's `13(60, 10000)`, i.e. the value 60 travels as an argument. So res14
+(the idle timer's handler) is the sole entry into res60.
+
+**What re-arms it?** `res12` arms slot 0 only when `v0008 != 0`, and the arm
+overwrites the entry in place (the executor keys by slot), so *any* repeat run
+of res12 pushes the due time forward instead of adding a fire. res12 is
+reached from `res16` (the tag-0x1D focus script: `res15 -> 2, 12`), and res16
+is run **only** by the focus-gain path `FUN_1008_edbc` (Ghidra: two call sites,
+both in the window proc `FUN_1008_f1c8`; it runs `DS:0x14E6` through
+`FUN_1008_cfe2` when `DS:0x5a44` changes), plus res382 (`if v001b == 0`) and
+res1088 on a screen reset.
+
+So the shipped data gives one fire per focus change and one step of table
+res61 per fire: v0011 = 1, and res61's step 5 (the record that calls res544 ->
+res545 -> res546) is unreachable without a second focus event. That makes the
+reference warthog a *later* or *different* state than the load-time one, and
+rules out "the engine forgets to advance the counter" as the defect: any fix
+that advances `v0011` by construction would be modelling something the shipped
+records do not say. Settling which state the reference holds needs the live
+oracle — and on the current engine build the guest's memory is not readable
+while the game runs (see `findings/oracle.md`), so that measurement is blocked
+behind the display driver item (B6), not behind more script analysis.

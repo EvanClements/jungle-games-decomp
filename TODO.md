@@ -985,7 +985,12 @@ must not be built on.
       `findings/script_frames.md` §1 "Corollary: the array stride".
 
 ### Loose analysis ends (low priority; nothing depends on them)
-- [ ] [L5] Type-1 sprite header field B meaning.
+- [x] **Type-1 sprite header field B = the row stride, `width` rounded up to
+      a multiple of 4** (closed 2026-12-07: 11,506/11,506 sprites, 0
+      exceptions; 233 of the 317 distinct `(width, stride)` pairs are padded,
+      e.g. 93->96, 57->60). It is an alignment artefact of the original's
+      DWORD row writers; the index list is authoritative. `PROJECT.md` sprite
+      section.
 - [ ] [L5] Media types 2/4/8 have no converter and no round-trip test.
 - [x] **The type-13 behaviour layer decoded (2026-12-04)** —
       `findings/behaviour_records.md`. The `DS:0x0BCE` size table is
@@ -1071,6 +1076,22 @@ must not be built on.
       its two timer words). Still open: nothing re-arms res12 and res559 does
       not re-enter res60, so `v0011` never reaches 5 and the step that creates
       res1447 never runs. See `findings/behaviour_records.md` §14.
+      **Nailed down 2026-12-07 (census):** the executor is `FUN_1008_ddd6` /
+      poll `FUN_1008_df36` (the note's `0xDDB6` is the neighbouring table-B
+      remover), and both re-arm in place keyed by the slot word. JUNGMAIN ships
+      exactly **two** tag-0x13 records, both one-shot: res12 slot 0 -> res14 on
+      `v0008` (10 s), res142 slot 1 -> res143 on `v13fe` (builtin 46's random
+      5-15 s click timer). res60 has **no** other reference of any form (uid,
+      literal index, store or `556 60`), and its only entry is res14's
+      `v0009 callscript`, with `v0009 = 60` written by res13 from res55's
+      `13(60, 10000)`. res12's only re-entry points are the focus script res16
+      (`FUN_1008_edbc`, focus *gain* only), res382 and res1088 — so the shipped
+      data advances `v0011` one step per focus change, and the reference's
+      warthog is a later state than the load-time one. A fix that makes the
+      counter advance "by itself" would model something the records do not say.
+      The live trace that could settle how the original gets there is **not
+      available**: every memory/script route wedges the emulation thread while
+      the game runs (`findings/oracle.md`), and the build has no debugger.
       (The old note follows, kept for the numbers.) A fresh-boot
       capture burst (12 frames, 300 ms apart) matches the engine best at
       96.51 %, but the warthog is still the largest cluster (2,126 px) and the

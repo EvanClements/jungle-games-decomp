@@ -258,7 +258,25 @@ and no `[display]` key changes that. The remaining routes, cheapest first:
    register set is registered at the S3 base (`0xBEE8`), while the IBM 8514/A
    driver writes `0x82E8`.
 
-### How to inspect the guest while it is in graphics mode
+### How to inspect the guest while the *game* runs (2026-12-07, later)
+
+Everything in the next section was measured with Windows up but no Win16 app
+running. With `JUNGLE.EXE` actually executing in its graphics session the
+whole memory family is dead: a `POST /api/v1/memory/search` over
+`0x100000..0x400000`, a flat `GET /api/v1/memory/1048576/32` and the segment
+form `GET /api/v1/memory/607/5440/2` (DS, a live Win16 selector) all time out
+with no bytes, and from then on **`cpu/state` and `script/status` time out too**
+while `/status` and `/video/frame/info` keep answering instantly. The emulation
+thread is wedged; a cold boot (`oracle.sh reboot`) is the only recovery, and the
+first timed-out request is the one that did it, so retrying does not help.
+
+Consequence for analysis: **no live script-variable trace is possible on this
+engine build.** Any question that needs the original's `DS:0x151E` table while
+the game runs (e.g. "what advances `v0011`", `findings/behaviour_records.md`
+§14) is blocked behind B6, not behind more script reading. `dosbox/info`
+reports `"debugger": false`, so there is no breakpoint route either.
+
+### How to inspect the guest while it is in graphics mode (no app running)
 
 The `2026-12-07` note that "the memory route hangs under a graphics load" is
 too coarse; what actually happens is:
