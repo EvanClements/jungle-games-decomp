@@ -462,8 +462,8 @@ res7023/res7024.
 
 `delay_lo/hi` is a literal 32-bit count when `delay_mode` is 0 and a *variable
 uid* when it is 1 (res12 reads `v0008` = 10000 ms; JUNGHIPP res2361 reads
-`v13FE`). `flags` 0 = one-shot, non-zero = periodic re-arm (engine behaviour,
-unchanged here).
+`v13FE`). `flags` 0 = one-shot, non-zero = periodic re-arm — that reading is
+confirmed against the original's poll, disassembled below.
 
 Landed 2026-12-07 in `jg_scene_tick`: resolve through `jg_runtime_var_get`
 before calling. Effect on JUNGMAIN: the 10 s idle timer fires and the
@@ -473,6 +473,34 @@ increments its counter `v0011` 0 -> 1, no interpreter faults. The rendered
 frames at ticks 0, 22, 100 and 700 are **byte-identical** to before the fix,
 so every recorded oracle number still stands. JUNGHIPP gains 15 calls inside
 the corpus test's three 20 ms ticks and loses its two no-ops.
+
+### The original's arm and poll, instruction by instruction
+
+Two functions settle the decode, both in JUNGLE.EXE segment 2 (file offsets
+`0xEFB6` and `0xF116`, i.e. `segment 2 offset 0xDDB6` / `0xDF36` with segment 2
+at file `0x11E0`):
+
+- **`0xEFB6` = the tag-0x13 executor** (far, one record-pointer argument).
+  `rec+0x0A != 0` -> the delay is a **variable uid** at `rec+6` resolved by the
+  standard uid rule (`> 0x159E` handle, `>= 0x13FE` locals, else globals — the
+  same math as `jg_runtime_var_get`); `rec+0x0A == 0` -> a literal 32-bit
+  delay from `rec+6`/`rec+8`. It then scans the 20-entry table at `DS:0x55F1`
+  (14-byte stride) for an entry whose `+8` word equals **`rec+2`** — the slot
+  index, which is why a re-arm of the same slot *updates in place* — and
+  inserts or overwrites: `+0` = due (32-bit now + delay), `+4` = interval (the
+  delay), `+8` = `rec+2`, `+10` = **`rec+4`** (the script uid that fires),
+  `+12` = `rec+0x0B`.
+- **`0xF116` = the poll.** Skips when `DS:0x5A5E` is set; takes `timeGetTime`
+  (`lcall 0xDF8B`); for each live entry, if `now > due` it loads `entry+10`,
+  then if `entry+12` (i.e. `rec+0x0B`) is **non-zero it re-arms**
+  (`due = now + entry+4`) and otherwise **removes the entry** (`call 0xEEA2`),
+  and finally calls `0xE1C2` — the script runner — with the uid.
+
+So the engine's field layout, its slot-index keying and its
+"flags 0 = one-shot, non-zero = periodic" reading are all exactly what the
+shipped code does, and the fired word is the uid that `0xE1C2` resolves — which
+is why resolving it at fire time (as `jg_scene_tick` now does) is the faithful
+choice, not a workaround.
 
 **What it does not reach.** The chain stops at `v0011 == 1`: res60 runs once,
 so res61's step 5 (the record that calls res544 -> res545 -> res546, which
