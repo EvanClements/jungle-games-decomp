@@ -87,6 +87,30 @@ static int test_jungmain(const char *dir) {
     jg_scene_focus(s);
     CHECK(jg_scene_script_calls(s) == after);
 
+    /* The 10 s idle timer actually fires, and it is the only route into the
+       menu's idle chain (the focus script res16 -> res15 -> res12 arms it).
+       JUNGMAIN res12 holds `13 00 00 00 dd 8a 08 00 00 00 01 00`: slot 0,
+       word 0x8ADD, delay = var[8] = 10000 ms, one-shot. The word is a script
+       *uid* (0x8ADD = res14 + 0x8ACF), exactly the form tag 0x1D stores the
+       focus script in and the event queue stores its handler in, so the scene
+       must resolve it the way the event drain does (jg_runtime_var_get).
+       Treating it as a resource index made every tag-0x13 record in all 13
+       containers a no-op, which is why the idle chain (res14 -> res11 ->
+       res63 -> res60 -> res133) never ran.
+       700 ticks at 16 ms = 11.2 s crosses the 10 s deadline; the observable
+       effect is res60's tag-0x22 table step incrementing its counter v0011
+       (0 -> 1), which no other shipped path reaches at this point. */
+    CHECK(jg_runtime_timer_count(rt) == 1);        /* only res12's, so far */
+    CHECK(jg_runtime_timers(rt)[0].val == 0x8ADD); /* the record's raw word */
+    CHECK(jg_runtime_var_get(rt, 0x8ADD) == 14);   /* uid -> resource index */
+    CHECK(jg_runtime_var_get(rt, 0x0011) == 0);    /* res61's step counter */
+    for (uint32_t t = 16; t <= 11200; t += 16) {
+        jg_scene_tick(s, t);
+        jg_scene_animate(s, t);
+    }
+    CHECK(jg_runtime_var_get(rt, 0x0011) == 1);    /* the idle chain ran */
+    CHECK(jg_scene_script_errors(s) == 0);
+
     jg_scene_close(s);
     return 0;
 }
@@ -1958,8 +1982,16 @@ static int test_all_scenes(const char *dir) {
         /* 32 -> 41: initial-sprite gate relaxed to the 0xFFFF sentinel. */
         { "JUNGBURP.BIN",  86, 41, 0 },
         /* 133 -> 135: two tag-0x22 table steps run a record each;
-           9 -> 18 objects with the relaxed initial-sprite gate. */
-        { "JUNGHIPP.BIN", 135, 18, 2 },   /* two non-handle calls: no-ops */
+           9 -> 18 objects with the relaxed initial-sprite gate.
+           135 -> 150: tag 0x13 timers now resolve their word as a script
+           *uid* (0x8ACF + index) instead of treating it as an index, so
+           JUNGHIPP's two 10 ms timers (res7023 -> idx 9, res7024 -> idx 10)
+           actually fire inside the three 20 ms ticks. No new object, no
+           error: the 15 calls were silently dropped before, and the two
+           "non-handle" no-ops were exactly those two timer words (0xA63E /
+           0xA63F = res7023 / res7024) being handed to the script caller as
+           raw indices -- they are real type-14 scripts. */
+        { "JUNGHIPP.BIN", 150, 18, 0 },
         { "JUNGPINB.BIN",  71,  4, 0 },   /* initial-sprite gate relaxed */
         { "JUNGSHOT.BIN",  42, 36, 0 },   /* initial-sprite gate relaxed */
         { "JUNGINT1.BIN",  12, 11, 0 },

@@ -1059,6 +1059,18 @@ must not be built on.
       makes the reference pose exist at all; window cadence) and what the
       floors can certify: `findings/warthog_phase.md`. Nothing in this item is
       measurable without the live capture.
+      **Landed 2026-12-07 (fix-list item 4, first half):** tag 0x13's word is
+      a script *uid* (`index + 0x8ACF`) — all 83 shipped timer records say so,
+      and the scene fed it to the script caller as an index, so every timer in
+      every scene was a silent no-op. It is now resolved like the event drain's
+      handler words, which fires JUNGMAIN's 10 s idle timer and starts the
+      chain (`res12 -> res14 -> res11 -> res63 -> res60 -> res133`, `v0011`
+      0 -> 1, 5 new calls, 0 faults). Every pinned frame (ticks 0/22/100/700)
+      is byte-identical, so the recorded oracle numbers stand; JUNGHIPP's
+      corpus pin moved 135 -> 150 calls and 2 -> 0 no-ops (those "no-ops" were
+      its two timer words). Still open: nothing re-arms res12 and res559 does
+      not re-enter res60, so `v0011` never reaches 5 and the step that creates
+      res1447 never runs. See `findings/behaviour_records.md` §14.
       (The old note follows, kept for the numbers.) A fresh-boot
       capture burst (12 frames, 300 ms apart) matches the engine best at
       96.51 %, but the warthog is still the largest cluster (2,126 px) and the

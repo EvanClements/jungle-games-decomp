@@ -148,6 +148,14 @@ behaviour. Deciding between them needs the capture:
    `v0024 == 1450` → the tag-0x18 above`. The capture was taken on an instance
    that had been idle for hours (`oracle_gate.py` says so), which is why the
    reference shows res1447's pose at all.
+   **Partly landed 2026-12-07:** tag 0x13's word is a script uid, not an index
+   (all 83 shipped timer records agree), so resolving it in `jg_scene_tick`
+   makes the timer fire and starts the chain (`res12 → res14 → res11 → res63 →
+   res60 → res133`, `v0011` 0 → 1, frames byte-identical at ticks 0/22/100/700).
+   It stops there: nothing re-arms res12 (one-shot) and res559 does not
+   re-enter res60, so `v0011` never reaches 5 and res61 entry 5 — the step that
+   creates res1447 — never runs. Finding that second driver is the open half.
+   See `findings/behaviour_records.md` §14.
 5. **res599's kind-1 window cadence** (3 × 125 ms, count from the enter body),
    so frame 113 exists for a whole interval instead of one tick.
 

@@ -615,8 +615,21 @@ size_t jg_scene_tick(jg_scene *s, uint32_t now_ms) {
     jg_runtime_input_tick(s->runtime, now_ms);
     uint16_t fns[MAX_TIMERS_HINT];
     size_t n = jg_runtime_poll_timers(s->runtime, now_ms, fns, MAX_TIMERS_HINT);
-    for (size_t i = 0; i < n; i++)
-        scene_call_script(s, fns[i], NULL, 0);
+    for (size_t i = 0; i < n; i++) {
+        /* The record's word is a script *uid*, not an index: tag 0x13 stores a
+           handle uid (index + 0x8ACF), the same form tag 0x1D stores the focus
+           script in and the event queue stores its handler in. All 83 shipped
+           timer records carry uid words (0x8ADD, 0x8B5E, 0xA564, ...), and the
+           original resolves the word when the timer fires
+           (FUN_1008_cfe2 -> FUN_1008_669c(0xE, uid)). Storing the word raw and
+           calling it as a resource index made every timer in every scene a
+           no-op, which is why nothing ever followed the idle chain.
+           jg_runtime_var_get() is the uid resolver: uid >= 0x159F wraps to the
+           handle (uid + 0x7531 = index), 0x13FE.. is a local slot, below that
+           a global slot -- so a variable holding a handle works too. */
+        int32_t fn = jg_runtime_var_get(s->runtime, fns[i]);
+        scene_call_script(s, (uint16_t)fn, NULL, 0);
+    }
     return n;
 }
 

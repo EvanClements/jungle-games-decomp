@@ -439,3 +439,46 @@ The oracle pixels are a wash (tick 22: 96.00 -> 95.26 %, best phase
 97.34 -> 97.16 %) because the capture's phase is arbitrary — but the animation
 now runs at the original's speed, which is what the best-phase sweep and any
 future time-aligned capture measure.
+
+## 14. Tag 0x13's word is a script uid, not an index (all 83 timer sites)
+
+`{0x13, u16 slot, u16 word, u16 delay_lo, u16 delay_hi, u8 delay_mode,
+u8 flags}` — 12 bytes, one per timer site. The `word` is a **script uid**
+(`resource index + 0x8ACF`), the same form tag 0x1D stores the focus script in
+and the event queue stores its handler in, and the original resolves it when
+the timer fires (`FUN_1008_cfe2` -> `FUN_1008_669c(0xE, uid)`); the scene's
+event drain already did that (`jg_runtime_var_get`).
+
+A byte scan of **all 13 containers** (type-14 and type-9 streams, every
+record framed by `parse7l.dis_resource`) finds **83** tag-0x13 records and
+**every single `word` is a uid**: 0x8ADD (res12's 10 s idle timer, identical in
+all 13), 0x8B5E, 0x8CDC, 0x9409, 0xA564, 0xA63E, 0x942D, ... No literal index
+and no variable reference occurs, so the "word is a function index" reading
+the engine used could never have been right — and since `jg_scene_tick` fed it
+to the caller as an index, every `word` was ≥ `index_count` and **every timer
+in every scene was a silent no-op**. The JUNGHIPP corpus pin even recorded the
+symptom as two "non-handle script calls": those were 0xA63E/0xA63F, i.e.
+res7023/res7024.
+
+`delay_lo/hi` is a literal 32-bit count when `delay_mode` is 0 and a *variable
+uid* when it is 1 (res12 reads `v0008` = 10000 ms; JUNGHIPP res2361 reads
+`v13FE`). `flags` 0 = one-shot, non-zero = periodic re-arm (engine behaviour,
+unchanged here).
+
+Landed 2026-12-07 in `jg_scene_tick`: resolve through `jg_runtime_var_get`
+before calling. Effect on JUNGMAIN: the 10 s idle timer fires and the
+documented chain starts — res12 -> res14 -> res11 -> res63 -> res60 -> res133
+(five script calls that never happened before), res60's tag-0x22 step
+increments its counter `v0011` 0 -> 1, no interpreter faults. The rendered
+frames at ticks 0, 22, 100 and 700 are **byte-identical** to before the fix,
+so every recorded oracle number still stands. JUNGHIPP gains 15 calls inside
+the corpus test's three 20 ms ticks and loses its two no-ops.
+
+**What it does not reach.** The chain stops at `v0011 == 1`: res60 runs once,
+so res61's step 5 (the record that calls res544 -> res545 -> res546, which
+creates 0x9049 and res1447 and calls 551(1450)) is never selected. Nothing in
+the shipped streams re-arms res12 (the timer is one-shot) and res559 — called
+once per tick from the animation path — does not re-enter res60, so a second
+driver for `v0011` is still missing. That is the next piece of B2 item 4, and
+it needs the capture or a live trace to settle which path advances the counter
+in the original.
