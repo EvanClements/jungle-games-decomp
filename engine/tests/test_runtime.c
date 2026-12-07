@@ -1162,6 +1162,77 @@ static int test_behaviour_kind7_tail(void) {
     return 0;
 }
 
+/* Kind 22 = "bind a preloaded sprite" (FUN_1000_4d86). The record is 12 bytes
+   {22, uid, 0, sprite_off, sprite_seg, gate}; the body returns 0 (no advance)
+   in every path, so the walker stays on it. Shipped content has exactly one
+   such record -- JUNGLE.BIN res87, gated off by byte +0x0A = 0 and a null
+   pointer -- so the faithful behaviour on this corpus is a no-op that does not
+   advance, and only a record with a real sprite pointer is counted inert. */
+static int test_behaviour_kind22(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    /* The shipped shape, verbatim: `16 00 03 8b 00 00 00 00 00 00 00 00`. */
+    tag(&blk, 22);
+    put16(&blk, 0x8B03);          /* uid */
+    put16(&blk, 0);               /* unused */
+    put16(&blk, 0);               /* sprite far pointer: offset */
+    put16(&blk, 0);               /*                        segment */
+    put16(&blk, 0);               /* gate byte +0x0A, pad +0x0B */
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o = jg_runtime_objects_mut(rt);
+    CHECK(o[0].beh_kind == 22);
+
+    /* Gated: ten ticks change nothing, do not advance and count nothing. */
+    for (uint32_t t = 0; t < 10; t++) jg_runtime_behaviour_tick(rt, 16 * (t + 1));
+    CHECK(o[0].beh_kind == 22);
+    CHECK(jg_runtime_behaviour_inert(rt) == 0);
+
+    /* A record that does carry a sprite pointer is not representable (the
+       engine names sprites by resource index), so it is counted inert and
+       still does not advance. */
+    jg_runtime *rt2 = jg_runtime_create(&ops);
+    CHECK(rt2 != NULL);
+    buf_t blk2; memset(&blk2, 0, sizeof blk2);
+    tag(&blk2, 22);
+    put16(&blk2, 0x8B03);
+    put16(&blk2, 0);
+    put16(&blk2, 0x1234);         /* sprite offset */
+    put16(&blk2, 0x5678);         /* sprite segment */
+    put8(&blk2, 1);               /* gate +0x0A = 1 */
+    put8(&blk2, 0);               /* +0x0B pad */
+    payload_ctx pc2 = { blk2.b, blk2.n, 0x8B17 };
+    jg_runtime_ops ops2 = ops;
+    ops2.ctx = &pc2;
+    jg_runtime *rt3 = jg_runtime_create(&ops2);
+    CHECK(rt3 != NULL);
+    memset(&b, 0, sizeof b);
+    tag(&b, 0x05); put16(&b, 0x8B16); put16(&b, 0x8B17); put16(&b, 0);
+    end(&b);
+    CHECK(jg_script_exec(rt3, b.b, b.n, NULL, &e) == JG_OK);
+    jg_object *o3 = jg_runtime_objects_mut(rt3);
+    CHECK(o3[0].beh_kind == 22);
+    jg_runtime_behaviour_tick(rt3, 100);
+    CHECK(o3[0].beh_kind == 22);
+    CHECK(jg_runtime_behaviour_inert(rt3) >= 1);
+
+    jg_runtime_destroy(rt3);
+    jg_runtime_destroy(rt2);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* kind 16 (S_041 interval) followed by kind 5 (curve move): the same curve
    interpolator the builtin-90/91 path uses (jg_sprite_path_step). */
 static int test_behaviour_timed_curve(void) {
@@ -3459,6 +3530,7 @@ int main(void) {
     if (test_behaviour_large_steps()) return 1;
     if (test_behaviour_interval_kind14()) return 1;
     if (test_behaviour_kind7_tail()) return 1;
+    if (test_behaviour_kind22()) return 1;
     if (test_profile_ops()) return 1;
     if (test_mirror()) return 1;
     if (test_showhide()) return 1;

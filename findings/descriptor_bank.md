@@ -388,6 +388,58 @@ resource through the shipped tag-0x05 path and runs two seconds of frames:
 The natural baseline (after `jg_scene_run_main` only) remains JUNGMAIN 0/50,
 JUNGHIPP 1/17, JUNGBUGD 1/22, JUNGSHOT 1/37.
 
+### The host staging (kinds 19/20/21) and kind 22's sprite bind (2026-12-07)
+
+Decoded from JUNGS01 seg1 (file = seg offset + 0x850; objdump on the raw DLL
+prints *file* offsets, so a `call 0x4c0e` is seg 0x43be) and JUNGLE.EXE.
+
+**Tick table** `FUN_1000_4b16` (jump table at seg `0x4b38`, 22 entries,
+`bx = (kind-1)*2`):
+
+| kind | body |
+|---|---|
+| 19, 21 | `FUN_1000_43be(obj, size-table[record+0])`, then the body sets `di = 0` → **return 0 (stay)** |
+| 20 | `FUN_1000_43be(obj, record[+2])` → returns its AX |
+| 22 | `FUN_1000_4d86(obj)` → returns its AX |
+| 3, 6, 13, 14, 15, 18 | the advance stub at seg 0x4c08 → return 1 |
+| 1, 2, 4, 5, 7..12, 16, 17 | their own bodies (ported, §8) |
+
+**`FUN_1000_43be`** (file 0x4c0e) is the shared staging routine behind
+19/20/21: it returns 1 early when neither `ctx+0x0C` nor `ctx+0x0E` is set, has
+**two** latches (`ctx+0xA7F`, `ctx+0xA80`), copies `size` bytes from the
+object's behaviour array into `ctx+0xA84`, sets `obj+0x5B = 0`, `obj+0x59 = 1`,
+`obj+0x54 = 1`, then `lcall far [ctx+0x0C]` with `(far ptr ctx+0xA84, obj+0x3C)`
+and clears the latch. JUNGLE's callback `FUN_1008_c59e` (flat 0xd77e) switches
+on the staged record's first word:
+
+| staged | action |
+|---|---|
+| 0x12 (18) | import `0:0xbe56/0xe6e6` with staged word +2 |
+| 0x13 (19) | import `0:0x8c29` with `(0x0E2A, 0x04C8, 0, 0, 0)` — **not identified** (5 args; the ordinal is not in the repo's import notes) |
+| 0x14 (20) | the command-stream runner (flat 0xd904) — this is what the engine runs inline |
+| 0x15 (21) | run-script (flat 0xd686) — this is the engine's per-frame callback |
+| 0x16 (22) | not in this switch: kind 22 does **not** use `ctx+0x0C` |
+
+**`FUN_1000_4d86`** (file 0x55d6) is kind 22, "bind a preloaded sprite". Record
+is 12 bytes `{22, uid@+2, 0@+4, sprite_off@+6, sprite_seg@+8, gate@+0x0A}`:
+a zero gate byte or a null far pointer returns 0 (no advance); otherwise it
+stores the pointer at `obj+0x28/+0x2A`, derives the placement from the sprite
+header (`+2` width, `+6` height) and its hot spot against `obj+0x04..0x0B`,
+sets `obj+0x52` (clipped), `obj+0x51 = 0`, `obj+0x4E = 1`, optionally repaints
+(`0x4cd2`) and refreshes (`0x3ef2`), and **always returns 0**.
+
+**Corpus census** (all 13 containers, type-13 resources, 2026-12-07):
+kinds 18/19/21 = **0** records, 20 = **2339**, 22 = **1**. The single kind-22
+record is JUNGLE.BIN res87 `16 00 03 8b 00 00 00 00 00 00 00 00` — gate byte
+`+0x0A = 0`, null pointer — so shipped content exercises only the gated path,
+which is a verified no-op that does not advance.
+
+Ported: kind 22's gate in `beh_tick` (stay, no inert count) plus a
+`beh_enter` case so the enter pass stops on it without blaming the tick; kind
+19 stays inert with the census recorded; kind 21 is unchanged (its records are
+appended at runtime by builtin 90/91, never stored). Tests:
+`test_behaviour_kind22`.
+
 ## 9. Type-13 kind 2: dynamic composite parts (reversed 2026-12-09)
 
 **Correction to the earlier note.** The 2026-12-03 decode called kind 2 a

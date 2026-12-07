@@ -405,7 +405,7 @@ end of this file.
 Open work, priority order. Each item names the evidence it needs and how to
 verify it; nothing here has started unless it says so.
 
-### P0 — Finish the builtin library (11 of 114 left)
+### P0 — Finish the builtin library (114 entries; 0 live open)
 Per-id status: `findings/builtin_port_status.md`; call-site counts there too.
 Do the ones shipped content actually calls first.
 
@@ -704,11 +704,20 @@ plays bytes.
       `findings/descriptor_bank.md` §9. Tests: `test_behaviour_kind2_parts`,
       `test_composite_parts` (real content: JUNGSHOT 1 composite / 2 parts,
       JUNGMAIN 2 / 3 parts).
-- [ ] [L4] Host callbacks for kinds 19/20/22 (`ctx+0x0C` for 19/20, `ctx+0x10`
-      set-sprite for 22) are not wired. Kind 21 *is* wired (2026-12-04):
-      raw params + `jg_runtime_behaviour_tick` running `bparam[0]` with
-      `bparam[1]` in slot 0, under a latch. Inert records are skipped rather
-      than resuming through the original pending flag.
+- [x] **Kinds 18–22 host dispatch — decoded 2026-12-07; nothing shipped is
+      left to wire.** 19/20/21 share the JUNGS01 staging `FUN_1000_43be`
+      (`ctx+0x0C` callback, two latches, staged record at `ctx+0xA84`, called
+      with `(staged, obj+0x3C)`); JUNGLE's `FUN_1008_c59e` then switches on the
+      staged word: 0x12 → an import op, 0x13 → an unidentified 5-arg import
+      call, 0x14 → the command stream (ported as the inline run), 0x15 → the
+      script callback (wired as kind 21). Kind 22 does **not** use `ctx+0x0C`:
+      `FUN_1000_4d86` binds a *preloaded sprite* far pointer from the record,
+      gated by byte `+0x0A`, and returns 0 (stay) either way. **Corpus
+      census: kinds 18/19/21 = 0 records, 20 = 2339, 22 = 1** — and that one
+      (JUNGLE.BIN res87) is gated off, so it is a verified no-op. Ported: the
+      kind-22 gate (stay, no inert count) + a `beh_enter` stop, kind 19 inert
+      with the census recorded, kind 21 unchanged. Tests:
+      `test_behaviour_kind22`. Detail: `findings/descriptor_bank.md` §8.
 - [x] **Type-10 is a hot-spot override** (`{uid,dx,dy}` → the referenced
       type-1 drawn with `+0x0A/+0x0C` replaced), not a placement table. Ported
       with the animation work: the scene indexes the 68 type-10 resources at

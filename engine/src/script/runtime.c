@@ -598,6 +598,13 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
         }
         return 1;
     }
+    case 22:
+        /* FUN_1000_45b2's table has no enter body above kind 16: the record
+           stays put and the per-frame tick owns it (kind 22 = the gated
+           host-sprite bind). Staying is the enter pass's "nothing to do
+           yet"; counting it inert would blame the enter pass for a body the
+           tick does have. */
+        return 0;
     default:
         rt->behaviour_inert++;               /* kind > 16 / unknown */
         return 0;
@@ -824,8 +831,36 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         o->beh_dirty = true;
         return 1;
     }
+    case 22: {
+        /* FUN_1000_4d86 (file 0x55d6): case 0x16 of the tick table. The
+           record is 12 bytes {22, uid@+2, 0@+4, sprite_off@+6, sprite_seg@+8,
+           gate@+0x0A}; the body returns 0 (no advance) when the gate byte is
+           0 or the far pointer is null, and otherwise binds that *preloaded
+           sprite* to the object: stores the pointer at obj+0x28/+0x2A,
+           computes the placement from its header (+2/+6) and hot spot, sets
+           obj+0x52/+0x51/+0x4E, then repaints. Either way it returns 0, so the
+           walker stays on the record. Shipped content has exactly one such
+           record -- JUNGLE.BIN res87 `16 00 03 8b 00 00 00 00 00 00 00 00` --
+           and it is gated off (byte +0x0A = 0, null pointer), i.e. a verified
+           no-op, which is also the engine's behaviour. A record that does
+           carry a pointer cannot be reproduced (the engine names sprites by
+           resource index, not by a loaded-image far pointer), so that case is
+           counted inert. */
+        if (beh_get8(o, off + 0x0A) == 0 ||
+            (beh_get16(o, off + 6) == 0 && beh_get16(o, off + 8) == 0))
+            return 0;                        /* gated: no-op, no advance */
+        rt->behaviour_inert++;
+        return 0;
+    }
     case 19: case 21:                        /* host script callback */
-    case 22:                                 /* set sprite: needs host */
+        /* FUN_1000_43be stages the record at ctx+0xA84 and calls the ctx+0x0C
+           callback with obj+0x3C; the kind table's bodies then set the return
+           to 0, so these stay on the record and fire every frame (that is why
+           kind 21 works that way). Stored kind-19 records: none in any shipped
+           container (census 2026-12-07: 18/19/21 = 0, 20 = 2339, 22 = 1), so
+           the inert path is only reachable from content that does not exist;
+           kind 21's real records are appended at runtime by builtin 90/91 and
+           run by the per-frame behaviour==21 path above. */
         rt->behaviour_inert++;
         return 1;                            /* skip rather than stall */
     default:
