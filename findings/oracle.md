@@ -82,6 +82,7 @@ the REST API the same way `dosbox-mcp` does, so the MCP bridge is not needed
 | `run` | **cold** boots, then `win c:\jungle\jungle.exe`, waits for `bios_mode_number == 257` | typing `win` into a live Program Manager opens whatever the keystrokes match; a warm restart is also what loses 256-colour mode |
 | `capture` | `/video/frame` with `Accept: image/png` (and `application/octet-stream` for the raw body), plus `/video/frame/info` and `/video/text` | the API's default frame body is **JPEG**; index comparisons need the PNG or raw form |
 | `verify` | refuses to print numbers unless `bios_mode_number == 257`, then runs `tools/compare_frames.py` | a 16-colour adapter invalidates every coverage/match number |
+| `smoke` | builds `tools/vtest.S` into `VTEST.COM` and runs it from the DOS prompt: VESA 0x101, DAC ramp, 64 KB window fill, then captures and checks the pattern (12 s) | separates "the engine cannot paint 640x480x256" from "a display driver paints nothing"; needs `as` + `ld` |
 | `doctor` | checklist of engine, media, install, driver, snapshot, game files, VESA mode | it is what `B5` asks a human to eyeball |
 
 Measured on this machine (dosbox-automation 0.85.1): `prep` 0.1 s, `install`
@@ -167,25 +168,126 @@ that rule for any future INI work.
 was proven by setting `display=*vdds3764` by hand first.
 
 **Remaining blocker: the frame is still all zeros.** In the right mode the
-picture is black and byte-identical across seconds, i.e. either the DAC is
-never programmed (the driver's extended DAC path) or nothing is being drawn
-(the 8514-compatible blit path). The engine *does* implement XGA/8514 blits
-(`strings` shows `XGA: DrawBlitWait`, `DrawRect`, …), and the `XGA: Wrote to
-port bee9` lines may be ordinary debug output rather than a failure. The
-`/api/v1/memory/<offset>/<length>` route hangs under a graphics load, so the
-framebuffer-vs-palette question needs the MCP memory tool against a bridge
-instance with this C: mounted, or a small `[386Enh]`/`[display]` A/B.
+picture is black and byte-identical across seconds. The follow-up round below
+(2026-12-07, later) settled what that is: **not** the palette and **not** the
+engine -- the driver draws nothing, because every GDI operation goes through
+the Trio64 blitter, whose register set this engine does not implement.
 
-Toggles to work through next (each is a `[display]` key the INF itself lists,
-so they are meant to be turned off one at a time), in this order:
-`dac-type` (`nbt` reached 0x101; **`byt` did not** — Windows missed the mode
-within 60 s, so treat it as a dead end), `scache=off` (tried: still black),
-`polygon-support=off` + `ellipse-support=off`, `textrmw=1`, then a different
-`S3TRIO.DRV` build (the disk has only the 1996-04 one) or an S3 emulation
-option in the engine (`dosbox-automation --printconf` to see whether it
-exposes S3 quirks).
 `$ORACLE_DIR/SYSTEM.INI.vga` keeps the original VGA-system INI, so
 `oracle.sh reset` (or copying that file back) reverts cleanly.
+
+## 2026-12-07 (later): the black frame is the blitter, not the palette
+
+Follow-up to the "Remaining blocker" above. Everything below was measured on
+this machine against the same image (`oracle.sh driver` recipe, `*vddvga`),
+and every claim names the measurement that supports it.
+
+### The engine is not the problem (this is now a test, not a belief)
+
+`tools/oracle.sh smoke` builds `tools/vtest.S` into `VTEST.COM` (a 16-bit
+.com: set VESA 0x101, program the DAC with the standard `0x3C8`/`0x3C9` path,
+bank 0, fill the 64 KB window with a rolling `0..255`) and runs it **from the
+DOS prompt**, with no Windows involved:
+
+```
+$ tools/oracle.sh smoke                      # 12 s end to end
+  built C:\TEST\VTEST.COM (3880 bytes)
+  65280 non-black pixels, 64 distinct bytes
+  rows with content: 0..102
+  PASS: the engine paints VESA 0x101 through the standard DAC
+```
+
+Rows 0..102 are exactly the 64 KB window (65536 / 640 = 102.4 rows) and the 64
+distinct colours are the DAC ramp. So the mode, the DAC, the framebuffer and
+the capture route are all healthy; a black *Windows* frame is squarely the
+display driver's fault.
+
+### What the S3 driver actually does
+
+- **Its whole I/O trace is one port.** The engine log for a `win` boot is
+  24,000+ lines of `XGA: Wrote to port bee9 with 0, IO width=2` and nothing
+  else. `0xBEE8` is the Trio64's I/O-mapped BitBLT base; `XGA_Write` is the
+  engine's 8514/XGA-compatible blitter handler (`VGA_SetupXGA`,
+  `XGA_DrawWait`, `XGA_DrawRect`, … in `strings`), and it logs that sub-port
+  through its *default* case, i.e. the write is dropped.
+- **The VRAM window it leaves behind is untouched.** `A000:0000` reads back
+  `0xFF` in 65,523 of 65,536 bytes (the 11 zeros are stale), i.e. the driver
+  never wrote through the banked window, so it draws via the blitter (or the
+  LFB) or not at all.
+- **Nothing visible is index 255 either.** Painting DAC entry 0 red turned the
+  bottom 120 rows red (so those bytes are index 0) and painting entry 255
+  white changed *nothing*, so the picture is not the uninitialised `0xFF`
+  window -- the visible bytes really are index 0, i.e. a cleared screen with
+  nothing drawn on it.
+- **The desktop alone is already black.** `win` without the game reaches
+  0x101 in 3 s and captures 0 non-black pixels, so this is the driver, not
+  the game's own renderer.
+- **Wait it out.** The game was also left to run 120 s (past the ~80 s intro).
+  Still 0 non-black pixels and *silent* audio capture, i.e. it is sitting on
+  an invisible (driver-drawn) dialog or a dead intro, not animating behind a
+  black palette.
+
+### Toggles tried and refuted (all still black)
+
+`dac-type=byt` (already known: misses the mode), `scache=off`,
+`fastmmio=on` **and** `off`, `polygon-support=off` + `ellipse-support=off` +
+`textrmw=1`, `[boot] 386grabber=vga.2gr` instead of the OEM grabber, and
+`machine=vesa_nolfb` ("no linear framebuffer", the one engine-side switch that
+would force banked drawing) -- with `vesa_nolfb` the window still reads
+`0xFF`, so the driver is not choosing the LFB path and then failing; it is
+simply not drawing. `oracle.sh driver` restores the 15 canonical keys, so
+`driver` (or the six `ini_set.py` calls it makes) undoes any of these.
+
+Conclusion: this 1996 `S3TRIO.DRV` (OEMSETUP `D0608`) has no software
+fallback -- every fill/blit is a Trio64 blit, the engine drops those writes,
+and no `[display]` key changes that. The remaining routes, cheapest first:
+
+1. **A generic software VESA 256-colour driver.** Windows for Workgroups 3.11
+   ships `SVGA256.DRV` (generic "Super VGA 640x480 256", no acceleration at
+   all). It needs the WfW 3.11 media, which this checkout does not have --
+   that is a fetch, not a code change, and it is the most likely fix.
+2. **An older S3 driver** whose blitter sits at the **`0x9AE8`** base (S3
+   801/805/911/924 generation) instead of the Trio64's `0xBEE8`. The engine's
+   handler is registered for `0xBEE8` only, so whether `0x9AE8` behaves is an
+   open question -- check with `smoke`-style port pokes before investing in a
+   disk. Not on the driver disk we have (only the 1996-04 build).
+3. **An engine with a Trio64 BitBLT implementation** (DOSBox-X has one at
+   `0xBEE8`). This loses the REST automation that `tools/oracle.sh` is built
+   on, so it is a last resort, not a swap.
+4. Win 3.1's own `8514.DRV` is **not** a workaround: the engine's 8514/XGA
+   register set is registered at the S3 base (`0xBEE8`), while the IBM 8514/A
+   driver writes `0x82E8`.
+
+### How to inspect the guest while it is in graphics mode
+
+The `2026-12-07` note that "the memory route hangs under a graphics load" is
+too coarse; what actually happens is:
+
+- `GET /api/v1/memory/<offset>/<len>` and `GET /api/v1/io/port` execute
+  between CPU steps, so they work in a DOS text mode and *usually* in a
+  Windows session -- but a read of the **VGA window** (`0xA0000`…`0xBFFFF`)
+  can wedge the emulation thread for good: every later request (including
+  `cpu/state`, `script/*`) then times out, while `/status` and
+  `/video/frame` keep answering. Recover by cold-booting the instance; there
+  is no API-level "reset" for it.
+- **Use the Lua sandbox for guest memory.** `POST /api/v1/script/load` +
+  `POST /api/v1/script/start` with `dosbox.mem_read(segment, offset, length)`
+  runs *on* the emulation thread and is reliable: it read `A000:0000`
+  (16-bit segment, so ≤ 1 MB + 64 KB) and `0:0` while Windows ran, and gave
+  the `0xFF` window above. `dosbox.output` takes the results back out.
+  The instruction budget is small -- count bytes with `select(2,
+  d:gsub("%z", ""))`, not a per-pixel Lua loop (that hits "instruction limit
+  exceeded").
+- **The DAC is readable/writable through the REST I/O endpoint.** Set the read
+  index with a byte write to `0x3C7`, the write index with `0x3C8`, and read
+  `0x3C9` three times per entry; writing entry 0 red made the bottom 120 rows
+  red, which is how the "visible bytes are index 0" claim above was proven.
+  The guest rewrites the DAC constantly, so a full 256-entry ramp survives
+  only if written in one burst (`tools/` note: 768 writes take ~2.4 s).
+
+These three techniques are what any future oracle debugging should start
+from; `smoke` is the guard that keeps an engine regression from being
+mistaken for a driver fault.
 
 ## The palette, proven exactly
 

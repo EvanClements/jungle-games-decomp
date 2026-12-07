@@ -803,9 +803,28 @@ must not be built on.
       and editing `SYSTEM.INI` with the guest alive once dropped the whole
       `[386Enh] device=` block, so `driver` stops the instance and
       `tools/ini_set.py` writes atomically. New blocker: the frame is still all
-      zeros — palette vs drawing is unresolved (the memory route hangs under a
-      graphics load). Toggle list and evidence: `findings/oracle.md` section
-      "The S3 256-colour driver".
+      zeros — carried forward as `B6` below (diagnosed 2026-12-07: the Trio64
+      blitter, not the palette). Toggle list and evidence: `findings/oracle.md`
+      section "The S3 256-colour driver".
+- [ ] [B6] **Live-oracle, narrowed (2026-12-07): the Trio64 blitter is the
+      blocker, not the palette.** The black frame is now attributed with
+      measurements (`findings/oracle.md`, the 2026-12-07 "later" section):
+      `tools/oracle.sh smoke` paints VESA 0x101 from the DOS prompt in 12 s
+      (65,280 non-black pixels, rows 0..102, 64 DAC colours), so the engine,
+      the DAC and the capture route are healthy; the S3 driver's entire I/O
+      trace is 24k writes to `0xBEE9` (the Trio64 BitBLT base) that the
+      engine's 8514/XGA-compatible handler drops as unhandled, the window it
+      leaves behind is untouched `0xFF`, and the visible bytes are a uniform
+      index 0 (proven by painting DAC entries 0 and 255 from outside). Every
+      `[display]`/`[boot]` toggle is refuted, including `vesa_nolfb`. So this
+      driver has no software fallback and no key will fix it. Next route (a
+      fetch, not a code change): **WfW 3.11's generic `SVGA256.DRV`**, a
+      software VESA 640x480x256 driver; fallbacks are an S3 driver from the
+      `0x9AE8` generation or an engine with a Trio64 BitBLT (DOSBox-X, which
+      loses the REST automation). Win 3.1's `8514.DRV` is *not* one — the
+      engine maps the 8514 register set at the S3 base only. The
+      2026-12-04 reference frames are gone (they were in `/tmp`), so
+      `oracle_menu` keeps skipping until a driver draws.
 
 ### P4 — Side-by-side verification harness (STARTED 2026-12-03)
 - [x] **The original now runs headless.** `dosbox-automation` 0.85.1 + Win 3.1

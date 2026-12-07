@@ -10,6 +10,7 @@
 #   tools/oracle.sh run         boot Windows and the game, wait for the menu
 #   tools/oracle.sh capture     save reference frames (+ raw, info, text)
 #   tools/oracle.sh verify      check VESA 0x101 and diff the engine against it
+#   tools/oracle.sh smoke       prove the engine draws 640x480x256 (no Windows)
 #   tools/oracle.sh all         prep, restore-or-install, driver, run, capture,
 #                               verify
 #   tools/oracle.sh doctor      report what is present and what is missing
@@ -593,6 +594,57 @@ except Exception: print("")' 2>/dev/null || true)
         --json "$REFS/compare.json"
 }
 
+# smoke: prove the *engine* renders VESA 640x480x256, with no Windows in the
+# way. Builds tools/vtest.S into VTEST.COM, cold boots to the DOS prompt, runs
+# it, captures a frame and requires the rolling pattern to be visible. When the
+# oracle's frame is black this is the measurement that says whether the fault
+# is the engine or a display driver that never draws (findings/oracle.md).
+smoke() {
+    need python3; need curl
+    command -v as >/dev/null 2>&1 || die "missing dependency: as (GNU assembler)"
+    command -v ld >/dev/null 2>&1 || die "missing dependency: ld"
+    step "engine smoke test: VESA 0x101 + DAC + capture (no Windows)"
+    _tmp=$ORACLE_DIR/smoke
+    mkdir -p "$_tmp" "$C/TEST"
+    as --32 -o "$_tmp/vtest.o" "$REPO/tools/vtest.S"
+    ld -m elf_i386 -Ttext 0x100 --oformat binary -o "$C/TEST/VTEST.COM" "$_tmp/vtest.o"
+    say "  built C:\\TEST\\VTEST.COM ($(wc -c < "$C/TEST/VTEST.COM") bytes)"
+    stop >/dev/null 2>&1 || true
+    start
+    sleep 2
+    send 'c:\test\vtest.com\r'
+    sleep 5
+    _raw=$_tmp/vtest.raw.bin
+    curl -sS -m 20 -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+         -H 'X-Client: oracle' -H 'Accept: application/octet-stream' \
+         "$API/video/frame" -o "$_raw"
+    if python3 - "$_raw" <<'PY'
+import sys
+raw = open(sys.argv[1], 'rb').read()[15:]   # 15-byte frame header
+w, h, pitch = 640, 480, 2560
+painted = sum(1 for i in range(0, len(raw), 4) if raw[i] | raw[i+1] | raw[i+2])
+rows = set()
+for y in range(0, h, 2):
+    base = y * pitch
+    if any(raw[base + x * 4] or raw[base + x * 4 + 1] or raw[base + x * 4 + 2]
+           for x in range(0, w, 2)):
+        rows.add(y)
+print("  %d non-black pixels, %d distinct bytes" % (painted, len(set(raw))))
+print("  rows with content: %s" % (("%d..%d" % (min(rows), max(rows))) if rows else "none"))
+ok = painted > 60000 and rows and max(rows) < 110
+print("  %s" % ("PASS: the engine paints VESA 0x101 through the standard DAC"
+                if ok else "FAIL: no pattern -- the engine or the capture is broken"))
+sys.exit(0 if ok else 1)
+PY
+    then
+        _rc=0
+    else
+        _rc=1
+    fi
+    stop >/dev/null 2>&1 || true
+    return $_rc
+}
+
 doctor() {
     step "environment"
     _yes() { printf '  [x] %s\n' "$*"; }
@@ -645,6 +697,7 @@ case "$cmd" in
     run)      boot_game ;;
     capture)  capture "$@" ;;
     verify)   verify ;;
+    smoke)    smoke ;;
     reboot)
         # Cold-boot the guest: the warm path is what loses 256-colour mode.
         stop; start; boot_game ;;
