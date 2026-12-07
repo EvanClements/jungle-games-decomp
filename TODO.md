@@ -730,10 +730,18 @@ must not be built on.
       nibble only); VK 0x100 rejected (original overruns into the device
       block); chord VK 0 = unbound. Test: `test_input_action_layer`.
       Detail: `findings/input_path_p3.md` §7.
-- [ ] [B3] Fix builtin 137 to real `488e` semantics (owner map `DS:0x48CB`,
-      mode 0 = release only, other-player guard, kind 2 → unbind the other
-      slot). Today it only flips `status`, so player switches leave stale
-      bindings.
+- [x] **Builtin 137 — real `488e` semantics, ported 2026-12-07.** The owner
+      map write (`DS:0x48CB[base]`, both modes), the mode-0 "release only"
+      (it skips the *other* player's unbind but still runs the own dispatch
+      tail), the other-player guard (`owner[obase] == other`), and the kind
+      dispatch (1/2/5 → `3d06`/`4fde`/`73fe`; only the keyboard binder is
+      modelled). Corrected the kind numbering: **keyboard is kind 2**
+      (`4fde`), not 1 (the engine's stub had 1 = the joystick binder).
+      Dispatch uses the kind the slot had on entry, because the engine's attach
+      stands in for the missing device-open path (builtin 120's `S_076`).
+      Tests: `test_builtin_137` + `test_builtin_137_semantics`; corpus counts
+      unchanged (shipped sites still have `+0x1FF == 0`, so they bind action
+      0xFF, which names no chord). Detail: `findings/input_path_p3.md` §1.7.
 - [x] **Q1 answered 2026-12-04.** The window proc `FUN_1008_f1c8` sends
       WM_KEYDOWN/UP to `2f72`/`304e`, which call `4e6e`/`4efc` when
       `DS:0x5A53` is set and then read the tag-0x0C script table at

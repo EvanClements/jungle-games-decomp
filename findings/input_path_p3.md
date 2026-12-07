@@ -50,6 +50,26 @@ Segment words 0x64/0x70/0x7C/0x88 are unrelocated NE numbers: four cross-segment
 
 **2.2 Chord record `DS:0x3C + slot*12` = six `{u8 vk, u8 state}` pairs.** Builtin 107 (`FUN_1008_5066`, flat 0x6246) switches on the *position* byte (chain 0x624e-0x6261) and stores **one byte**: 1→+0x08, 2→+0x0A, 3→+0x00, 5→+0x02, 6→+0x06, 7→+0x04 (stores 0x627a/0x6296/0x62b2/0x62ce/0x62ea/0x6306); position 4 and everything else fall to 0x630a. The field→offset table in the existing findings is **confirmed byte-for-byte**, but 107 writes only the **vk** byte; each pair's **state** byte is written by other code (Q3). Slot = byte `[bp+8]`, `slot*12` on an 8-bit register.
 
+**Ported 2026-12-07** (`runtime.c` case 137 + `jg_runtime_input_set_device`).
+Two details the body settles that the earlier note had loose:
+
+- 488e's own dispatch tail (flat `0x5b13`) runs for **both** modes: a mode-0 call
+  still writes the owner map *and* re-binds the own action through its kind's
+  binder. "Mode 0 = release only" refers to skipping the other player's unbind,
+  not to skipping the own bind.
+- The kind byte `+0x1FB` is the binder selector and the *keyboard is 2*, not 1
+  (kind 1 → `3d06`, 2 → `4fde`, 5 → `73fe`); the engine's earlier keyboard stub
+  wrote 1, which is the joystick binder. The engine now uses
+  `JG_INPUT_KIND_KEYBOARD = 2` and keeps 1/5 as stubs. `488e` never writes
+  `+0x1FB`; the engine's attach still records the keyboard kind because it has
+  no device-open path (builtin 120's `S_076` window), and it dispatches on the
+  kind the slot had on entry.
+- Shipped sites are all `137 v13fe 1` with `+0x1FF` still 0 (nothing opens a
+  device yet), so the port writes owner map slot 0 and binds action 0xFF, which
+  names no chord: the corpus counts are unchanged. Tests:
+  `test_builtin_137_semantics` (owner write on both modes, other-player unbind,
+  the owner-byte guard, own bind on release, joystick stubs on both sides).
+
 **2.3 Masks / tables / globals.** `DS:0x48D1[action]` = held-modifier mask (bits 1/2/4/8), cleared by 4fde (flat 0x61ef), OR'ed by 4e6e (flat 0x60ab), AND-cleared by 4efc (flat 0x6143). `DS:0x54[mask]` = 16-entry byte table mask→code, `0x88` = "no dispatch" (data, not in this dump — Q4). `DS:0x48CB[state_byte]` = 256-byte device-owner map `+0x1FF → player` (flat 0x5a8d = 1008:48ad; `stream_builtins.csv`'s `0x48CA` is off by one). `DS:0x5A5D` = input **and** frame-logic disable; `DS:0x5A62` = "do frame work".
 
 **2.4 What clears what, when**
@@ -86,7 +106,8 @@ Existing surface: `rt->keys[256]` + `jg_runtime_set_key`/`_key_down` (47), `rt->
 3. `jg_runtime_input_key_down/up(rt, u16 vk)` = 4e6e / 1008:4efc, returning the original 1/0, plus two `jg_runtime_ops` hooks for the unresolved bodies: `input_mask_normalise(ctx, action)` (dda6) and `input_dispatch(ctx, action_plus_1, code)` (3fe4). Defaults: no-op / record-only — do not guess.
 4. Level seed: `bool (*key_is_down)(ctx, u16 vk)` in `jg_runtime_ops`, default `jg_runtime_key_down`, so 4fde stays platform-free.
 5. Settle timer: `{u8 action; bool live; u32 deadline;} input_settle[8]` serviced in `jg_scene_tick` before timers (the script timer table carries handles only); document the ms assumption.
-6. Fix `case 137` to real 488e semantics: write `device_owner[slot+0x1FF]`, mode 0 = release only, the other-player guard, kind dispatch (2 → `jg_runtime_input_bind(rt, 0, other+0x1FF-1)`; 1/5 → `3d06`/`73fe` stubs returning 0). Today it only flips `status`, so player switches leave stale bindings.
+6. ~~Fix `case 137` to real 488e semantics~~ **ported 2026-12-07** (below), so player
+   switches no longer leave stale bindings.
 7. Platform (`platform.h`, `sdl3.c`, `main.c`): KEYDOWN/KEYUP → `jg_runtime_set_key` + `jg_scene_dispatch_key` (existing) **and** `jg_runtime_input_key_down/up`. MOUSEBUTTONDOWN/UP → map SDL left/right/middle to VK 1/2/4 and feed `jg_runtime_set_key` (proven) plus the action handlers (inferred; gate/comment, Q1).
 8. Focus loss (existing `jg_scene_focus`): synthesise key-up + `set_key(false)` for every held VK so latches re-arm and nothing sticks.
 9. Do **not** port the `DS:0x4ADB` 4-slot model for mouse buttons; leave slots 2/3 stored-but-undispatched and record the contradiction (§5).

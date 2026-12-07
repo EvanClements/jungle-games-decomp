@@ -979,8 +979,15 @@ uint16_t jg_runtime_chord_word(const jg_runtime *rt, unsigned slot,
 
 jg_input_device jg_runtime_input_device(const jg_runtime *rt, unsigned player) {
     if (rt && player < JG_INPUT_SLOTS) return rt->input_device[player];
-    jg_input_device none = {0, 0};
+    jg_input_device none = {0, 0, 0};
     return none;
+}
+
+void jg_runtime_input_set_device(jg_runtime *rt, unsigned player, uint8_t kind,
+                                 uint8_t base) {
+    if (!rt || player >= JG_INPUT_SLOTS) return;
+    rt->input_device[player].type = kind;
+    rt->input_device[player].base = base;
 }
 
 size_t jg_runtime_timer_count(const jg_runtime *rt) { return rt->timer_count; }
@@ -2091,34 +2098,72 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         return 0;                     /* the helper returns nothing */
     }
     case 137: {                       /* 1008:1a3a, wrapper case 0x89 ->
-                                         FUN_1008_488e(mode, player): attach /
-                                         release one player's input device.
-                                         Case 0x89 pops the top word as the
-                                         mode, so the script's first argument
-                                         is the player index and the second
-                                         the mode; mode != 0 attaches, 0
-                                         releases. All 5 shipped sites are
-                                         `137 v13fe 1` -- player = the caller's
-                                         player argument, mode = 1. The
-                                         original then unbinds the other player
-                                         and dispatches on the device kind byte
-                                         (+0x1FB: 1/2/5 -> 3d06/4fde/73fe),
-                                         keyed into the DS:0x48CA kind->player
-                                         map by the +0x1FF byte; neither that
-                                         dispatch nor the joySetCapture /
-                                         GetKeyState backend is modelled here
-                                         (the latter belongs to the platform
-                                         reader), so an attach records the
-                                         keyboard stub kind. */
+                                         FUN_1008_488e(mode, player). The
+                                         script pushes (player, mode); the
+                                         helper swaps them, so args[0] is the
+                                         player and args[1] the mode. Decoded
+                                         from the body (flat 0x5a6e):
+
+                                           si   = 0x44BA + player*0x200
+                                           base = si[+0x1FF]            (byte)
+                                           owner[base] = player        (DS:0x48CB)
+                                           if (mode == 0) -> own dispatch
+                                           other = (player+1) & 1
+                                           if (other[+0x1FF] && owner[other[+0x1FF]] == other)
+                                               dispatch on other[+0x1FB] kind:
+                                                 1 -> 3d06(0, obase-3)
+                                                 2 -> 4fde(0, obase-1)   << unbind
+                                                 5 -> 73fe(0, obase-5), +0x5A54 = (base==5)
+                                           own dispatch on si[+0x1FB] kind:
+                                                 1 -> 3d06(1, base-3)
+                                                 2 -> 4fde(1, base-1)    << bind
+                                                 5 -> 73fe(1, base-5), +0x5A54 = 1
+
+                                         Only the keyboard binder (4fde) is
+                                         modelled; 3d06/73fe are the joystick
+                                         paths and stay stubs. The shipped
+                                         sites are all `137 v13fe 1`, i.e. an
+                                         attach with no device opened, so base
+                                         is 0 until the platform seam sets it
+                                         (builtin 120's S_076 window). */
         if (argc < 2) return 0;
         uint16_t player = (uint16_t)args[0];
         if (player > 1) return 0;
+        jg_input_device *d = &rt->input_device[player];
+        uint8_t base = d->base;
+        uint8_t kind = d->type;                      /* the +0x1FB byte */
+        rt->input_owner[base] = (uint8_t)player;     /* always, both modes */
         if (args[1] != 0) {
-            rt->input_device[player].type = JG_INPUT_TYPE_KEYBOARD;
-            rt->input_device[player].status = 1;
+            /* Attach: release the other player's binding if that slot still
+               owns it (the stale-binding bug), then record the keyboard stub
+               kind -- 488e itself never writes +0x1FB; the engine has no
+               device-open path, so the attach stands in for it, and the
+               dispatch below uses the kind the slot had on entry. */
+            d->status = 1;
+            unsigned other = (unsigned)((player + 1) & 1);
+            const jg_input_device *o = &rt->input_device[other];
+            if (o->base != 0 && rt->input_owner[o->base] == (uint8_t)other) {
+                switch (o->type) {
+                case JG_INPUT_KIND_KEYBOARD:
+                    jg_runtime_input_bind(rt, 0, (uint8_t)(o->base - 1));
+                    break;
+                case JG_INPUT_KIND_JOY1:
+                case JG_INPUT_KIND_JOY5:
+                default:
+                    break;   /* 3d06 / 73fe: joystick binders, not modelled */
+                }
+            }
         } else {
-            rt->input_device[player].status = 0;
+            d->status = 0;                            /* mode 0: release only */
         }
+        switch (kind) {                               /* own dispatch tail */
+        case JG_INPUT_KIND_KEYBOARD:
+            jg_runtime_input_bind(rt, 1, (uint8_t)(base - 1));
+            break;
+        default:
+            break;                                    /* 3d06 / 73fe stubs */
+        }
+        if (args[1] != 0) d->type = JG_INPUT_TYPE_KEYBOARD;  /* stub */
         return 0;
     }
     case 112:                         /* A_025: audio play; not wired yet */

@@ -389,22 +389,35 @@ uint16_t          jg_runtime_chord_word(const jg_runtime *rt, unsigned slot,
 /* Per-player input device (builtin 137, JUNGLE.EXE 1008:1a3a ->
    FUN_1008_488e(mode, player)). The original keeps two 0x200-byte device
    slots at DS:0x44BA + player*0x200: the device kind byte at +0x1FB (values
-   1/2/5 dispatch to the per-kind binder) and a key-config/action byte at
-   +0x1FF, which keys the DS:0x48CA kind -> player map. The engine models only
-   what the shipped call sites need -- which kind, attached or released, for
-   two players. Nothing polls the device yet: the joySetCapture/GetKeyState
-   backend belongs to the platform reader. */
-typedef struct { uint8_t type; uint8_t status; } jg_input_device;
+   1/2/5 dispatch to the per-kind binder 3d06/4fde/73fe) and the action-base
+   byte at +0x1FF, which indexes the DS:0x48CB kind -> player map (the engine's
+   input_owner table) and names the action the binder installs: `base - kind`.
+   137 writes that map on every call, and on attach it additionally releases
+   the *other* player's binding through its kind's binder. Nothing polls the
+   device yet: the joySetCapture/GetKeyState backend belongs to the platform
+   reader. */
+typedef struct { uint8_t type; uint8_t status; uint8_t base; } jg_input_device;
 
-/* Keyboard device kind written by builtin 137. The original reads the kind
-   from the WIN.INI profile (InputMethod1/InputMethod2); until that path
-   exists every attach is a keyboard attach (deliberate stub: no shipped site
-   attaches anything else). */
-#define JG_INPUT_TYPE_KEYBOARD 1u
+/* Device kinds as 488e dispatches them (the +0x1FB byte). The original reads
+   the kind from the WIN.INI profile (InputMethod1/InputMethod2); until that
+   path exists every attach is a keyboard attach (deliberate stub: no shipped
+   site attaches anything else), and the keyboard kind is 2 because 4fde is the
+   key-action binder 488e calls for it. Kinds 1 and 5 are the joystick binders
+   3d06/73fe, which are not modelled. */
+#define JG_INPUT_KIND_JOY1     1u
+#define JG_INPUT_KIND_KEYBOARD 2u
+#define JG_INPUT_KIND_JOY5     5u
+#define JG_INPUT_TYPE_KEYBOARD JG_INPUT_KIND_KEYBOARD
 #define JG_INPUT_SLOTS 2u
 
 /* Device of player 0/1; a player outside 0..1 yields {0, 0}. */
 jg_input_device   jg_runtime_input_device(const jg_runtime *rt, unsigned player);
+
+/* Write the device slot the original keeps at DS:0x44BA + player*0x200. The
+   engine has no device-open path (that is builtin 120's S_076 window), so the
+   platform seam and the tests set `kind`/`base` here. */
+void              jg_runtime_input_set_device(jg_runtime *rt, unsigned player,
+                                              uint8_t kind, uint8_t base);
 
 /* Mouse-over handler (builtin 111, JUNGLE.EXE FUN_1008_3604). The builtin
    registers a type-14 command stream (a handle; 0 detaches) and returns the

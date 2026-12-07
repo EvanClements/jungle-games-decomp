@@ -1791,6 +1791,102 @@ static int test_builtin_137(void) {
     return 0;
 }
 
+/* FUN_1008_488e's real body: the DS:0x48CB owner map is written on every
+   call, mode 0 is release-only, and an attach also releases the *other*
+   player's binding when that slot still owns it. Actions come from the slot's
+   +0x1FF base byte: a keyboard device binds/unbinds action base-1 through
+   4fde, which is the key-action layer, so a stale binding is observable as a
+   key that still dispatches after a player switch. */
+static int test_builtin_137_semantics(void) {
+    call_log log;
+    memset(&log, 0, sizeof log);
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.call_script = mock_script;
+    ops.ctx = &log;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    log.rt = rt;
+
+    /* Two chord records: action 0 on vk 0x46, action 1 on vk 0x56. */
+    static const int32_t field[6] = { 3, 5, 7, 6, 1, 2 };
+    for (int i = 0; i < 6; i++) {
+        const int32_t a[3] = { 0, field[i], i == 0 ? 0x46 : 0x56 };
+        CHECK(builtin_n(rt, 107, a, 3) == 0);
+    }
+    const int32_t chord1[3] = { 1, field[0], 0x56 };
+    CHECK(builtin_n(rt, 107, chord1, 3) == 0);
+
+    /* Open both device slots: player 0 keyboard base 1 (action 0), player 1
+       keyboard base 2 (action 1). The +0x1FB kind for the keyboard is 2. */
+    jg_runtime_input_set_device(rt, 0, JG_INPUT_KIND_KEYBOARD, 1);
+    jg_runtime_input_set_device(rt, 1, JG_INPUT_KIND_KEYBOARD, 2);
+    CHECK(jg_runtime_input_device(rt, 0).base == 1);
+
+    /* Player 0 attaches: binds action 0 (base-1) and writes owner[1] = 0. */
+    const int32_t attach0[2] = { 0, 1 };
+    CHECK(builtin_n(rt, 137, attach0, 2) == 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 0);      /* bound: dispatched */
+    jg_runtime_input_key_up(rt, 0x46);
+
+    /* Player 1 attaches: the other-player guard passes (owner[1] == 0 == the
+       other player), so player 0's action is unbound. Its key no longer
+       dispatches, and player 1's own action 1 does. */
+    const int32_t attach1[2] = { 1, 1 };
+    CHECK(builtin_n(rt, 137, attach1, 2) == 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 1);      /* stale binding gone */
+    CHECK(jg_runtime_input_key_down(rt, 0x56) == 0);
+
+    /* Guard: with the owner byte pointing at the *wrong* player the unbind is
+       skipped, so a re-attach leaves the other player's binding alone. */
+    CHECK(builtin_n(rt, 137, attach0, 2) == 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 0);      /* player 0 bound */
+    jg_runtime_input_key_up(rt, 0x46);
+    jg_runtime_input_set_owner(rt, 1, 1);                 /* owner[1] = 1, not 0 */
+    CHECK(builtin_n(rt, 137, attach1, 2) == 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x46) == 0);      /* still bound */
+    jg_runtime_input_key_up(rt, 0x46);
+
+    /* Mode 0 is release-only: it still writes the owner map (back to player 0)
+       but never unsets the other player's binding. */
+    const int32_t release0[2] = { 0, 0 };
+    CHECK(builtin_n(rt, 137, release0, 2) == 0);
+    CHECK(jg_runtime_input_device(rt, 0).status == 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x56) == 0);      /* player 1 keeps it */
+    jg_runtime_input_key_up(rt, 0x56);
+
+    /* Joystick kinds are 3d06 / 73fe stubs: an attach of kind 1 or 5 binds
+       nothing of its own. Action 1 gets a second chord word (vk 0x48) so the
+       binding is observable; builtin 107 only models the two player chords
+       (slots 0/1), which is also the only action range the engine needs. */
+    static const int32_t chord1b[3] = { 1, 5, 0x48 };     /* field 5 -> down */
+    CHECK(builtin_n(rt, 107, chord1b, 3) == 0);
+    jg_runtime_input_set_device(rt, 0, JG_INPUT_KIND_JOY1, 2);   /* action 1 */
+    const int32_t attach0_joy[2] = { 0, 1 };
+    CHECK(builtin_n(rt, 137, attach0_joy, 2) == 0);        /* own: 3d06 stub */
+    CHECK(jg_runtime_input_key_down(rt, 0x48) == 1);      /* action 1 not bound */
+
+    /* As the *other* player, a joystick slot makes an attach unbind nothing:
+       bind action 1 by hand, then attach the keyboard player (own action 0)
+       and check the binding is untouched. With a keyboard kind in that slot
+       the same attach sweeps it -- the difference the kind byte makes. */
+    jg_runtime_input_bind(rt, 1, 1);
+    CHECK(jg_runtime_input_key_down(rt, 0x48) == 0);
+    jg_runtime_input_key_up(rt, 0x48);
+    jg_runtime_input_set_device(rt, 0, JG_INPUT_KIND_JOY5, 2);
+    jg_runtime_input_set_device(rt, 1, JG_INPUT_KIND_KEYBOARD, 1);
+    CHECK(builtin_n(rt, 137, attach1, 2) == 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x48) == 0);      /* stub: still bound */
+    jg_runtime_input_key_up(rt, 0x48);
+
+    jg_runtime_input_set_device(rt, 0, JG_INPUT_KIND_KEYBOARD, 2);
+    CHECK(builtin_n(rt, 137, attach1, 2) == 0);
+    CHECK(jg_runtime_input_key_down(rt, 0x48) == 1);      /* keyboard: unbound */
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Tag 0x1E: FUN_1008_ea92 queues one deferred script call and FUN_1008_35de
    drains the queue once per main-loop iteration. The record's three words are
    uid-space: the handler arrives as a handle and the queue stores it back as a
@@ -3349,6 +3445,7 @@ int main(void) {
     if (test_builtin_cursor_reentrant()) return 1;
     if (test_builtin_107()) return 1;
     if (test_builtin_137()) return 1;
+    if (test_builtin_137_semantics()) return 1;
     if (test_tag1e_queue()) return 1;
     if (test_tag4_click()) return 1;
     if (test_builtin_strcmp()) return 1;
