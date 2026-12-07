@@ -361,22 +361,25 @@ with its *type-15 frame index advanced 0 -> 1*. That frame is an **orange**
 variant of the sign: 937 pixels change inside (446,99)-(518,160) at tick 60,
 and by tick 200 the object is back on the blue frame.
 
-**What the original does**: nothing visible. With the pointer verified on the
-sign (closed loop, cursor at (483,131)), three captures 450 ms apart and three
-with the pointer parked elsewhere are **identical inside the sign box**
-(0 px within each group); the only difference between the groups is the cursor
-itself (374 px). A press-hold-release at the same point (blind, fresh boot)
-also leaves the sign at 0 px difference. A click there starts nothing visible
-within 3 s, and the guest then hides the pointer — so the click *reaches* the
+**What the original does**: nothing visible -- **superseded below** (the
+flashes are ~0.2 s long and this protocol started too late; the sign *does*
+go orange). With the pointer verified on the sign (closed loop, cursor at
+(483,131)), three captures 450 ms apart and three with the pointer parked
+elsewhere are **identical inside the sign box** (0 px within each group); the
+only difference between the groups is the cursor itself (374 px). A
+press-hold-release at the same point (blind, fresh boot) also left the sign at
+0 px difference -- a measurement with the same timing limitation. A click there starts nothing visible
+within 3 s, and the guest then hides the pointer -- so the click *reaches* the
 game, but the sign neither highlights on hover nor acts on that single click.
 
-So the engine paints a state the original never shows, and the first suspect is
-the frame index: on a tag-0x05 rebind the engine advances the object's type-15
-frame (0 -> 1), while the original evidently keeps drawing frame 0. The next
-experiment is cheap now that the tooling exists: capture the *held* state at a
-point the original does react to (once one is known), and read `S_039`'s frame
-handling in JUNGS01 (`1000:45b2` / `4b16`) to see whether it keeps `obj+0x46`
-or resets it.
+So the engine paints a state the original never shows (or so it looked), and
+the first suspect is the frame index: on a tag-0x05 rebind the engine advances
+the object's type-15 frame (0 -> 1), while the original evidently keeps drawing
+frame 0. The next experiment is cheap now that the tooling exists: capture the
+*held* state at a point the original does react to (once one is known), and
+read `S_039`'s frame handling in JUNGS01 (`1000:45b2` / `4b16`) to see whether
+it keeps `obj+0x46` or resets it. **Both were done the same day -- see below:
+the sign does go orange, and the frame rule was never the cause.**
 
 **Follow-up, same day: the suspect is dead, and the orange is a burst.**
 `S_039`'s frame handling is one routine, `FUN_1000_6364` (contract in
@@ -392,8 +395,8 @@ The chain that does is the shipped content's own: JUNGMAIN `res62` ends with
 hovered object's own script* through tag 0x41 with arg1 = 1/0), and the enter
 arm rebinds the object to behaviour `res105` = kind 1 `[0,1]`, interval
 333 ms. The sign's bank `res123` holds **two** frames (0x8b4b blue, 0x8b4c
-orange), so the count gate passes and frame 1 is exactly
-what the scripts ask for. The original's `35cc` steps on the first tick after
+orange), so the count gate passes and frame 1 is exactly what the scripts ask
+for. The original's `35cc` steps on the first tick after
 the rebind too (a zeroed deadline is already due), so a *transient* orange is
 the faithful reading of the engine's behaviour, not a divergence.
 
@@ -405,20 +408,61 @@ bursts. A capture protocol that starts seconds after the pointer arrives (the
 pin sweep plus the closed-loop probes take longer than that) cannot see them,
 so the earlier "the original never highlights" result is **not yet evidence**.
 
-One new lead points the other way, though: the sprite path `FUN_1008_23c8`
-also *drags* the hit object by the pointer delta on every move (`S_051` ->
-`FUN_1000_37ca` relative, with `DS:0x10AE/0x10B0` as the last-hit point). The
-original's sign never shifts while the pointer is walked across it, which says
-`S_029` did not return that object at all -- so check both: the burst (does it
-exist?) and the miss (why is the object not hit?). The engine does not port
-that drag; `findings/input_path_p3.md` §6.1's click path is the related decode.
+**The oracle says the burst is real (2026-12-07, same day).** Measured with
+`tools/oracle_mouse.py probe X Y --box L,T,R,B [--blind]`, which pins away from
+the target, waits for the box to settle, captures a baseline, then makes the
+move and captures raws back-to-back from the same process -- no gap between the
+last move event and the first capture, which is what the earlier protocol got
+wrong. On a fresh boot the guest draws no cursor, so the pointer is placed
+blind (pin to the corner with 200 x (-25,-25), then one scaled move). Diff
+inside the sign box, cursor pixels masked:
 
-Next experiment (costs one oracle boot): put the pointer on the sign and
-capture ~100 ms apart for 1.5 s, starting with the move itself; diff inside the
-sign box with the cursor masked. If 937-ish px appear and vanish, B1's
-remaining work is the *click* half, not the hover. If the box stays empty, the
-miss is upstream of the handler: the transformed point (`FUN_1008_26e2`), the
-view playfield rect (`ctx+0x862..0x868`), or `obj+0x4E`/`+0x5D` in `S_029`.
+| t after the pointer lands | sign box |
+|---|---|
+| 0.00 - 0.16 s | unchanged (blue) |
+| 0.16 - 0.47 s | 53 px at (484,132)-(495,151) -- **the cursor glyph itself** |
+| **0.47 - 0.69 s** | **937 px over (441,99)-(525,160) -- the orange sign; the crop is unmistakable** |
+| 0.70 s - 4.0 s | back to blue; only the cursor's 53 px remain |
+
+A later run with the probe, on a menu that had cycled back to the painted
+phase, saw **two** bursts 0.67 s apart (973 px at +1.12 s, blue again at
++1.47 s, 937/973 px at +1.79 s) and a 605-px intermediate frame between them --
+so the two-burst shape the engine shows is the original's shape too, and the
+earlier "the original never shows it" was purely a sampling artifact.
+
+**Phase matters.** The menu's idle animation periodically rolls the signs up
+(a later capture shows every sign blank and Timon and Pumbaa walking across;
+the signs come back some ten seconds later). A probe run during that phase
+measures nothing at all -- pointer moves included -- so any hover/click
+measurement has to check that the sign is painted in the baseline, not just
+that the box is stable.
+
+What still differs is the *schedule*, and the click:
+
+- The engine bursts from about tick 1 to tick 21 (orange measured at ticks
+  5-20 = 80-320 ms after the mouse is set, blue again at 25-40) and a second
+  time at ticks 50-60 (800-960 ms); the original's first burst was at 0.47-0.69 s
+  and its second 0.67 s later. Same two-burst shape, but the port starts ~0.4 s
+  earlier and the gap is shorter -- the engine's event drain and animate pass
+  are ordered differently from the original's main loop. Worth reconciling,
+  but it is a timing divergence, not a content one.
+- The click half is unchanged: a blind press-release with the pointer verified
+  on the sign (same placement that produces the orange) still leaves the menu
+  up for 6 s. Since the hover path proves `S_029` finds this object, the click
+  failure is *not* a hit-test miss -- look at the button path itself
+  (`FUN_1008_2b04`'s gates `DS:0x5A54/0x5A44/0x5A5D/0x5A66`, the
+  `payload+0x11`/`+0x0E`/`+0` script selection, and whether the tag-0x04
+  region table is what the sign relies on).
+
+The sprite path `FUN_1008_23c8` also *drags* the hit object by the pointer
+delta (`S_051` -> `FUN_1000_37ca` relative, last-hit point in
+`DS:0x10AE/0x10B0`), yet the sign does not shift when the pointer lands on it.
+Either the drag is gated somewhere unread so far, or the pointer's first hit
+arrives with a delta the object's own behaviour undoes; the engine does not
+port the drag (`findings/input_path_p3.md` §6.1 is the related decode). Note
+that on the very first hit `DS:0x10AE/0x10B0` are still zero, so a naive port
+would throw the sign 483 px right and 131 px down -- do not add it without
+settling that.
 
 ### How to inspect the guest while the *game* runs (2026-12-07, corrected)
 

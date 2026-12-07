@@ -1030,41 +1030,32 @@ must not be built on.
       painted pixels; ~19 s, ctest `pack_gate`). Not converted: the bytecode
       itself -- the VM still interprets the shipped command streams; an IR would
       replace the pack's slot 5, which is why the pack is the seam.
-- [ ] [B1] Menu hover/click handlers firing. **Measured against the oracle
-      2026-12-07** (`findings/oracle.md`, "B1: the menu's pointer"), which
-      closes the "can we even aim the pointer" question: `tools/oracle_mouse.py`
-      pins, learns the guest's ~2.0x cursor scale and converges in one step, and
-      `oracle.sh pointer X Y` wraps it. What it settled:
-      (1) the engine runs the hover handler and rebound the sign
-      (behaviour 0x2c -> 0x69, type-15 frame 0 -> 1), painting an **orange**
-      variant inside (446,99)-(518,160); the original's captures (450 ms apart,
-      taken after the pin/probe sequence) show it identical on hover *and* on a
-      held press;
-      (2) one verified click on the sign starts nothing visible in the original
-      within 3 s (it *does* reach the game: the guest then hides the cursor), so
-      the "menu reacts" half still needs the right hot spot/gesture.
-      **2026-12-07 (later), the frame rule is decoded and the premise moved:**
-      `S_039`'s frame handling is `FUN_1000_6364` (contract in
-      `findings/descriptor_bank.md` §8: window = [first,last] from the record,
-      current clamped into it, endpoints gated on the object's frame count
-      obj+0x40, nothing written when rejected). It is now ported and tested,
-      and it does **not** explain the orange: kind 1 (res105 = [0,1], interval
-      333 ms) sets frame 0 on entry, the first tick steps to 1 (the original's
-      `35cc` does the same -- a zeroed deadline is due), and the sign's bank
-      `res123` really has 2 frames, so the gate passes. The engine's orange is a
-      **burst**: with `--mouse 483,131` the sign box differs by 937 px at ticks
-      10-20 and 50-60 and by 0 outside those windows (measured 2026-12-07), so
-      captures that start seconds after the pointer arrives cannot see it.
-      Also decoded: JUNGMAIN `res62` calls `111(64)`, `res64` is
-      `switch (v13fe) { IF v13ff 65 = v13fe else 66 = v13fe }` -- i.e. the
-      hover runs *the object's own script* (tag 0x41) with arg1 = 1/0 -- and
-      the sprite path `FUN_1008_23c8` also **drags** the hit object by the
-      pointer delta (`S_051`) on every move, which the original's sign never
-      does.
-      Next: capture the original *immediately* after the pointer arrives (about
-      100 ms apart for 1.5 s) and look for the burst; if it is absent, the miss
-      is upstream of the handler (the transformed point `26e2`, the view
-      playfield rect `ctx+0x862`, or `obj+0x4E`/`+0x5D` in `S_029`).
+- [ ] [B1] Menu hover **works**; the click handler still fires nothing.
+      Ground truth as of 2026-12-07 (`findings/oracle.md`, "B1: the menu's
+      pointer"): `tools/oracle_mouse.py` puts the guest's pointer on a screen
+      point (pin + learned ~2.0x scale, or `--blind` once the guest stops
+      drawing the cursor), and re-measured *immediately* after the move the
+      original **does** flash the SLINGSHOOTER sign orange -- 937 px inside
+      (441,99)-(525,160), from ~0.47 s to ~0.69 s after the pointer lands, then
+      blue again. Same size, same box as the engine's frame-1 variant, so the
+      earlier "the engine paints a state the original never shows" was a
+      capture-timing artifact and the hover half of B1 is closed.
+      What is left:
+      (1) **the click**. A blind press-release on the sign (the same placement
+      that produces the orange) still leaves the menu up for 6 s. The hover
+      proves `S_029` finds the object, so it is not a hit-test miss: check
+      `FUN_1008_2b04`'s gates (`DS:0x5A54/0x5A44/0x5A5D/0x5A66`), the
+      `payload+0x11`/`+0x0E`/`+0` script selection, and whether the sign relies
+      on the tag-0x04 region table instead of the object script;
+      (2) **the engine's hover schedule**: one burst per hover is faithful, the
+      port bursts twice (ticks ~1-21 and 50-60) and starts earlier than the
+      original (~16-340 ms vs ~470-690 ms) -- find what re-runs the enter and
+      where the event drain sits relative to the animate pass.
+      Decoded on the way: the hover chain is JUNGMAIN `res62` -> `111(64)`
+      (register `res64`) -> `res64` runs the hovered object's own script with
+      arg1 = enter flag -> tag 0x05 rebinds the sign to `res105` = kind 1
+      `[0,1]` interval 333 ms on the 2-frame bank `res123`; `S_039`'s frame
+      rule (`FUN_1000_6364`) is ported and tested and is *not* the cause.
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 

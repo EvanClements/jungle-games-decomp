@@ -21,6 +21,13 @@ the pointer on a control is only meaningful if you know where it was.
 
     tools/oracle_mouse.py move 483 130 --capture /tmp/hover.png
     tools/oracle_mouse.py click 483 130 --capture /tmp/click.png
+    tools/oracle_mouse.py probe 483 131 --blind --box 441,99,527,162
+
+`probe` is the transient-state measurement: it pins away from the target,
+waits for the box to settle, captures a baseline, then moves and samples raws
+back-to-back, printing only the transitions. That is how the menu's hover was
+shown to flash the SLINGSHOOTER sign orange for ~0.2 s (findings/oracle.md);
+a capture taken later than that cannot see it.
 
 Environment: ORACLE_PORT (default 8387), ORACLE_DIR (default
 ~/.cache/jungle-oracle) for the api token. Needs python3 only.
@@ -170,9 +177,87 @@ class Oracle:
         return cur
 
 
+def burst(oracle, x, y, box, seconds, blind, scale, save_dir):
+    """Does the guest paint something in `box` right after the pointer arrives?
+
+    This is the measurement the menu's hover needed (findings/oracle.md): pin
+    away from the target, capture a baseline, then make the move and capture
+    raws back-to-back from *this* process -- the flash lasts ~0.2 s, so a gap
+    between the move and the first capture hides it. Prints only transitions
+    and returns the list of (t, diff) samples. """
+    oracle._request("POST", "/input/sequence", {"events": [
+        {"type": "mouse_move", "x_rel": -25, "y_rel": -25, "delay_ms": 2}
+        for _ in range(200)]})
+    # The menu keeps animating after it appears (the idle chain and the
+    # warthog), so a baseline taken at an arbitrary moment is not "unhovered
+    # and settled". Wait for two consecutive frames to agree inside the box.
+    time.sleep(1.0)
+    base = oracle.raw_frame()
+    for _ in range(30):
+        time.sleep(0.25)
+        nxt = oracle.raw_frame()
+        if box_diff(base, nxt, box) == 0:
+            base = nxt
+            break
+        base = nxt
+    else:
+        print("warning: the box never settled; the baseline may be mid-animation")
+    if blind:
+        oracle.nudge(int(round(x / scale)), int(round(y / scale)))
+    else:
+        oracle.move_to(x, y)
+    t0 = time.time()
+    samples = []
+    prev = None
+    while time.time() - t0 < seconds:
+        d = oracle.raw_frame()
+        n = box_diff(base, d, box)
+        samples.append((time.time() - t0, n))
+        if n != prev:
+            print(f"  +{samples[-1][0]:5.2f}s  changed-in-box {n}")
+            prev = n
+        if save_dir and n:
+            Path(save_dir).mkdir(parents=True, exist_ok=True)
+            (Path(save_dir) /
+             f"box_{samples[-1][0]:.2f}_{n}.raw").write_bytes(d)
+    hits = [t for t, n in samples if n > 50]
+    if hits:
+        print(f"burst: {len(hits)}/{len(samples)} samples differ, "
+              f"+{hits[0]:.2f}s .. +{hits[-1]:.2f}s")
+    else:
+        print("no burst: nothing in the box changed")
+    return samples
+
+
+def box_diff(a, b, box):
+    """Differing pixels inside (left,top,right,bottom), cursor pixels masked.
+
+    The guest's arrow is pure white, so a pure-white pixel on either side is
+    the cursor and is not counted (the same convention as compare_frames.py).
+    """
+    wa, ha, pa, _fa, _xa, ba = unpack(a)
+    _wb, _hb, pb, _fb, _xb, bb = unpack(b)
+    if (wa, ha) != (_wb, _hb):
+        return -1
+    n = 0
+    for y in range(box[1], min(box[3], ha)):
+        for x in range(box[0], min(box[2], wa)):
+            i = y * pa + x * 4
+            if ba[i:i + 3] == b"\xff\xff\xff" or bb[i:i + 3] == b"\xff\xff\xff":
+                continue
+            if ba[i:i + 3] != bb[i:i + 3]:
+                n += 1
+    return n
+
+
+def unpack(data):
+    w, h, pitch, fmt, pal = RAW_HEADER.unpack_from(data, 0)
+    return w, h, pitch, fmt, pal, data[RAW_HEADER.size:]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=("move", "click", "press"))
+    ap.add_argument("command", choices=("move", "click", "press", "probe"))
     ap.add_argument("x", type=int)
     ap.add_argument("y", type=int)
     ap.add_argument("--capture", metavar="FILE", help="save a PNG afterwards")
@@ -189,9 +274,22 @@ def main() -> int:
                          "once the game owns the pointer): pin + one scaled move")
     ap.add_argument("--scale", type=float, default=SCALE_DEFAULT,
                     help="guest cursor scale for --blind (default 2.0)")
+    ap.add_argument("--box", metavar="L,T,R,B",
+                    help="probe: the rect to watch (default the menu's sign)")
+    ap.add_argument("--seconds", type=float, default=1.5,
+                    help="probe: how long to sample after the move")
+    ap.add_argument("--save", metavar="DIR",
+                    help="probe: write the frames whose box changed as raws")
     a = ap.parse_args()
 
     oracle = Oracle(a.port, a.token)
+    if a.command == "probe":
+        box = tuple(int(v) for v in (a.box or "441,99,527,162").split(","))
+        if len(box) != 4:
+            print("error: --box wants L,T,R,B", file=sys.stderr)
+            return 2
+        burst(oracle, a.x, a.y, box, a.seconds, a.blind, a.scale, a.save)
+        return 0
     if a.blind:
         oracle.move_blind(a.x, a.y, a.scale)
         print(f"moved blind to ~{a.x},{a.y}")
