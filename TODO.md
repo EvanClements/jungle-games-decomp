@@ -385,7 +385,17 @@ end of this file.
       spots — **2026-12-07**: the manifest + paletted-PNG leg renders the menu
       byte-identically to the container leg (26/26 frames, `assets_gate`), and
       the oracle comparison against the live capture is 95.5% exact index
-      match. Audio + the script layer still come from the container; see P5.
+      match. Then the rest of the split landed the same day: type-7 audio from
+      the manifest (`jg_assets_sound`, 628/628 sounds identical) and the
+      script/object layer from a **script pack** (`tools/pack7l.py`, 26/26
+      frames plus identical scene statistics, ctest `pack_gate`), so a scene
+      runs off two project-built files. */
+- [x] **Converted runtime data is the only runtime input (2026-12-07).** Media
+      through `jungle/assets.[ch]` (manifest + paletted PNG + WAV) and
+      everything else through the script pack; `jg_assets_find_uid` carries the
+      media identity the pack no longer has headers for. The bytecode itself is
+      still the shipped streams -- an IR would replace the pack's slot 5, which
+      is the seam this shape was chosen for.
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
 
 ### Decisions / housekeeping
