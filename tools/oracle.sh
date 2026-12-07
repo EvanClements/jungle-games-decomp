@@ -11,6 +11,10 @@
 #                               (title screen first, then the palette gate)
 #   tools/oracle.sh capture     save reference frames (+ raw, info, text)
 #   tools/oracle.sh verify      check 640x480x256 and diff the engine against it
+#   tools/oracle.sh pointer X Y [--click] [--blind] [--capture F]
+#                               put the guest's pointer on a screen point (via
+#                               tools/oracle_mouse.py); --blind once the game
+#                               owns the pointer and hides the cursor
 #   tools/oracle.sh smoke       prove the engine draws 640x480x256 (no Windows)
 #   tools/oracle.sh all         prep, restore-or-install, svga-or-driver, run,
 #                               capture, verify, snapshot
@@ -705,6 +709,12 @@ wait_menu() {   # wait_menu [timeout_s]
     return 1
 }
 
+pointer() {   # pointer X Y [--click] [--blind] [--capture FILE]
+    _x=$1; _y=$2; shift 2 || true
+    python3 "$REPO/tools/oracle_mouse.py" move "$_x" "$_y" \
+        --port "$ORACLE_PORT" --token "$TOKEN_FILE" "$@" || return 1
+}
+
 capture() {   # capture [count] [interval_ms]
     _count=${1:-1}; _ms=${2:-300}
     start
@@ -855,6 +865,7 @@ case "$cmd" in
     status)   doctor ;;
     doctor)   doctor ;;
     text)     screen ;;
+    pointer)  pointer "$@" ;;
     type)     type_text "$*" ;;                  # literal, no Enter
     key)      key "$1" ;;                        # one KBD_* press+release
     send)     send "$*" ;;                       # \r = Enter

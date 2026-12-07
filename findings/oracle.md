@@ -332,7 +332,54 @@ match** (287,529 px), shared palette entries 200/200 of the engine's, 0 weak
 residual is the animated waterfall and the walking warthog, i.e. phase, not
 content -- the same cluster structure the earlier S3-era captures showed.
 
+### B1: the menu's pointer — hover and click, measured (2026-12-07)
+
+`tools/oracle_mouse.py` (also `tools/oracle.sh pointer X Y`) puts the guest's
+pointer on a screen point. There is no absolute positioning over the API, only
+relative motion, and the guest driver **clamps what one event delivers** (a
+single `-4000` sweep moves the cursor by a fraction of that), so the working
+recipe is: pin with 200 x `(-25,-25)` events, *learn* the scale with two probe
+moves, then iterate on `(target - cursor)/scale`. Measured scale on this
+configuration: **2.00x (x), 1.98x (y)**; convergence is one step from the pin.
+The read-out is the cursor itself: the Windows arrow is the only pure-white
+thing in a menu frame (73 px in a 9x18 box), and it starts at its top-left.
+
+Two traps, both hit before the numbers below:
+
+- **The pin sweep is a gesture.** Dragging the pointer across the menu fires
+  enter/leave for everything it crosses, and the guest's hover state persists,
+  so a capture taken after a sweep is not a "nothing hovered" baseline.
+- **The guest hides the cursor once it owns the pointer** (after the first
+  click the arrow is simply not drawn, and stays hidden across moves until the
+  game restarts). Position and capture *before* clicking, or use `--blind`
+  (pin + one scaled move, a few px of error).
+
+**What the engine does on hover** (object point (483,130), the SLINGSHOOTER
+sign; `jg_dump_frame --mouse`): the hover handler (res64) runs — script calls
+92 -> 94 — and object handle 0x7b is rebound from behaviour `0x2c` to `0x69`
+with its *type-15 frame index advanced 0 -> 1*. That frame is an **orange**
+variant of the sign: 937 pixels change inside (446,99)-(518,160) at tick 60,
+and by tick 200 the object is back on the blue frame.
+
+**What the original does**: nothing visible. With the pointer verified on the
+sign (closed loop, cursor at (483,131)), three captures 450 ms apart and three
+with the pointer parked elsewhere are **identical inside the sign box**
+(0 px within each group); the only difference between the groups is the cursor
+itself (374 px). A press-hold-release at the same point (blind, fresh boot)
+also leaves the sign at 0 px difference. A click there starts nothing visible
+within 3 s, and the guest then hides the pointer — so the click *reaches* the
+game, but the sign neither highlights on hover nor acts on that single click.
+
+So the engine paints a state the original never shows, and the first suspect is
+the frame index: on a tag-0x05 rebind the engine advances the object's type-15
+frame (0 -> 1), while the original evidently keeps drawing frame 0. The next
+experiment is cheap now that the tooling exists: capture the *held* state at a
+point the original does react to (once one is known), and read `S_039`'s frame
+handling in JUNGS01 (`1000:45b2` / `4b16`) to see whether it keeps `obj+0x46`
+or resets it.
+
 ### How to inspect the guest while the *game* runs (2026-12-07, corrected)
+
 
 The first measurement here blamed the wrong thing, so the correction matters
 more than the original note.

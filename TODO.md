@@ -1030,11 +1030,24 @@ must not be built on.
       painted pixels; ~19 s, ctest `pack_gate`). Not converted: the bytecode
       itself -- the VM still interprets the shipped command streams; an IR would
       replace the pack's slot 5, which is why the pack is the seam.
-- [ ] [B1] Menu hover/click handlers firing. The P3 click path landed
-      2026-12-07 (`jg_scene_mouse_button`, tag 0x04 regions), so clicks now
-      reach the shipped scripts; what is left is *verifying* the menu reacts
-      against the live oracle (needs B5 and a capture), and the P5 item that
-      consumes it.
+- [ ] [B1] Menu hover/click handlers firing. **Measured against the oracle
+      2026-12-07** (`findings/oracle.md`, "B1: the menu's pointer"), which
+      closes the "can we even aim the pointer" question: `tools/oracle_mouse.py`
+      pins, learns the guest's ~2.0x cursor scale and converges in one step, and
+      `oracle.sh pointer X Y` wraps it. Two things it settled:
+      (1) the engine runs the hover handler and rebound the sign
+      (behaviour 0x2c -> 0x69, type-15 frame 0 -> 1), painting an **orange**
+      variant at tick ~60 (937 px inside (446,99)-(518,160)); the original
+      leaves the sign identical on hover *and* on a held press (0 px in the sign
+      box, cursor excluded) — so the engine shows a state the original does not,
+      and the prime suspect is that tag-0x05's `S_039` keeps `obj+0x46` while
+      the engine advances it;
+      (2) one verified click on the sign starts nothing visible in the original
+      within 3 s (it *does* reach the game: the guest then hides the cursor), so
+      the "menu reacts" half still needs the right hot spot/gesture.
+      Next: decode `S_039`'s frame handling (`JUNGS01 1000:45b2`/`4b16`), fix
+      the rebind's frame rule, and find the point the original actually reacts
+      to (the region centres are narrow strips, not the signs' centres).
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 
