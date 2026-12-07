@@ -351,6 +351,7 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
    its second word is the total record size (see beh_tick's case 20). */
 
 #define BEH_NONE 0xFFFFu
+#define BEH_NO_GATE 0xFFFFu     /* frame count unknown: no window guard */
 #define BEH_CHAIN_LIMIT 4096u   /* pathological loop guard */
 
 static uint16_t beh_record_size(const jg_object *o, uint16_t off) {
@@ -472,6 +473,52 @@ static void beh_apply_mirror_move(jg_runtime *rt, jg_object *o, uint16_t off) {
     }
 }
 
+/* obj+0x40, the sprite bank's frame count, or BEH_NO_GATE when the port
+   cannot know it. */
+static uint16_t beh_frame_total(jg_runtime *rt, const jg_object *o) {
+    if (!rt->ops.frame_count) return BEH_NO_GATE;
+    int32_t n = rt->ops.frame_count(rt->ops.ctx, o->res1);
+    return n < 0 ? BEH_NO_GATE : (uint16_t)n;
+}
+
+/* FUN_1000_6364 (JUNGS01 1000:6364, decoded 2026-12-07): the frame-window
+   setter shared by kind 1 and kind 15.
+
+     int 6364(last, first, current, obj)     // stdcall, rightmost first
+
+   The argument order comes from the callers' push blocks (1000:46ab for kind
+   1, 1000:4a6d for kind 15), so the callee's param_1 = last, param_2 = first,
+   param_3 = current, param_4 = obj. If either window endpoint is not a valid
+   frame of the object's sprite bank -- frame count at obj+0x40 -- the call
+   returns 0 and writes *nothing*: no window, no current frame, no
+   animated/redraw flag (1000:636f-637a). Otherwise
+
+     obj+0x48 = first, obj+0x4a = last, obj+0x53 = first <= last,
+     obj+0x55 = last != first, obj+0x51 = 1 (redraw request),
+     obj+0x46 = current clamped into the window,
+     return    = |last - first| + 1                          (the wait count)
+
+   The engine's +0x48/+0x4a/+0x53 are beh_frame_first/last/ascending, +0x46 is
+   `frame` (the pending frame the redraw helper 36a2 consumes) and +0x55 is
+   beh_animated. */
+static uint16_t beh_frame_window(jg_runtime *rt, jg_object *o,
+                                 uint16_t first, uint16_t last,
+                                 uint16_t current) {
+    uint16_t total = beh_frame_total(rt, o);
+    if (total != BEH_NO_GATE && (first >= total || last >= total)) return 0;
+    o->beh_frame_first = first;
+    o->beh_frame_last = last;
+    o->beh_frame_ascending = first <= last;
+    o->beh_animated = last != first;
+    o->visual_dirty = true;                  /* obj+0x51: redraw request */
+    if (first <= last) {
+        o->frame = (current < first || current > last) ? first : current;
+        return (uint16_t)(last - first + 1);
+    }
+    o->frame = (current < last || current > first) ? first : current;
+    return (uint16_t)(first - last + 1);
+}
+
 /* FUN_1000_45b2: advance one record and apply it. Returns non-zero when the
    caller should apply the following record immediately (the recursion in the
    original). */
@@ -488,21 +535,18 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
 
     switch (kind) {
     case 1: {                                /* frame window + wait count */
-        /* FUN_1000_6364(first, last, current, obj): the window is [first,last]
-           in either direction (obj+0x53 = first <= last), the current frame
-           (obj+0x46) is kept when it already lies inside the window and is
-           clamped to `first` otherwise, and the count is |last-first|+1. */
+        /* Record {1, first, last, count, interval} (10 bytes). 1000:4616
+           resolves +2 twice and +4 once, then calls
+           6364(resolve(+4), resolve(+2), resolve(+2)): the *current* frame
+           argument is the first endpoint, so entering a window always
+           restarts the animation on `first` -- it is not a clamp of whatever
+           frame the object happened to show. The returned count is written to
+           +6 even when 6364 rejects the window (then 0, 1000:46ba), and the
+           record never chains. */
         uint16_t first = beh_resolve(rt, o, off + 2);
         uint16_t last  = beh_resolve(rt, o, off + 4);
-        uint16_t lo = first <= last ? first : last;
-        uint16_t hi = first <= last ? last : first;
-        o->beh_frame_first = first;
-        o->beh_frame_last = last;
-        o->beh_frame_ascending = first <= last;
-        if (o->frame < lo || o->frame > hi) o->frame = first;
-        beh_put16(o, off + 6, (uint16_t)(hi - lo + 1));
-        o->beh_animated = true;
-        o->visual_dirty = true;
+        uint16_t count = beh_frame_window(rt, o, first, last, first);
+        beh_put16(o, off + 6, count);
         return 0;
     }
     case 20:
@@ -579,11 +623,17 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
         return 1;
     }
     case 15: {                               /* frame window, no count */
-        o->beh_frame_first = beh_resolve(rt, o, off + 2);
-        o->beh_frame_last = beh_resolve(rt, o, off + 4);
-        o->frame = o->beh_frame_first;
-        o->beh_animated = true;
-        o->visual_dirty = true;
+        /* Record {15, current, first, last} (8 bytes), 1000:49ce: the body
+           resolves +2 (current), +4 (first) and +6 (last) and calls
+           6364(resolve(+6), resolve(+4), resolve(+2)). The return is ignored
+           and the record always chains (1000:4a7a -> 49aa), rejected window
+           or not. The old port read +2/+4 as the window and set the frame to
+           +2, which made a shipped window like `0f 00 cf 8a cf 8a e8 8a`
+           ([0,25] at resolve) a [0,0] window. */
+        uint16_t current = beh_resolve(rt, o, off + 2);
+        uint16_t first   = beh_resolve(rt, o, off + 4);
+        uint16_t last    = beh_resolve(rt, o, off + 6);
+        (void)beh_frame_window(rt, o, first, last, current);
         return 1;
     }
     case 16: {                               /* S_041 interval (+ S_036) */

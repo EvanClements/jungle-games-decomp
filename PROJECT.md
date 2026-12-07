@@ -431,6 +431,17 @@ step-id *value*. `v0022` (uid 0x22) is a host-set **phase selector** that the
 menu scripts dispatch on (1403..1406 create the warthog object `res1447`); it
 is the remaining blocker for the menu pose.
 
+**Frame windows (2026-12-07)** — kinds 1 and 15 share `FUN_1000_6364`
+(`findings/descriptor_bank.md` §8): `6364(last, first, current, obj)` writes
+`obj+0x48/+0x4A` (window), `obj+0x53` (direction), `obj+0x55` (`last !=
+first`), `obj+0x51` (redraw) and a clamped `obj+0x46`, but only when both
+endpoints are below `obj+0x40` (the sprite bank's frame count) — otherwise it
+writes nothing. Kind 1 is `{1, first, last, count, interval}` and passes its
+own `first` as *current*, so entering a window restarts the animation; kind 15
+is `{15, current, first, last}` (window at +4/+6, all shipped records have
+`current == first`). `35cc` → `36a2` → `63ee` is the stepper (`obj+0x46`) and
+is ported, with tests.
+
 **Script layer closed out (2026-07-17).** All 114 builtin ids now have
 `stream_builtins` rows (63 are return-only stubs — their 0x1E52 jump-table
 entries all point at the shared dispatcher exit seg2:0x1ACB). Newly named:

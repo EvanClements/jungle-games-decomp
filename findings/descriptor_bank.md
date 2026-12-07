@@ -325,7 +325,7 @@ Ported record bodies:
 
 | kind | enter (`FUN_1000_45b2`) | tick (`FUN_1000_4b16`) |
 |---|---|---|
-| 1 | frame window from resolve(+2/+4), count written to +6, animated flag | deadline/count loop; interval from resolve(+8); completes at count 0 with interval 0 |
+| 1 | frame window `[resolve(+2),resolve(+4)]` through `FUN_1000_6364` with **current = resolve(+2)**, so entry restarts on `first`; count (`|last-first|+1`, or 0 when rejected) written to +6 | deadline/count loop; interval from resolve(+8); completes at count 0 with interval 0 |
 | 5 | arms P0=anchor, P1/P2 (+anchor when +4 ≠ 0), t=0, steps | timed curve step through `jg_sprite_path_step` (the builtin-90/91 interpolator), absolute move |
 | 7 | mirror flags from resolve(+2/+4), optional relative move | same helper |
 | 9 | arms P0/target/t/steps (relative flag at byte +5) | timed linear step with rounding, absolute move |
@@ -334,7 +334,7 @@ Ported record bodies:
 | 12 | immediate move (relative flag at byte +6) | immediate move |
 | 13 | latch byte, zero timers | no-op, advance |
 | 14 | `S_036`-style interval: writes the interval the tick gates on (dueA) and rebases both deadlines | no-op, advance |
-| 15 | frame window, no count write-back | no-op, advance |
+| 15 | frame window `[resolve(+4),resolve(+6)]` through `FUN_1000_6364` with **current = resolve(+2)**; no count write-back | no-op, advance |
 | 16 | `S_041`-style interval (+ `S_036` when +4 ≠ 0) | no-op, advance |
 | 3/4/6/8/10 | no enter body | 8 hides; 3/6 advance |
 | 17 | — | no-op, advance (shipped `11 00 FF FF`) |
@@ -371,8 +371,58 @@ crash):
   returns 0 and continues through the callback's pending flag.
 - Kind 4 (draw + destroy) is dead in the corpus and inert.
 - Kind 1's tick reproduces the decode report's deadline/count body; who
-  increments `obj+0x46` inside the configured frame window is not resolved, so
-  the port does not invent a frame step.
+  increments `obj+0x46` inside the configured frame window was unresolved
+  until 2026-12-07 -- it is `FUN_1000_36a2` -> `FUN_1000_63ee`, which 35cc
+  invokes after setting `obj+0x51`, and the engine steps in the same place
+  (see the 6364 section below).
+
+### `FUN_1000_6364`, the shared frame-window setter (decoded 2026-12-07)
+
+Kind 1 and kind 15 both go through one routine, `1000:6364`. Its arguments are
+pushed **rightmost first**, so the callee's `param_1..4` are `last, first,
+current, obj` -- reading the push blocks at `1000:46ab` (kind 1) and
+`1000:4a6d` (kind 15) rather than the record layout is what settles it:
+
+| kind | record | call |
+|---|---|---|
+| 1 | `{1, first@+2, last@+4, count@+6, interval@+8}` (10 bytes) | `6364(resolve(+4), resolve(+2), resolve(+2), obj)` |
+| 15 | `{15, current@+2, first@+4, last@+6}` (8 bytes) | `6364(resolve(+6), resolve(+4), resolve(+2), obj)` |
+
+So kind 1's *current* argument is its own `first`: entering a window always
+restarts the animation there, it is **not** a clamp of whatever frame the
+object was showing (the pre-decode port kept an in-window frame). Kind 15's
+window lives one word later than the old port read it: a shipped record like
+`0f 00 cf 8a cf 8a e8 8a` is `[0,25]`, not `[0,0]` (all 40 shipped kind-15
+records have `current == first`).
+
+Body, in order:
+
+1. **Gate.** If `first >= obj+0x40` or `last >= obj+0x40` the call returns 0
+   and writes **nothing** -- no window, no frame, no animated/redraw flag
+   (`1000:636f`-`637a`). `obj+0x40` is the frame count of the object's current
+   sprite bank (the type-15 header's word at +2; 1 for a bare type-1).
+2. `obj+0x48 = first`, `obj+0x4a = last`, `obj+0x53 = (first <= last)`,
+   `obj+0x55 = (last != first)`, `obj+0x51 = 1` (redraw request).
+3. `obj+0x46 = current` clamped into the window (to `first` when it falls
+   outside, in either direction).
+4. Return `|last - first| + 1`.
+
+Consequences for the callers: kind 1 always writes the return to record `+6`
+(**0 when the window was rejected**, `1000:46ba`), clears `obj+0x4F` and does
+not chain; kind 15 ignores the return and always chains (`1000:4a77` ->`49aa`).
+
+The engine implements both in `beh_frame_window` (`runtime.c`) with the bank
+count from a new `jg_runtime_ops.frame_count` hook (`scene_frame_count` in
+`scene.c`); a NULL hook means "cannot tell" and skips the gate. Tests:
+`test_frame_window_contract` (kind-15 field order, clamping, rejection, kind
+1's count-on-rejection) and the corrected `test_frame_window_step`. The menu
+frame is unchanged by the fix (`oracle_menu` still measures 95.53 / 95.73 /
+96.60 %, the same as before it; byte-identical frames for all 13 containers at
+tick 30): every shipped kind-15 window is followed by a record that re-arms
+its own window, and JUNGMAIN's only kind-1 windows are `[10,10]` (res44) and
+`[0,1]` (res105), where "reset to first" and "keep the current frame"
+coincide. Its value is the contract, not pixels -- and it is
+what disproves the first B1 hypothesis (see `findings/oracle.md`).
 
 Corpus evidence (`test_type13_movers`): the main scripts bind no
 mover-bearing payload, so the test binds the scene's own type-13 mover

@@ -378,6 +378,48 @@ point the original does react to (once one is known), and read `S_039`'s frame
 handling in JUNGS01 (`1000:45b2` / `4b16`) to see whether it keeps `obj+0x46`
 or resets it.
 
+**Follow-up, same day: the suspect is dead, and the orange is a burst.**
+`S_039`'s frame handling is one routine, `FUN_1000_6364` (contract in
+`findings/descriptor_bank.md` §8). It is now ported exactly (kind 1's frame
+restarts on `first`, kind 15's window is `[+4,+6]`, and a window whose
+endpoints are not frames of the object's bank is rejected outright), and the
+menu is unchanged: `oracle_menu` still measures 95.53 / 95.73 / 96.60 % (the
+same numbers as before the change), with byte-identical frames for all 13
+containers at tick 30. So the frame rule was never what made the sign orange.
+The chain that does is the shipped content's own: JUNGMAIN `res62` ends with
+`111(64)` (register `res64` as the mouse-over handler), `res64` is
+`switch (v13fe) { IF v13ff 65 = v13fe else 66 = v13fe }` (i.e. it runs *the
+hovered object's own script* through tag 0x41 with arg1 = 1/0), and the enter
+arm rebinds the object to behaviour `res105` = kind 1 `[0,1]`, interval
+333 ms. The sign's bank `res123` holds **two** frames (0x8b4b blue, 0x8b4c
+orange), so the count gate passes and frame 1 is exactly
+what the scripts ask for. The original's `35cc` steps on the first tick after
+the rebind too (a zeroed deadline is already due), so a *transient* orange is
+the faithful reading of the engine's behaviour, not a divergence.
+
+Measured how transient (2026-12-07, `jg_dump_frame --mouse 483,131` vs the
+same frame unparked, pixel diff inside (441,99)-(527,162)): 0 at tick 0,
+**937 px at ticks 10-20**, 0 at 25-40, **937 px again at 50-60**, 0 at 70-200.
+The object's frame goes 1 -> 0 -> 1 -> 0 over that span, i.e. two sub-second
+bursts. A capture protocol that starts seconds after the pointer arrives (the
+pin sweep plus the closed-loop probes take longer than that) cannot see them,
+so the earlier "the original never highlights" result is **not yet evidence**.
+
+One new lead points the other way, though: the sprite path `FUN_1008_23c8`
+also *drags* the hit object by the pointer delta on every move (`S_051` ->
+`FUN_1000_37ca` relative, with `DS:0x10AE/0x10B0` as the last-hit point). The
+original's sign never shifts while the pointer is walked across it, which says
+`S_029` did not return that object at all -- so check both: the burst (does it
+exist?) and the miss (why is the object not hit?). The engine does not port
+that drag; `findings/input_path_p3.md` §6.1's click path is the related decode.
+
+Next experiment (costs one oracle boot): put the pointer on the sign and
+capture ~100 ms apart for 1.5 s, starting with the move itself; diff inside the
+sign box with the cursor masked. If 937-ish px appear and vanish, B1's
+remaining work is the *click* half, not the hover. If the box stays empty, the
+miss is upstream of the handler: the transformed point (`FUN_1008_26e2`), the
+view playfield rect (`ctx+0x862..0x868`), or `obj+0x4E`/`+0x5D` in `S_029`.
+
 ### How to inspect the guest while the *game* runs (2026-12-07, corrected)
 
 

@@ -1034,20 +1034,37 @@ must not be built on.
       2026-12-07** (`findings/oracle.md`, "B1: the menu's pointer"), which
       closes the "can we even aim the pointer" question: `tools/oracle_mouse.py`
       pins, learns the guest's ~2.0x cursor scale and converges in one step, and
-      `oracle.sh pointer X Y` wraps it. Two things it settled:
+      `oracle.sh pointer X Y` wraps it. What it settled:
       (1) the engine runs the hover handler and rebound the sign
       (behaviour 0x2c -> 0x69, type-15 frame 0 -> 1), painting an **orange**
-      variant at tick ~60 (937 px inside (446,99)-(518,160)); the original
-      leaves the sign identical on hover *and* on a held press (0 px in the sign
-      box, cursor excluded) — so the engine shows a state the original does not,
-      and the prime suspect is that tag-0x05's `S_039` keeps `obj+0x46` while
-      the engine advances it;
+      variant inside (446,99)-(518,160); the original's captures (450 ms apart,
+      taken after the pin/probe sequence) show it identical on hover *and* on a
+      held press;
       (2) one verified click on the sign starts nothing visible in the original
       within 3 s (it *does* reach the game: the guest then hides the cursor), so
       the "menu reacts" half still needs the right hot spot/gesture.
-      Next: decode `S_039`'s frame handling (`JUNGS01 1000:45b2`/`4b16`), fix
-      the rebind's frame rule, and find the point the original actually reacts
-      to (the region centres are narrow strips, not the signs' centres).
+      **2026-12-07 (later), the frame rule is decoded and the premise moved:**
+      `S_039`'s frame handling is `FUN_1000_6364` (contract in
+      `findings/descriptor_bank.md` §8: window = [first,last] from the record,
+      current clamped into it, endpoints gated on the object's frame count
+      obj+0x40, nothing written when rejected). It is now ported and tested,
+      and it does **not** explain the orange: kind 1 (res105 = [0,1], interval
+      333 ms) sets frame 0 on entry, the first tick steps to 1 (the original's
+      `35cc` does the same -- a zeroed deadline is due), and the sign's bank
+      `res123` really has 2 frames, so the gate passes. The engine's orange is a
+      **burst**: with `--mouse 483,131` the sign box differs by 937 px at ticks
+      10-20 and 50-60 and by 0 outside those windows (measured 2026-12-07), so
+      captures that start seconds after the pointer arrives cannot see it.
+      Also decoded: JUNGMAIN `res62` calls `111(64)`, `res64` is
+      `switch (v13fe) { IF v13ff 65 = v13fe else 66 = v13fe }` -- i.e. the
+      hover runs *the object's own script* (tag 0x41) with arg1 = 1/0 -- and
+      the sprite path `FUN_1008_23c8` also **drags** the hit object by the
+      pointer delta (`S_051`) on every move, which the original's sign never
+      does.
+      Next: capture the original *immediately* after the pointer arrives (about
+      100 ms apart for 1.5 s) and look for the burst; if it is absent, the miss
+      is upstream of the handler (the transformed point `26e2`, the view
+      playfield rect `ctx+0x862`, or `obj+0x4E`/`+0x5D` in `S_029`).
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 

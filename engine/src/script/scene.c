@@ -325,6 +325,25 @@ static int frame_sprite_resolve(const jg_scene *s, uint16_t uid, size_t *sprite,
     return 0;
 }
 
+/* obj+0x40 (JUNGS01): the frame count of the object's *current* sprite bank
+   -- the type-15 header's count at +2, or 1 for a bare type-1 resource. The
+   frame-window setter FUN_1000_6364 rejects a window whose endpoints are not
+   below this. -1 means "cannot tell" (not a drawable handle): the runtime then
+   writes the window unconditionally. */
+static int32_t scene_frame_count(void *ctx, uint16_t handle) {
+    jg_scene *s = ctx;
+    if ((size_t)handle >= s->container.index_count) return -1;
+    uint16_t type = s->container.index[handle].type;
+    if (type == 1) return 1;
+    if (type != 15) return -1;
+    jg_blob t15;
+    jg_error e;
+    if (jg_container_resource(&s->container, handle, &t15, &e) != JG_OK)
+        return -1;
+    if (t15.size < 4) return -1;
+    return (int32_t)rd16(t15.data + 2);
+}
+
 /* Frame-bank lookup for type-13 kind 2: frame `frame` of the type-15 resource
    bound to `handle` resolves through its uid list to a type-1 sprite. */
 static bool scene_frame_sprite(void *ctx, uint16_t handle, uint16_t frame,
@@ -489,6 +508,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.res_payload = scene_res_payload;
     ops.res_data = scene_res_data;
     ops.frame_sprite = scene_frame_sprite;
+    ops.frame_count = scene_frame_count;
     ops.hit_test = scene_hit_test;
     ops.string_get = scene_string_get;
     ops.ctx = s;

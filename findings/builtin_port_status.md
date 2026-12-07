@@ -408,9 +408,9 @@ so blocks wait there), kinds 19/20/21 (host script callback `ctx+0x0C`) and 22
 (host set-sprite callback `ctx+0x10`); kind 4 is dead in the corpus. Inert
 tick records return "finished" so a single unsupported record cannot stall a
 block forever — the original instead returns 0 and resumes through its host
-callback's pending flag. Kind 1's countdown is ported, but the writer of the
-current frame inside its configured window is unresolved, so no frame step is
-invented.
+callback's pending flag. Kind 1's countdown is ported, and since 2026-12-07 so
+is the frame step: `35cc` -> `36a2` -> `63ee` steps `obj+0x46` inside the
+window `6364` set (`descriptor_bank.md` §8).
 
 Status is detailed in `descriptor_bank.md` §8; tests are
 `test_behaviour_delay_then_move`, `test_behaviour_timed_curve`,

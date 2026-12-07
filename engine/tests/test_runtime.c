@@ -779,15 +779,110 @@ static int test_create_keeps_bank(void) {
     return 0;
 }
 
+/* FUN_1000_6364's contract: the shared frame-window setter behind kind 1 and
+   kind 15 (decoded 2026-12-07). Three properties the pre-decode port did not
+   have:
+
+   1. kind 15's record is {15, current, first, last} -- the window lives at +4
+      and +6, not +2 and +4, and the frame is the *clamped* current at +2.
+   2. The current-frame argument is clamped into the window (`first` when it
+      falls outside).
+   3. A window whose endpoints are not valid frames of the object's sprite
+      bank (obj+0x40) is rejected: nothing is written, and kind 1 still writes
+      the returned count 0 to record +6. */
+static uint16_t g_frame_total;
+static int32_t frame_count_cb(void *ctx, uint16_t handle) {
+    (void)ctx; (void)handle;
+    return (int32_t)g_frame_total;
+}
+static uint16_t rd16_at(const uint8_t *p, size_t off) {
+    return (uint16_t)(p[off] | ((uint16_t)p[off + 1] << 8));
+}
+
+static int test_frame_window_contract(void) {
+    /* --- kind 15: {15, current 4, first 2, last 7} on an 8-frame bank --- */
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 15);
+    put16(&blk, (uint16_t)(0x8ACF + 4));      /* current */
+    put16(&blk, (uint16_t)(0x8ACF + 2));      /* first */
+    put16(&blk, (uint16_t)(0x8ACF + 7));      /* last */
+    tag(&blk, 8);                             /* kind 8 stops the chain */
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.frame_count = frame_count_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    g_frame_total = 8;
+
+    jg_object *o = jg_runtime_object_create(rt, 0x8B16, 0x8B16, 15);
+    CHECK(o != NULL);
+    o->frame = 0;
+    jg_runtime_behaviour_bind(rt, o, blk.b, blk.n);
+    CHECK(o->beh_frame_first == 2);
+    CHECK(o->beh_frame_last == 7);
+    CHECK(o->beh_frame_ascending == true);
+    CHECK(o->beh_animated == true);
+    CHECK(o->frame == 4);                     /* current, inside the window */
+    CHECK(o->beh_kind == 8);                  /* kind 15 chained into 8 */
+
+    /* current outside the window clamps to `first` */
+    buf_t b9; memset(&b9, 0, sizeof b9);
+    tag(&b9, 15); put16(&b9, (uint16_t)(0x8ACF + 9));
+    put16(&b9, (uint16_t)(0x8ACF + 2)); put16(&b9, (uint16_t)(0x8ACF + 7));
+    tag(&b9, 8);
+    jg_runtime_behaviour_bind(rt, o, b9.b, b9.n);
+    CHECK(o->frame == 2);
+
+    /* --- the obj+0x40 guard, in one chain: on a 3-frame bank [0,2] is
+       accepted and [0,5] right behind it is rejected, leaving the first
+       window and its frame exactly as they were --- */
+    g_frame_total = 3;
+    o->frame = 0;
+    buf_t bad; memset(&bad, 0, sizeof bad);
+    tag(&bad, 15); put16(&bad, (uint16_t)(0x8ACF + 1));
+    put16(&bad, (uint16_t)(0x8ACF + 0)); put16(&bad, (uint16_t)(0x8ACF + 2));
+    tag(&bad, 15); put16(&bad, (uint16_t)(0x8ACF + 1));
+    put16(&bad, (uint16_t)(0x8ACF + 0)); put16(&bad, (uint16_t)(0x8ACF + 5));
+    tag(&bad, 8);
+    jg_runtime_behaviour_bind(rt, o, bad.b, bad.n);
+    CHECK(o->frame == 1);                     /* from the accepted window */
+    CHECK(o->beh_frame_first == 0 && o->beh_frame_last == 2);
+    CHECK(o->beh_kind == 8);                  /* still chained */
+
+    /* --- kind 1: the count is written even when rejected --- */
+    buf_t k1; memset(&k1, 0, sizeof k1);
+    tag(&k1, 1); put16(&k1, (uint16_t)(0x8ACF + 1));
+    put16(&k1, (uint16_t)(0x8ACF + 5)); put16(&k1, 0);
+    put16(&k1, (uint16_t)(0x8ACF + 0));       /* interval 0 */
+    jg_runtime_behaviour_bind(rt, o, k1.b, k1.n);
+    CHECK(o->frame == 1);                     /* frame unchanged */
+    CHECK(rd16_at(o->beh_data, 6) == 0);      /* rejected -> count 0 */
+
+    /* accepted: window 1..5 on 8 frames -> frame 1, count 5 */
+    g_frame_total = 8;
+    o->frame = 4;
+    jg_runtime_behaviour_bind(rt, o, k1.b, k1.n);
+    CHECK(o->frame == 1);                     /* resets to first */
+    CHECK(o->beh_frame_first == 1 && o->beh_frame_last == 5);
+    CHECK(rd16_at(o->beh_data, 6) == 5);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* Type-13 kind 1 window semantics (FUN_1000_6364 + FUN_1000_35cc +
    FUN_1000_63ee): first/last land in obj+0x48/0x4A, the direction in
-   obj+0x53 (first <= last), the current frame is *kept* when it already lies
-   inside the window and clamped to `first` otherwise, and the count is
-   |last-first|+1. Each due tick steps the frame one position in the window's
-   direction and wraps to `first` past the far end. 35cc tests the count
-   before the deadline and a zero count returns "advance", which is how a
-   finished window reaches the record behind it -- shipped behaviours put a
-   tag-0x14 wrapper there that calls 556(next step). */
+   obj+0x53 (first <= last), the frame resets to `first` on entry (the current
+   argument 6364 receives *is* `first`), and the count is |last-first|+1. Each
+   due tick steps the frame one position in the window's direction and wraps
+   to `first` past the far end. 35cc tests the count before the deadline and a
+   zero count returns "advance", which is how a finished window reaches the
+   record behind it -- shipped behaviours put a tag-0x14 wrapper there that
+   calls 556(next step). */
 static int test_frame_window_step(void) {
     /* kind 1 {1, first, last, 0, interval}; frames are uid-form indices. */
     buf_t blk; memset(&blk, 0, sizeof blk);
@@ -843,12 +938,16 @@ static int test_frame_window_step(void) {
     CHECK(o2[0].beh_frame_ascending == false);
     CHECK(o2[0].frame == 5);
     /* A current frame inside the window is kept (3 is inside 5..3). */
+    /* The current-frame argument 6364 receives is the window's *first*
+       endpoint (1000:4616 resolves +2 twice), so entering a window restarts
+       the animation on `first`: an object already sitting inside the window
+       is reset too, not kept. */
     jg_object *o3 = jg_runtime_object_create(rt2, 0x8B1A, 0x8B1A, 15);
     CHECK(o3 != NULL);
     o3->frame = 3;
     jg_runtime_behaviour_bind(rt2, o3, blk2.b, blk2.n);
-    CHECK(o3->frame == 3);
-    o3->frame = 9;                            /* outside: clamps to first */
+    CHECK(o3->frame == 5);
+    o3->frame = 9;
     jg_runtime_behaviour_bind(rt2, o3, blk2.b, blk2.n);
     CHECK(o3->frame == 5);
     /* Descending: 5 -> 4 -> 3 -> wrap to 5. */
@@ -3527,6 +3626,7 @@ int main(void) {
     if (test_tag20_gate()) return 1;
     if (test_table22_step()) return 1;
     if (test_frame_window_step()) return 1;
+    if (test_frame_window_contract()) return 1;
     if (test_behaviour_large_steps()) return 1;
     if (test_behaviour_interval_kind14()) return 1;
     if (test_behaviour_kind7_tail()) return 1;

@@ -190,6 +190,15 @@ typedef struct {
     bool (*res_data)(void *ctx, uint16_t word, const uint8_t **data,
                      size_t *len);
 
+    /* obj+0x40: the byte count of the object's current sprite bank -- the
+       type-15 header's frame count, or 1 for a bare type-1 resource. The
+       frame-window setter FUN_1000_6364 rejects a window whose endpoints are
+       not valid frames instead of writing it (`first < count && last <
+       count`), so kind 1 and kind 15 need this. Return -1 when unknown (then
+       the port cannot gate and writes the window unconditionally, as the
+       pre-2026-12-07 port always did). May be NULL. */
+    int32_t (*frame_count)(void *ctx, uint16_t handle);
+
     /* Scene hit test for builtin 111's hover tracking (JUNGS01 S_029): the
        handle of the topmost object under the point, or 0. The runtime calls
        it on every mouse move while a mouse-over handler is registered. NULL
