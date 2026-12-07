@@ -20,7 +20,7 @@ findings: **`PROJECT.md`**.
 
 | Path | Contents |
 |---|---|
-| `engine/` | C11 rewrite: `src/res/` (container, sprite, audio, palette, blit), `src/script/` (record executor, expression VM, runtime, scene), `src/platform/sdl3.c`, `tests/`, `tools/dump_frame.c` (headless `jg_dump_frame` for the oracle diff) |
+| `engine/` | C11 rewrite: `src/res/` (container, sprite, audio, palette, blit, plus `json`/`png`/`assets` for the converted-asset manifest), `src/script/` (record executor, expression VM, runtime, scene), `src/platform/sdl3.c`, `tests/` (including `assets_gate.py`, which requires the manifest render to be byte-identical to the container render), `tools/dump_frame.c` (headless `jg_dump_frame`, `--assets DIR`) |
 | `tools/` | 7L tooling: `parse7l.py` (info/extract/dir/dis), `render7l.py`, `assets7l.py`, `audio7l.py`, `roundtrip7l.py`, `scatter7l.py`, `builtin_usage.py`, `compare_frames.py` (engine vs original frame diff), `pose_match.py` (which animation pose a capture shows), Kaitai spec `7l.ksy` |
 | `findings/` | Hand-derived tables snapshotted as CSV/Markdown (durable source of truth) |
 | `1_parse_to_db.py` … `5_relocs_to_db.py` | NE analysis stages → `ne_analysis.duckdb` |

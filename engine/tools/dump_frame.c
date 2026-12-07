@@ -3,8 +3,8 @@
 
    Usage:
      jg_dump_frame <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]
-                   [--mouse X,Y] [--w W] [--h H] [--objects] [--per-object]
-                   [--origin X,Y] [--only N] [--no-viewport]
+                   [--assets DIR] [--mouse X,Y] [--w W] [--h H] [--objects]
+                   [--per-object] [--origin X,Y] [--only N] [--no-viewport]
 
    Writes W*H palette indices (one byte per pixel, row-major, pitch = W).
    Diagnostics go to stderr; the frame goes to --out or stdout. --objects
@@ -13,6 +13,9 @@
    shifts every object anchor before rendering (world-origin experiments);
    --only N renders one object alone. The centred 7L world origin is applied
    from --w/--h by default (as the player does); --no-viewport disables it.
+   --assets DIR reads type-1 sprites from the manifest + PNGs that
+   `tools/assets7l.py export` wrote into DIR (jungle/assets.h); the frame must
+   come out byte-identical, which is what tests/assets_gate.py checks.
 
    The tick loop mirrors engine/src/main.c: tick + animate at increasing
    timestamps, then a full render. No SDL, so the harness runs headless. */
@@ -46,8 +49,9 @@ static int parse_pair(const char *s, int *a, int *b) {
 static void usage(const char *argv0) {
     fprintf(stderr,
         "usage: %s <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]\n"
-        "       [--mouse X,Y] [--w W] [--h H] [--objects] [--per-object]\n"
-        "       [--origin X,Y] [--only N] [--no-viewport]\n", argv0);
+        "       [--assets DIR] [--mouse X,Y] [--w W] [--h H] [--objects]\n"
+        "       [--per-object] [--origin X,Y] [--only N] [--no-viewport]\n",
+        argv0);
 }
 
 static void dump_objects(jg_scene *s) {
@@ -142,6 +146,7 @@ int main(int argc, char **argv) {
     int per_object = 0, origin_set = 0, origin_x = 0, origin_y = 0;
     int no_viewport = 0;
     long only = -1;
+    const char *assets_dir = NULL;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -155,6 +160,10 @@ int main(int argc, char **argv) {
         else if (!strncmp(a, "--out", 5)) {
             if (val) out = val;
             else if (i + 1 < argc) out = argv[++i];
+            else { usage(argv[0]); return 2; }
+        } else if (!strncmp(a, "--assets", 8)) {
+            if (val) assets_dir = val;
+            else if (i + 1 < argc) assets_dir = argv[++i];
             else { usage(argv[0]); return 2; }
         } else if (!strncmp(a, "--tick-ms", 9)) {
             const char *v = val ? val : (i + 1 < argc ? argv[++i] : NULL);
@@ -205,6 +214,16 @@ int main(int argc, char **argv) {
     jg_error e;
     jg_scene *s = jg_scene_open(path, &e);
     if (!s) { fprintf(stderr, "error: %s\n", e.msg); return 1; }
+    jg_assets *assets = NULL;
+    if (assets_dir) {
+        assets = jg_assets_open(assets_dir, &e);
+        if (!assets) {
+            fprintf(stderr, "error: %s\n", e.msg);
+            jg_scene_close(s);
+            return 1;
+        }
+        jg_scene_attach_assets(s, assets, &e);
+    }
     if (jg_scene_run_main(s, NULL, &e) != JG_OK) {
         fprintf(stderr, "error: %s\n", e.msg);
         jg_scene_close(s);
@@ -278,5 +297,6 @@ int main(int argc, char **argv) {
 
     free(frame);
     jg_scene_close(s);
+    jg_assets_close(assets);
     return 0;
 }

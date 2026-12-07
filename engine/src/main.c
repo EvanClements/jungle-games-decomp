@@ -30,6 +30,20 @@ int main(int argc, char **argv) {
     jg_error e;
     jg_scene *s = jg_scene_open(argv[1], &e);
     if (!s) { fprintf(stderr, "error: %s\n", e.msg); return 1; }
+    /* JUNGLE_ASSETS=DIR plays from the converted asset set (jungle/assets.h)
+       instead of the container's sprites, the same selection jg_dump_frame
+       exposes as --assets. */
+    jg_assets *assets = NULL;
+    const char *assets_dir = getenv("JUNGLE_ASSETS");
+    if (assets_dir && *assets_dir) {
+        assets = jg_assets_open(assets_dir, &e);
+        if (!assets) {
+            fprintf(stderr, "error: %s\n", e.msg);
+            jg_scene_close(s);
+            return 1;
+        }
+        jg_scene_attach_assets(s, assets, &e);
+    }
     if (jg_scene_run_main(s, NULL, &e) != JG_OK) {
         fprintf(stderr, "error: %s\n", e.msg);
         jg_scene_close(s);
@@ -45,9 +59,11 @@ int main(int argc, char **argv) {
     uint8_t *frame = calloc((size_t)w * h, 1);
     if (!frame) { jg_scene_close(s); return 1; }
 
+    /* The palette to render with: the manifest's copy when converted assets are
+       attached (jungle/scene.h), else the container's slot 6. */
     jg_lut lut;
-    jg_palette_build(&lut, jg_scene_container(s)->palette.data,
-                     jg_scene_container(s)->palette.size);
+    const jg_blob *pal = jg_scene_palette(s);
+    jg_palette_build(&lut, pal->data, pal->size);
 
     if (!plat_init(w, h, "Timon & Pumbaa's Jungle Games")) {
         fprintf(stderr, "error: platform init failed\n");
@@ -89,5 +105,6 @@ int main(int argc, char **argv) {
     plat_quit();
     free(frame);
     jg_scene_close(s);
+    jg_assets_close(assets);
     return 0;
 }

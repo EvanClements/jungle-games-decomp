@@ -1863,7 +1863,18 @@ palette *index*, not RGB, because the remap table at `obj+0x44C` and the
 palette-fade routine both operate on indices — with `tRNS` marking index 0
 transparent, plus WAVs for type 7, plus one `manifest.json` per container
 holding the palette once and every resource's uid / stride / hot spot /
-priority. `roundtrip7l.py --via-png` pushes sprites through that format and
+priority. PNG rows keep the container's **DIB order** (bottom row first), like
+the RLE/scatter payloads they came from; a reader flips them.
+
+**The engine reads that export (2026-12-07).** `jungle/assets.h` opens the
+manifest, `jungle/png.h` decodes the paletted PNGs (zlib, optional at build
+time) and `jungle/scene.h` seams every type-1 sprite — objects, kind-2 parts,
+the tag-0x06 backdrop and the pixel hit tests — plus the palette through it. The
+frames are **byte-identical** to the container path: 1,861/1,861 JUNGMAIN
+sprites decode to the same pixels and 26/26 frames across the 13 containers and
+two ticks compare equal (`engine/tests/assets_gate.py`). Still container-side:
+the script/object/audio layers, and the type-7 WAVs (the export writes them;
+no loader reads them yet). `roundtrip7l.py --via-png` pushes sprites through that format and
 back: **11,506/11,506 lossless** (11,478 at the time of writing), identical
 to the in-memory path, so the
 open-format leg provably loses nothing. `render7l.py` keeps writing RGBA
@@ -2177,7 +2188,9 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
 
 ### Phase 4 — Game correctness
 
-- [ ] Boot to main menu with original converted assets
+- [~] Boot to main menu with original converted assets — sprite + palette legs
+      done 2026-12-07 (frames byte-identical); audio and the script layer still
+      load from the container
 - [ ] Each minigame playable: Hippo Hop, Bug Drop, Burper, Jungle Pinball, Slingshooter
 - [ ] Intro/credits/options/score screens
 - [ ] Side-by-side verification vs. original under DOSBox-with-Win3.1 or 86Box

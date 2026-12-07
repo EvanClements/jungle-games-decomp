@@ -381,8 +381,11 @@ end of this file.
 - [x] Library equivalents: Resource (.BIN loading), Sprite (RLE/scatter,
       blit, palette, dirty-rect), Utils (math 1:1) all landed; Audio decode
       landed, the mixer is P1.
-- [ ] [B4] Boot JUNGMAIN.BIN to the main menu with converted assets and real hot
-      spots — see P5 (today the scene renders at 93% of the original's menu).
+- [x] [B4] Boot JUNGMAIN.BIN to the main menu with converted assets and real hot
+      spots — **2026-12-07**: the manifest + paletted-PNG leg renders the menu
+      byte-identically to the container leg (26/26 frames, `assets_gate`), and
+      the oracle comparison against the live capture is 95.5% exact index
+      match. Audio + the script layer still come from the container; see P5.
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
 
 ### Decisions / housekeeping
@@ -979,8 +982,25 @@ must not be built on.
       drift stays visible now that the comparison is index-for-index.
 
 ### P5 — Milestone: JUNGMAIN.BIN to the main menu
-- [ ] [B4] Export assets with `tools/assets7l.py export`, load them through the
-      converted manifest, and present the menu screen with real hot spots.
+- [x] [B4] **Converted assets are what the engine draws — done 2026-12-07.**
+      `jungle/assets.[ch]` opens `manifest.json`, `jungle/json.[ch]` parses it,
+      `jungle/png.[ch]` decodes the paletted PNGs (zlib, optional at build
+      time: `jg_png_supported()` is false and the loader says so when the build
+      has none), and `jg_scene_attach_assets` seams **every** type-1 sprite --
+      objects, kind-2 parts, the tag-0x06 backdrop, the pixel hit tests -- plus
+      `jg_scene_palette` through the open formats. `jg_dump_frame --assets DIR`
+      and `JUNGLE_ASSETS=DIR` in the player select it.
+      **Verification is exact, not a floor:** 1,861/1,861 JUNGHIPP..JUNGMAIN
+      sprites decode to the same bytes as the container path, and
+      `engine/tests/assets_gate.py` exports all 13 containers, renders each at
+      ticks 0 and 22 both ways and requires **26/26 byte-identical frames**
+      (ctest `assets_gate`, ~23 s; skips without JUNGLE_DATA/zlib).
+      Two loader rules were found the hard way and are pinned in the test: the
+      export keeps the container's **DIB row order** (flip on load, or every
+      sprite draws upside down) and the delivered PNG row is `width`, not
+      `stride` (pad on load). Not yet on this leg: the type-7 WAVs (exported,
+      no loader), and the script/object layers, which still come from the
+      container -- that is the next split, not this one.
 - [ ] [B1] Menu hover/click handlers firing. The P3 click path landed
       2026-12-07 (`jg_scene_mouse_button`, tag 0x04 regions), so clicks now
       reach the shipped scripts; what is left is *verifying* the menu reacts

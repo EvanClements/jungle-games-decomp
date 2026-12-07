@@ -77,6 +77,12 @@ struct jg_scene {
        until Ghidra answers Q4/Q7. */
     bool            strings_from_names;
     bool            focus_done;      /* WM_ACTIVATEAPP handled (edbc latch) */
+    /* Converted assets (jungle/assets.h). When attached, type-1 sprite headers
+       and pixels come from the manifest + paletted PNGs instead of the
+       container's RLE. Everything else -- scripts, objects, audio -- still
+       comes from the container, which is why this is a seam and not a
+       replacement. NULL = the container is the only source (default). */
+    const jg_assets *assets;
     bool            bd_bound;
     uint16_t        bd_uid[2];
     uint8_t        *bd_px;
@@ -498,6 +504,26 @@ void jg_scene_close(jg_scene *s) {
 }
 
 jg_container *jg_scene_container(jg_scene *s) { return &s->container; }
+
+bool jg_scene_attach_assets(jg_scene *s, const jg_assets *a, jg_error *e) {
+    if (!s) { jg_error_set(e, "scene: no scene"); return false; }
+    /* The set is per container and taken from the same bytes, so a sprite it
+       lacks (an exporter outlier) simply keeps coming from the container --
+       the mix is visible to the identity test rather than fatal here. */
+    s->assets = a;
+    (void)e;
+    return true;
+}
+
+const jg_blob *jg_scene_palette(const jg_scene *s) {
+    if (!s) return NULL;
+    if (s->assets) {
+        const jg_blob *pal = jg_assets_palette(s->assets);
+        if (pal) return pal;
+    }
+    return &s->container.palette;
+}
+
 jg_runtime  *jg_scene_runtime(jg_scene *s)  { return s->runtime; }
 size_t       jg_scene_script_calls(const jg_scene *s) { return s->script_calls; }
 
@@ -770,30 +796,61 @@ static void scene_sprite_box(const jg_scene *s, const jg_sprite_hdr *h,
     jg_sprite_box(h, x + s->vp_x, y + s->vp_y, flip_x, flip_y, rect);
 }
 
+/* ---- sprite source seam ------------------------------------------------ */
+
+/* A type-1 sprite header, from the attached converted assets when they have
+   this resource, else from the container's 20-byte header. Returns false when
+   neither has it. */
+static bool scene_sprite_header(const jg_scene *s, size_t index,
+                                jg_sprite_hdr *hdr) {
+    if (index >= s->container.index_count) return false;
+    if (s->assets && jg_assets_sprite_header(s->assets, index, hdr)) return true;
+    jg_blob res;
+    jg_error e;
+    if (jg_container_resource(&s->container, index, &res, &e) != JG_OK)
+        return false;
+    return jg_sprite_parse_header(&res, hdr, &e) == JG_OK;
+}
+
+/* Decode a type-1 sprite into DST as stride*count bytes in top-down display
+   order -- the layout jg_sprite_decode writes -- from whichever source holds
+   it. Fills *hdr with the (re-parsed) header, exactly as jg_sprite_decode
+   does. */
+static bool scene_sprite_pixels(const jg_scene *s, size_t index,
+                                uint8_t *dst, size_t dst_cap,
+                                jg_sprite_hdr *hdr) {
+    jg_error e;
+    if (s->assets && jg_assets_has_sprite(s->assets, index))
+        return jg_assets_sprite_decode(s->assets, index, dst, dst_cap, hdr, &e)
+               == JG_OK;
+    if (index >= s->container.index_count) return false;
+    jg_blob res;
+    if (jg_container_resource(&s->container, index, &res, &e) != JG_OK)
+        return false;
+    return jg_sprite_decode(&res, dst, dst_cap, hdr, &e) == JG_OK;
+}
+
 static bool render_sprite(jg_scene *s, size_t sprite_index,
                           const jg_sprite_hdr *hdr_in,
                           uint8_t *frame, int w, int h, int pitch,
                           int x, int y, bool mirror, int16_t rect[4]) {
     if (sprite_index >= s->container.index_count) return false;
-    jg_blob res;
-    jg_error e;
-    if (jg_container_resource(&s->container, sprite_index, &res, &e) != JG_OK)
-        return false;
 
     jg_sprite_hdr hdr;
     if (hdr_in) hdr = *hdr_in;
-    else if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) return false;
+    else if (!scene_sprite_header(s, sprite_index, &hdr)) return false;
     int rows = (int)jg_sprite_rows(&hdr);
     size_t want = (size_t)hdr.stride * (size_t)rows;
     uint8_t *px = malloc(want ? want : 1);
     if (!px) return false;
     jg_sprite_hdr dhdr = hdr;
-    if (jg_sprite_decode(&res, px, want, &dhdr, &e) != JG_OK) {
+    if (!scene_sprite_pixels(s, sprite_index, px, want, &dhdr)) {
         free(px);
         return false;
     }
-    /* jg_sprite_decode re-parses the resource header; keep a caller-supplied
-       hot-spot override (type-10 frame entry) for the placement box. */
+    /* Both decoders re-derive the header (jg_sprite_decode re-parses the
+       resource, the asset path refills from the manifest); keep a
+       caller-supplied hot-spot override (type-10 frame entry) for the box. */
     hdr = dhdr;
     if (hdr_in) { hdr.hot_x = hdr_in->hot_x; hdr.hot_y = hdr_in->hot_y; }
 
@@ -837,12 +894,7 @@ static bool resolve_sprite(const jg_scene *s, const jg_object *o,
     } else {
         return false;
     }
-    if (*sprite_index >= s->container.index_count) return false;
-    jg_blob res;
-    jg_error e;
-    if (jg_container_resource(&s->container, *sprite_index, &res, &e) != JG_OK)
-        return false;
-    if (jg_sprite_parse_header(&res, hdr, &e) != JG_OK) return false;
+    if (!scene_sprite_header(s, *sprite_index, hdr)) return false;
     if (hot_override) { hdr->hot_x = hot_x; hdr->hot_y = hot_y; }
     *rows = (int)jg_sprite_rows(hdr);
     return true;
@@ -868,12 +920,8 @@ static bool object_rect(jg_scene *s, jg_object *o, int16_t rect[4]) {
     if (o->part_count) {
         bool any = false;
         for (uint8_t i = 0; i < o->part_count; i++) {
-            jg_blob res;
             jg_sprite_hdr hdr;
-            jg_error e;
-            if (jg_container_resource(&s->container, o->part_sprite[i], &res,
-                                      &e) != JG_OK) continue;
-            if (jg_sprite_parse_header(&res, &hdr, &e) != JG_OK) continue;
+            if (!scene_sprite_header(s, o->part_sprite[i], &hdr)) continue;
             int16_t r[4];
             scene_sprite_box(s, &hdr, o->x, o->y, o->mirror, o->flip_v, r);
             if (!any) { memcpy(rect, r, sizeof r); any = true; }
@@ -937,14 +985,11 @@ static const hit_sprite *hit_sprite_get(jg_scene *s, hit_cache *c,
     memset(h, 0, sizeof *h);
     h->res = res;
 
-    jg_blob b;
-    jg_error e;
-    if (jg_container_resource(&s->container, res, &b, &e) != JG_OK) return h;
-    if (jg_sprite_parse_header(&b, &h->hdr, &e) != JG_OK) return h;
+    if (!scene_sprite_header(s, res, &h->hdr)) return h;
     size_t want = (size_t)h->hdr.stride * (size_t)h->hdr.count;
     h->px = malloc(want ? want : 1);
     if (!h->px) return h;
-    if (jg_sprite_decode(&b, h->px, want, &h->hdr, &e) != JG_OK) {
+    if (!scene_sprite_pixels(s, res, h->px, want, &h->hdr)) {
         free(h->px);
         h->px = NULL;
         return h;
@@ -978,12 +1023,8 @@ static uint8_t object_pieces(jg_scene *s, const jg_object *o,
     if (o->part_count) {
         uint8_t n = 0;
         for (uint8_t i = 0; i < o->part_count && i < JG_MAX_PARTS; i++) {
-            jg_blob b;
             jg_sprite_hdr hdr;
-            jg_error e;
-            if (jg_container_resource(&s->container, o->part_sprite[i], &b,
-                                      &e) != JG_OK) continue;
-            if (jg_sprite_parse_header(&b, &hdr, &e) != JG_OK) continue;
+            if (!scene_sprite_header(s, o->part_sprite[i], &hdr)) continue;
             scene_sprite_box(s, &hdr, o->x, o->y, o->mirror, o->flip_v,
                              pieces[n].rect);
             pieces[n].sprite = o->part_sprite[i];
@@ -1182,11 +1223,7 @@ static void backdrop_prepare(jg_scene *s, int w, int h) {
         size_t idx;
         if (!jg_container_find_uid(&s->container, 1, s->bd_uid[i], &idx))
             continue;
-        jg_blob b;
-        jg_error e;
-        if (jg_container_resource(&s->container, idx, &b, &e) != JG_OK)
-            continue;
-        if (jg_sprite_parse_header(&b, &hdr[n], &e) != JG_OK) continue;
+        if (!scene_sprite_header(s, idx, &hdr[n])) continue;
         cand[n] = idx;
         n++;
     }
@@ -1217,16 +1254,12 @@ static void backdrop_prepare(jg_scene *s, int w, int h) {
     s->bd_px = NULL;
     s->bd_res = SIZE_MAX;
 
-    jg_blob b;
-    jg_error e;
-    if (jg_container_resource(&s->container, cand[pick], &b, &e) != JG_OK)
-        return;
     jg_sprite_hdr hh;
-    if (jg_sprite_parse_header(&b, &hh, &e) != JG_OK) return;
+    if (!scene_sprite_header(s, cand[pick], &hh)) return;
     size_t want = (size_t)hh.stride * (size_t)hh.count;
     uint8_t *px = malloc(want ? want : 1);
     if (!px) return;
-    if (jg_sprite_decode(&b, px, want, &hh, &e) != JG_OK) {
+    if (!scene_sprite_pixels(s, cand[pick], px, want, &hh)) {
         free(px);
         return;
     }

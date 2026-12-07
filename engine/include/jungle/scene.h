@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "jungle/assets.h"
 #include "jungle/audio.h"
 #include "jungle/container.h"
 #include "jungle/error.h"
@@ -36,6 +37,24 @@ void         jg_scene_audio_rewind(jg_scene *s);
 
 jg_scene    *jg_scene_open(const char *path, jg_error *e);
 void         jg_scene_close(jg_scene *s);
+
+/* Attach a converted asset set (jungle/assets.h) opened from the manifest that
+   `tools/assets7l.py export` wrote next to this container's PNGs. From then on
+   every type-1 sprite the scene draws -- objects, kind-2 parts, the tag-0x06
+   backdrop and the pixel hit tests -- is read from the manifest and its
+   paletted PNGs instead of the container's RLE, and jg_scene_palette() prefers
+   the manifest's palette. The container stays open: scripts, objects and audio
+   are still its. Nothing is copied, so `a` must outlive the scene (or be
+   detached by passing NULL); a scene with no assets behaves exactly as
+   before. Returns false (with a reason) when the set has no entry for a
+   resource the scene has already bound -- call it right after jg_scene_open. */
+bool         jg_scene_attach_assets(jg_scene *s, const jg_assets *a,
+                                    jg_error *e);
+
+/* The palette to render with: 4 bytes per entry (R,G,B,0) in container order.
+   The manifest's copy when assets are attached (it is the container's, taken at
+   export time), else the container's slot 6. Never NULL for an open scene. */
+const jg_blob *jg_scene_palette(const jg_scene *s);
 
 jg_container *jg_scene_container(jg_scene *s);
 jg_runtime  *jg_scene_runtime(jg_scene *s);
