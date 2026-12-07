@@ -69,6 +69,13 @@ int main(int argc, char **argv) {
             }
             if (ev.kind == JG_EVENT_MOUSE)
                 jg_scene_set_mouse(s, ev.x, ev.y);
+            if (ev.kind == JG_EVENT_MOUSE_BUTTON) {
+                /* Buttons also feed the GetKeyState keys 1/2/4 the original
+                   uses (WM_*BUTTON* -> FUN_1008_2b04 only for the click). */
+                jg_runtime_set_key(jg_scene_runtime(s),
+                                   (uint16_t)ev.button, ev.pressed);
+                jg_scene_mouse_button(s, ev.x, ev.y, ev.button, ev.pressed);
+            }
         }
         if (quit) break;
         if (audio_on) audio_pump(s);

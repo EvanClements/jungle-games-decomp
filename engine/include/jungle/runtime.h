@@ -423,6 +423,10 @@ jg_input_device   jg_runtime_input_device(const jg_runtime *rt, unsigned player)
    identity. */
 void              jg_runtime_set_mouse(jg_runtime *rt, int16_t x, int16_t y);
 
+/* Last pointer position reported through jg_runtime_set_mouse. */
+int16_t           jg_runtime_mouse_x(const jg_runtime *rt);
+int16_t           jg_runtime_mouse_y(const jg_runtime *rt);
+
 /* Registered mouse-over handler (handle; 0 = none) / object handle last
    reported under the pointer (0 = none). */
 uint16_t          jg_runtime_cursor_script(const jg_runtime *rt);
@@ -453,6 +457,67 @@ void              jg_runtime_post_event(jg_runtime *rt, uint16_t target_word,
    original iterates the live count and clears it afterwards). Targets that
    resolve to no script are skipped. Returns the number of events dispatched. */
 size_t            jg_runtime_event_dispatch(jg_runtime *rt);
+
+/* ---- tag 0x04 click regions (DS:0x55D9, FUN_1008_2dc0 / 0x27e0) ------
+
+   Tag 0x04 has two halves, both decoded from JUNGLE.EXE on 2026-12-12:
+
+     uid_a == 0  register/refresh a rectangle. The four words at +6/+8/+0A/+0C
+                 are coordinates encoded the usual way (word = coord - 0x7531,
+                 i.e. read through the uid resolver), and +4 names the click
+                 script. Entries are matched by rectangle and reused.
+     uid_a != 0  an object's click state: byte +0x10 marks it not clickable,
+                 +0x0F marks it clickable again, otherwise +4 becomes its click
+                 script (raw uid word).
+     byte +0x0E != 0 (control): +0x0F disables and +0x10 re-enables every
+                 region and object; with neither, +4 replaces every region's
+                 script, and +4 == 0 drops the whole table.
+
+   The click scan walks the table from the end and takes the first enabled
+   region containing the point. */
+#define JG_MAX_HOT_GROUPS 32
+/* The original stores this state in the loaded type-15 payloads, so it is
+   unbounded there; the engine keeps a side table capped at 128, which covers
+   the largest shipped set (JUNGMAIN names 45 handles) with room to spare. A
+   record past the cap is ignored, like the hot-group table's cap. */
+#define JG_MAX_CLICK_SLOTS 128
+#define JG_MOUSE_LEFT     1u   /* GetKeyState key 1 */
+#define JG_MOUSE_RIGHT    2u   /* GetKeyState key 2 (VK 2) */
+
+typedef struct {
+    int16_t  rect[4];    /* left, top, right, bottom (screen coords) */
+    uint16_t script;     /* click script uid word (0 = none) */
+    bool     disabled;   /* entry+0x0A: 1 = not clickable */
+} jg_hot_group;
+
+/* One type-15 resource's click slot: the payload word +0 the tag-0x04 object
+   branch writes and the payload byte +0x0E it clears, kept by handle because
+   the record names a resource and the original writes the *loaded payload* --
+   no object needs to exist. state: -1 = unset (follows the global disable),
+   0 = clickable without a script, 1 = not clickable. */
+typedef struct {
+    uint16_t handle;
+    uint16_t script;     /* payload +0: click script uid word (0 = none) */
+    int8_t   state;      /* payload +0x0E */
+} jg_click_slot;
+
+/* The registered click regions, in registration order. */
+const jg_hot_group *jg_runtime_hot_groups(const jg_runtime *rt, size_t *count);
+
+/* The click script uid registered for `handle`, or 0. Also reports the
+   payload +0x0E state through *disabled when non-NULL. */
+uint16_t jg_runtime_click_script(const jg_runtime *rt, uint16_t handle,
+                                 bool *disabled);
+
+/* A mouse button went down/up at a screen point (FUN_1008_2b04 / 2d2a).
+   Button down hit-tests the point and posts the click event
+   ea92(object click script, object uid, 0) -- the object's own script when it
+   has one and is clickable, otherwise the first enabled region containing the
+   point (whose event carries argument 0 = 0, as the original discards the
+   object in that case). Button up clears capture; drags are not modelled.
+   Returns the number of events posted (0 or 1). */
+size_t            jg_runtime_mouse_button(jg_runtime *rt, int16_t x, int16_t y,
+                                          uint8_t button, bool down);
 
 /* jg_expr_env callbacks (ctx is the jg_runtime*). */
 int32_t jg_runtime_var_read_cb(void *ctx, uint16_t uid);

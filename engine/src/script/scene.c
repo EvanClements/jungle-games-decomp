@@ -624,6 +624,14 @@ void jg_scene_set_mouse(jg_scene *s, int16_t x, int16_t y) {
     jg_runtime_set_mouse(s->runtime, x, y);
 }
 
+size_t jg_scene_mouse_button(jg_scene *s, int16_t x, int16_t y,
+                             uint8_t button, bool down) {
+    /* The click point is the button message's own position, not the last
+       motion position: a click without a preceding move still lands. */
+    jg_runtime_set_mouse(s->runtime, x, y);
+    return jg_runtime_mouse_button(s->runtime, x, y, button, down);
+}
+
 size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
     size_t fired = jg_runtime_behaviour_tick(s->runtime, now_ms);
     jg_runtime *rt = s->runtime;

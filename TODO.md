@@ -743,10 +743,21 @@ must not be built on.
       click script. Middle button is not handled. Detail in
       `findings/input_path_p3.md` §6; the "mouse-button slots" item above is
       a phantom and should not be ported.
-- [ ] [B1] Mouse **click events**: post to the hit object's click script (object
-      record byte `+0x11` flag, word `+6` script) with the object uid as
-      arg 1, through the existing event queue. Buttons continue to feed
-      GetKeyState keys 1/2/4 only.
+- [x] **Mouse click events — ported 2026-12-07.** `jg_runtime_mouse_button`
+      posts the hit object's click script with the object uid as argument 0
+      (`ea92(script, uid, 0)`), and tag 0x04 is now executed, so the shipped
+      menu's scripts are live: res533 gives the eight menu items
+      `0x8D05..0x8D0E` (handles 104..126) and ten click rectangles register
+      from res129/1743/2429/852/936. Decoding corrected two earlier notes: the
+      object's script is payload word **+0** (written by tag 0x04), not `+6`
+      (+0x11/+6 is the never-set alternate path), and `DS:0x55D9` is the
+      record's **region table**, not a collision tuple — see
+      `findings/input_path_p3.md` §6.1. Buttons keep feeding GetKeyState keys
+      1/2/4 (`main.c` sets the key and posts the click). Tests:
+      `test_tag4_click` (runtime, all four branches) and `test_click_regions`
+      (corpus: the ten rects, the eight menu scripts, a centre click that
+      lands in the big region). Divergences: drag tail and the payload+0x11
+      path unmodelled; tables capped (32 regions / 128 handles).
 - [ ] [B5] **Live-oracle blocker:** a warm Windows restart falls back to SVGA
       800x600x16 and the game refuses to start. Confirm `screen_info` reports
       VESA 0x101 (640x480x256) before launching; if not, restart the emulator
@@ -873,8 +884,11 @@ must not be built on.
 ### P5 — Milestone: JUNGMAIN.BIN to the main menu
 - [ ] [B4] Export assets with `tools/assets7l.py export`, load them through the
       converted manifest, and present the menu screen with real hot spots.
-- [ ] [B1] Menu hover/click handlers firing (needs the P3 click-event path:
-      `FUN_1008_2b04` -> `ea92(0, object_uid, click_script)`).
+- [ ] [B1] Menu hover/click handlers firing. The P3 click path landed
+      2026-12-07 (`jg_scene_mouse_button`, tag 0x04 regions), so clicks now
+      reach the shipped scripts; what is left is *verifying* the menu reacts
+      against the live oracle (needs B5 and a capture), and the P5 item that
+      consumes it.
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 

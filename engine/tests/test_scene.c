@@ -2029,6 +2029,74 @@ static int test_all_scenes(const char *dir) {
     return 0;
 }
 
+
+/* Tag 0x04 click regions are live in the shipped menu. JUNGMAIN has exactly
+   ten uid_a == 0 records (the rectangle halves) and eight menu items whose
+   click script res533 assigns; a click over the menu's big region therefore
+   posts an event and the tick drains it. */
+static int test_click_regions(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+    jg_runtime *rt = jg_scene_runtime(s);
+
+    size_t n = 0;
+    const jg_hot_group *g = jg_runtime_hot_groups(rt, &n);
+    CHECK(g != NULL);
+    CHECK(n == 10);
+
+    /* res129's 4-tuple: the whole menu, uid-encoded -400,-300,400,300. */
+    CHECK(g[0].rect[0] == -400 && g[0].rect[1] == -300);
+    CHECK(g[0].rect[2] == 400 && g[0].rect[3] == 300);
+    CHECK(g[0].script == 0x8B53 && !g[0].disabled);
+    /* Registration order is script-call order, not file order: res1743's
+       board region lands fifth, res2429's three button regions next, and
+       res852/res936's two last. */
+    CHECK(g[4].rect[0] == -399 && g[4].rect[1] == -58);
+    CHECK(g[4].script == 0x91A0);
+    CHECK(g[7].rect[0] == 160 && g[7].rect[1] == -209);
+    CHECK(g[7].rect[2] == 255 && g[7].rect[3] == -158);
+    CHECK(g[7].script == 0x945D);
+    CHECK(g[9].rect[0] == 72 && g[9].rect[1] == 132);
+    CHECK(g[9].script == 0x8E7A);
+
+    /* The eight menu items: uid 0x8B4D -> handle 126 etc., scripts from
+       res533's eight records. */
+    static const struct { uint16_t handle; uint16_t script; } items[] = {
+        {126, 0x8D0A}, {104, 0x8D0B}, {120, 0x8D0C}, {108, 0x8D0D},
+        {123, 0x8D0E}, {114, 0x8D05}, {111, 0x8D06}, {117, 0x8D09},
+    };
+    for (size_t i = 0; i < sizeof items / sizeof items[0]; i++) {
+        bool disabled = true;
+        CHECK(jg_runtime_click_script(rt, items[i].handle, &disabled)
+              == items[i].script);
+        CHECK(!disabled);
+    }
+    /* The warthog object gets one too; res143/144 clear the other. */
+    CHECK(jg_runtime_click_script(rt, 579, NULL) == 0x8CF3);
+    CHECK(jg_runtime_click_script(rt, 268, NULL) == 0);
+
+    /* A click at the menu centre misses every object but lands in res129's
+       region, which posts that region's script with argument 0. Mouse
+       coordinates are screen coordinates, so the viewport must be set first
+       (the player does it before pumping events). */
+    jg_scene_set_viewport(s, 640, 480);
+    CHECK(jg_scene_hit_object(s, 320, 240) == 0);
+    CHECK(jg_scene_mouse_button(s, 320, 240, 1, true) == 1);
+    jg_scene_tick(s, 100);                     /* tick drains the queue */
+    CHECK(jg_runtime_cursor_dispatch(rt) == 0);/* nothing left pending */
+    /* A release posts nothing, and a click outside every region is ignored. */
+    CHECK(jg_scene_mouse_button(s, 320, 240, 1, false) == 0);
+    CHECK(jg_scene_mouse_button(s, -1000, -1000, 1, true) == 0);
+
+    jg_scene_close(s);
+    return 0;
+}
+
 int main(void) {
     const char *dir = getenv("JUNGLE_DATA");
     if (!dir || !dir[0]) { fprintf(stderr, "JUNGLE_DATA unset; skipping\n"); return 77; }
@@ -2041,6 +2109,7 @@ int main(void) {
     if (test_cursor_hover(dir)) return 1;
     if (test_tag1e_scene(dir)) return 1;
     if (test_jungmain(dir)) return 1;
+    if (test_click_regions(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_viewport(dir)) return 1;
     if (test_backdrop(dir)) return 1;

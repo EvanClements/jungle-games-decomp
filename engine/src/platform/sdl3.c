@@ -80,6 +80,24 @@ bool plat_poll(jg_event *out) {
         out->y = (int16_t)SDL_lroundf(ev.motion.y);
         return true;
     }
+    if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+        ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        /* Left/right only: FUN_1008_f1c8 maps WM_LBUTTONDOWN/UP and
+           WM_RBUTTONDOWN/UP and has no middle-button case. The button event
+           carries its own position, so a click without a preceding motion
+           still lands where the user clicked. */
+        if (ev.button.button != SDL_BUTTON_LEFT &&
+            ev.button.button != SDL_BUTTON_RIGHT) {
+            out->kind = JG_EVENT_NONE;
+            return true;
+        }
+        out->kind = JG_EVENT_MOUSE_BUTTON;
+        out->button = (ev.button.button == SDL_BUTTON_LEFT) ? 1 : 2;
+        out->pressed = (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+        out->x = (int16_t)SDL_lroundf(ev.button.x);
+        out->y = (int16_t)SDL_lroundf(ev.button.y);
+        return true;
+    }
     out->kind = JG_EVENT_NONE;
     return true;
 }

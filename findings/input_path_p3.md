@@ -152,6 +152,59 @@ Port consequence: the "mouse-button slots" item is a phantom. Buttons need
 builtin 47 `GetKeyState`) and (b) a click event to the hit object's click
 script, using the existing event queue. No chord binding for buttons.
 
+### 6.1 The click path, decoded and ported (2026-12-07)
+
+`FUN_1008_2b04` (flat `0x3ce4`) is the whole button-down handler; the flat
+addresses below are `0x11e0` above the 1008-segment offset.
+
+1. Gates: `DS:0x5A54`, `DS:0x5A44`, `DS:0x5A5D`, `DS:0x5A66`; then
+   `DS:0x5A59 = 1` for `WM_LBUTTONDOWN` / `DS:0x5A61 = 1` for `WM_RBUTTONDOWN`
+   (middle is not in the window proc). The point is the *message's* position
+   transformed by `26e2`.
+2. Hit test through the JUNGS01 imports at `0x23da` / `0x23f6` (S_029 sprite,
+   S_022 owner id), then `resolve(owner)` -> `FUN_1008_666a` bank entry -> the
+   type-15 **payload** (`les (bx),bx` loads `entry+0`/`entry+2`):
+
+   ```
+   payload+0x11 != 0  ->  script = payload+6               (never set: 0 of 1304
+                                                           shipped type-15s)
+   payload+0x0E != 0  ->  no script for this object
+   else               ->  script = payload+0   (what tag 0x04 writes)
+   ```
+
+3. No script from the object -> scan the region table (see below) from the
+   **last** entry backwards for the first enabled rect containing the point;
+   the object uid is discarded (`xor di,di`), so that event's argument 0 is 0.
+4. `ea92(target, slot0, slot1)` -- the caller pushes the script uid, the
+   object uid and 0 in that order; `ea92` stores them at record `+2` (target),
+   `+6` (uid 0x13FE) and `+8` (uid 0x13FF), which is the same parking the
+   hover path uses.
+5. `FUN_1008_2d2a` clears the capture flags and runs the drag tail (`26e2` /
+   `2628`); no shipped script reads the drag state.
+
+**The region table** (`DS:0x55D9` far pointer, `DS:0x55DD` count) is *not* the
+tag-0x04 collision tuple that `input_path.md` §13 Q8 guessed at: it is a
+12-byte array `{left, top, right, bottom, script, disabled, ...}` and tag 0x04
+is its only writer (`FUN_1008_2dc0`, flat `0x3fa0`). The 18-byte record is
+`{tag, uid_a, uid_b, w0, w1, w2, w3, f0, f1, f2, pad}`:
+
+| branch | effect |
+|---|---|
+| `f0 != 0` | control: `f1` -> disable every region and object (`0x3788(1)`), `f2` -> re-enable (`0x3788(0)`), else replace every region's script with `uid_b` (`0x346e(uid_b)`); `uid_b == 0` frees the table |
+| `uid_a == 0` | register/refresh: the rect is `w0..w3` **read through the uid resolver** (coordinate = word + 0x7531, so `0x893f` = -400), script = `resolve(uid_b) - 0x7531`; entries are matched by rect |
+| `uid_a != 0` | `payload[0x0E] = 0`; `f2` sets it to 1 (not clickable), `f1` leaves it 0 and keeps the script, otherwise `payload[0] = uid_b` |
+
+JUNGMAIN uses it exactly as the menu wiring: res533 writes the eight menu
+items' click scripts (`0x8D05..0x8D0E` at handles 104..126), res129/res1743/
+res2429/res852/res936 register ten rectangles, res142/143/144 set and then
+clear handle 268's script. The engine ports this as a handle-keyed click table
+(`jg_click_slot`, cap 128; the original's payload storage is unbounded) plus a
+bounded region table (cap 32), and `jg_runtime_mouse_button` for the post.
+Documented divergences: the `payload+0x11` / `payload+6` path is not modelled
+(no shipped resource sets it); the drag tail is not modelled; the global
+disable is a flag plus a stamp on registered slots instead of a write to every
+loaded payload; a full table drops the record (the original grows it).
+
 ## 7. The action layer, fully decoded and ported (2026-12-04)
 
 Three image-data constants settle the semantics:

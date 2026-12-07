@@ -3094,6 +3094,188 @@ static void effect_cb(void *ctx, uint16_t tag, const uint8_t *rec, uint16_t len)
     if (log->n < 8) { log->tags[log->n] = tag; log->lens[log->n] = len; log->n++; }
 }
 
+/* --- tag 0x04 click regions + the click event --------------------------
+
+   18-byte records {tag, 0, uid_a, uid_b, x0, y0, x1, y1, f0, f1, f2} where
+   x0..y1 are uid-encoded coordinates (word = coord - 0x7531). uid_a == 0
+   registers the rectangle with uid_b as its click script; uid_a != 0 edits
+   that object's click state. FUN_1008_2dc0 -> 0x39c0 / 0x346e / 0x3788, and
+   the click itself is FUN_1008_2b04's tail (ea92(script, object uid, 0)). */
+typedef struct {
+    event_log ev;
+    uint16_t  hit;          /* object handle the hit test reports */
+} click_log;
+
+static uint16_t click_hit_test(void *ctx, int32_t x, int32_t y) {
+    click_log *c = ctx;
+    return (x >= 100 && x < 200 && y >= 50 && y < 150) ? c->hit : 0;
+}
+
+static int16_t click_res_type(void *ctx, uint16_t uid) {
+    (void)ctx; (void)uid;
+    return 15;              /* every uid names a type-15 object */
+}
+
+static size_t click_region(buf_t *b, uint16_t uid_a, uint16_t uid_b,
+                           int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                           uint8_t f14, uint8_t f15, uint8_t f16) {
+    tag(b, 0x04);                    /* tag word, then uid_a at +2 */
+    put16(b, uid_a);
+    put16(b, uid_b);
+    put16(b, (uint16_t)(x0 - 0x7531));   /* encode coord the way scripts do */
+    put16(b, (uint16_t)(y0 - 0x7531));
+    put16(b, (uint16_t)(x1 - 0x7531));
+    put16(b, (uint16_t)(y1 - 0x7531));
+    put8(b, f14);
+    put8(b, f15);
+    put8(b, f16);
+    put8(b, 0);                      /* +0x11 pad: the record is 18 bytes */
+    return b->n;
+}
+
+static int test_tag4_click(void) {
+    click_log c;
+    memset(&c, 0, sizeof c);
+    c.ev.repost_at = -1;
+    c.hit = 0;
+
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.res_type    = click_res_type;
+    ops.hit_test    = click_hit_test;
+    ops.call_script = event_script;
+    ops.ctx = &c;
+
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    c.ev.rt = rt;
+
+    /* Object uid 0x8B4D names handle 0x7E (126). */
+    const uint16_t obj_word = 0x8B4D;
+    const uint16_t obj_handle = 0x7E;
+    const uint16_t obj_script = 0x8C00;      /* -> handle 0x16CF >> 8: any */
+    jg_error e;
+    buf_t b;
+    size_t n_hot = 0;
+
+    /* (1) uid_a != 0 with no flags: uid_b becomes the object's click script. */
+    memset(&b, 0, sizeof b);
+    click_region(&b, obj_word, obj_script, 0, 0, 0, 0, 0, 0, 0);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    c.hit = obj_handle;
+    CHECK(jg_runtime_mouse_button(rt, 150, 100, JG_MOUSE_LEFT, true) == 1);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    CHECK(c.ev.calls == 1);
+    CHECK(c.ev.fn[0] == (uint16_t)(obj_script + 0x7531));   /* the script */
+    /* Frame slots are 16-bit words: a uid above 0x7FFF reads sign-extended. */
+    CHECK(c.ev.slot0[0] == (int32_t)(int16_t)obj_word);     /* arg 0 = object */
+    CHECK(c.ev.slot1[0] == 0);                              /* arg 1 = 0 */
+
+    /* The object's box is 100..199 x 50..149; outside it the hit misses and
+       no region exists, so nothing is posted. */
+    CHECK(jg_runtime_mouse_button(rt, 10, 10, JG_MOUSE_LEFT, true) == 0);
+    CHECK(jg_runtime_event_dispatch(rt) == 0);
+
+    /* A release never posts (2d2a only clears capture). */
+    CHECK(jg_runtime_mouse_button(rt, 150, 100, JG_MOUSE_LEFT, false) == 0);
+
+    /* (2) flag +0x10 marks it not clickable, +0x0F makes it clickable again. */
+    memset(&b, 0, sizeof b);
+    click_region(&b, obj_word, 0, 0, 0, 0, 0, 0, 0, 1);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_mouse_button(rt, 150, 100, JG_MOUSE_LEFT, true) == 0);
+
+    memset(&b, 0, sizeof b);
+    click_region(&b, obj_word, 0, 0, 0, 0, 0, 0, 1, 0);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_mouse_button(rt, 150, 100, JG_MOUSE_LEFT, true) == 1);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    CHECK(c.ev.slot0[1] == (int32_t)(int16_t)obj_word);
+
+    /* (3) uid_a == 0 registers a rectangle: -100,-50 .. 100,50, script 0x8C10.
+       A point inside it with no object under it runs the region script and
+       the event's object argument is 0 (the original discards it). */
+    c.hit = 0;
+    memset(&b, 0, sizeof b);
+    click_region(&b, 0, 0x8C10, -100, -50, 100, 50, 0, 0, 0);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    const jg_hot_group *g = jg_runtime_hot_groups(rt, &n_hot);
+    CHECK(n_hot == 1);
+    CHECK(g[0].rect[0] == -100 && g[0].rect[1] == -50);
+    CHECK(g[0].rect[2] == 100 && g[0].rect[3] == 50);
+    CHECK(g[0].script == 0x8C10 && !g[0].disabled);
+    CHECK(jg_runtime_mouse_button(rt, 0, 0, JG_MOUSE_LEFT, true) == 1);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    CHECK(c.ev.fn[2] == (uint16_t)(0x8C10 + 0x7531));
+    CHECK(c.ev.slot0[2] == 0);
+
+    /* Right button posts too (WM_RBUTTONDOWN reaches the same handler). */
+    CHECK(jg_runtime_mouse_button(rt, 0, 0, JG_MOUSE_RIGHT, true) == 1);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    /* Middle button does not. */
+    CHECK(jg_runtime_mouse_button(rt, 0, 0, 4, true) == 0);
+
+    /* The rect is half-open on the right/bottom edge. */
+    CHECK(jg_runtime_mouse_button(rt, 100, 0, JG_MOUSE_LEFT, true) == 0);
+    CHECK(jg_runtime_mouse_button(rt, -100, -50, JG_MOUSE_LEFT, true) == 1);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+
+    /* Re-registering the same rectangle reuses the entry. */
+    memset(&b, 0, sizeof b);
+    click_region(&b, 0, 0x8C11, -100, -50, 100, 50, 0, 0, 0);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    g = jg_runtime_hot_groups(rt, &n_hot);
+    CHECK(n_hot == 1);
+    CHECK(g[0].script == 0x8C11);
+
+    /* (4) control record: +0x0F disables every region and object, +0x10
+       re-enables them; with neither, +4 replaces every region's script and
+       +4 == 0 drops the table (0x346e). */
+    memset(&b, 0, sizeof b);
+    click_region(&b, 0, 0, 0, 0, 0, 0, 1, 1, 0);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_mouse_button(rt, 0, 0, JG_MOUSE_LEFT, true) == 0);
+    c.hit = obj_handle;
+    CHECK(jg_runtime_mouse_button(rt, 150, 100, JG_MOUSE_LEFT, true) == 0);
+
+    c.hit = 0;
+    memset(&b, 0, sizeof b);
+    click_region(&b, 0, 0, 0, 0, 0, 0, 1, 0, 1);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_mouse_button(rt, 0, 0, JG_MOUSE_LEFT, true) == 1);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+
+    memset(&b, 0, sizeof b);
+    click_region(&b, 0, 0x8C20, 0, 0, 0, 0, 1, 0, 0);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    g = jg_runtime_hot_groups(rt, &n_hot);
+    CHECK(n_hot == 1 && g[0].script == 0x8C20);
+
+    memset(&b, 0, sizeof b);
+    click_region(&b, 0, 0, 0, 0, 0, 0, 1, 0, 0);
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    (void)jg_runtime_hot_groups(rt, &n_hot);
+    CHECK(n_hot == 0);
+
+    /* No hit-test op at all: clicks resolve to nothing rather than crashing. */
+    jg_runtime *bare = jg_runtime_create(NULL);
+    CHECK(bare != NULL);
+    CHECK(jg_runtime_mouse_button(bare, 0, 0, JG_MOUSE_LEFT, true) == 0);
+    jg_runtime_destroy(bare);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 static int test_effect_forwarding(void) {
     buf_t b; memset(&b, 0, sizeof b);
     tag(&b, 0x1A); put16(&b, 0); put16(&b, 0);   /* sprite, 6 bytes */
@@ -3168,6 +3350,7 @@ int main(void) {
     if (test_builtin_107()) return 1;
     if (test_builtin_137()) return 1;
     if (test_tag1e_queue()) return 1;
+    if (test_tag4_click()) return 1;
     if (test_builtin_strcmp()) return 1;
     if (test_strcmp_pool_bounds()) return 1;
     if (test_effect_forwarding()) return 1;

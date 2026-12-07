@@ -125,8 +125,18 @@ size_t       jg_scene_dispatch_key(jg_scene *s, uint16_t vk, bool pressed);
 /* Report the pointer position from the player's event pump, in playfield
    (frame buffer) coordinates. This is builtin 111's mouse seam: while a
    mouse-over handler is registered it hit-tests this point and queues the
-   enter/leave notifications that jg_scene_tick dispatches. */
+   enter/leave notifications that jg_scene_tick dispatches. Clicks are a
+   separate seam: jg_scene_mouse_button. */
 void         jg_scene_set_mouse(jg_scene *s, int16_t x, int16_t y);
+
+/* A mouse button went down (pressed) or up at a playfield point. Button down
+   posts the click event of the object under the point -- or of the first
+   enabled tag-0x04 region containing it -- through the shared event queue,
+   which the next jg_scene_tick drains (JUNGLE.EXE FUN_1008_2b04 -> ea92).
+   Button up only clears capture; drags are not modelled. Returns the number
+   of events posted. */
+size_t       jg_scene_mouse_button(jg_scene *s, int16_t x, int16_t y,
+                                  uint8_t button, bool down);
 
 /* Topmost live object under a screen point (JUNGS01 S_029, the same walk
    builtin 111's hover tracking uses), or 0. The point is in screen

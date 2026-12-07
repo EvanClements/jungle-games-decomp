@@ -91,6 +91,19 @@ struct jg_runtime {
     uint16_t       cursor_hover;
     int16_t        mouse_x, mouse_y;
     bool           mouse_valid;     /* the platform reported a position */
+    /* Tag-0x04 click regions (DS:0x55D9, count in DS:0x55DD). The original
+       heap-grows the table; the engine caps it (see JG_MAX_HOT_GROUPS) and
+       drops the 33rd region -- a bounded divergence, no shipped container
+       registers more than 8. */
+    jg_hot_group   hot_groups[JG_MAX_HOT_GROUPS];
+    size_t         hot_count;
+    /* Tag-0x04 object half: payload word +0 / byte +0x0E per resource handle
+       (FUN_1008_2dc0's 0x7b58 -> 0x784a -> payload writes). Kept by handle
+       rather than on the object because the record writes the *loaded type-15
+       payload* and need not have instantiated an object. */
+    jg_click_slot  click_slots[JG_MAX_CLICK_SLOTS];
+    size_t         click_count;
+    bool           click_all_disabled;  /* 0x3788(1): every slot starts off */
     /* The deferred event queue (DS:0x5771, count in DS:0x40B2): tag-0x1E posts
        and the mouse-over notifications share it. */
     jg_script_event event_queue[EVENT_QUEUE_MAX];
@@ -1567,6 +1580,158 @@ uint16_t jg_runtime_cursor_hover(const jg_runtime *rt) {
     return rt->cursor_hover;
 }
 
+int16_t jg_runtime_mouse_x(const jg_runtime *rt) {
+    return rt ? rt->mouse_x : 0;
+}
+
+int16_t jg_runtime_mouse_y(const jg_runtime *rt) {
+    return rt ? rt->mouse_y : 0;
+}
+
+/* ---- tag 0x04 click regions + the click event (DS:0x55D9) ------------- */
+
+const jg_hot_group *jg_runtime_hot_groups(const jg_runtime *rt, size_t *count) {
+    if (count) *count = rt ? rt->hot_count : 0;
+    return rt ? rt->hot_groups : NULL;
+}
+
+static jg_click_slot *click_slot(jg_runtime *rt, uint16_t handle, bool create) {
+    for (size_t i = 0; i < rt->click_count; i++)
+        if (rt->click_slots[i].handle == handle) return &rt->click_slots[i];
+    if (!create || rt->click_count >= JG_MAX_CLICK_SLOTS) return NULL;
+    jg_click_slot *s = &rt->click_slots[rt->click_count++];
+    s->handle = handle;
+    s->script = 0;
+    s->state = -1;
+    return s;
+}
+
+/* Payload byte +0x0E as the click scan reads it: a set slot overrides the
+   global disable the 0x3788 pass materialised into every payload. */
+static bool click_is_disabled(const jg_runtime *rt, uint16_t handle) {
+    for (size_t i = 0; i < rt->click_count; i++)
+        if (rt->click_slots[i].handle == handle)
+            return rt->click_slots[i].state == 1;
+    return rt->click_all_disabled;
+}
+
+uint16_t jg_runtime_click_script(const jg_runtime *rt, uint16_t handle,
+                                 bool *disabled) {
+    if (disabled) *disabled = rt ? click_is_disabled(rt, handle) : true;
+    if (!rt) return 0;
+    for (size_t i = 0; i < rt->click_count; i++)
+        if (rt->click_slots[i].handle == handle)
+            return rt->click_slots[i].script;
+    return 0;
+}
+
+/* FUN_1008_2dc0 (flat 0x3fa0 -> 0x39c0 / 0x3788 / 0x346e): apply one 18-byte
+   tag-0x04 record. See runtime.h for the branch table. */
+static void hot_apply(jg_runtime *rt, const uint8_t *rec, uint16_t len) {
+    if (len < 18) return;
+    uint16_t uid_a = rd16(rec, 2), uid_b = rd16(rec, 4);
+    uint8_t f14 = rec[0x0E], f15 = rec[0x0F], f16 = rec[0x10];
+
+    if (f14) {                       /* control: every region / object */
+        if (!f15 && !f16 && uid_b == 0) {   /* 0x346e(0): drop the table */
+            rt->hot_count = 0;
+            return;
+        }
+        for (size_t i = 0; i < rt->hot_count; i++) {
+            if (f15 || f16) {
+                rt->hot_groups[i].disabled = (f15 != 0);
+            } else {
+                rt->hot_groups[i].script = uid_b;   /* 0x346e(uid_b) */
+                rt->hot_groups[i].disabled = false;
+            }
+        }
+        if (f15 || f16) {
+            /* 0x3788 walks every type-15 resource and writes its payload
+               +0x0E; the engine cannot enumerate payload slots, so the flag
+               is stored whole and every registered slot is stamped. */
+            rt->click_all_disabled = (f15 != 0);
+            for (size_t i = 0; i < rt->click_count; i++)
+                rt->click_slots[i].state = f15 ? 1 : 0;
+        }
+        return;
+    }
+
+    if (uid_a == 0) {                /* register/refresh a rectangle */
+        int16_t rect[4];
+        for (int i = 0; i < 4; i++)
+            rect[i] = (int16_t)resolve_word(rt, rd16(rec, 6 + 2 * i));
+        jg_hot_group *g = NULL;
+        for (size_t i = 0; i < rt->hot_count; i++)
+            if (memcmp(rt->hot_groups[i].rect, rect, sizeof rect) == 0) {
+                g = &rt->hot_groups[i];
+                break;
+            }
+        if (!g) {
+            if (rt->hot_count >= JG_MAX_HOT_GROUPS) return;
+            g = &rt->hot_groups[rt->hot_count++];
+        }
+        memcpy(g->rect, rect, sizeof rect);
+        /* 0x39c0 stores resolve(+4) - 0x7531, i.e. the uid form; a literal
+           uid is unchanged by that round trip, and +4 == 0 clears it. */
+        g->script = uid_b ? (uint16_t)(resolve_word(rt, uid_b) - 0x7531) : 0;
+        g->disabled = false;
+        return;
+    }
+
+    /* 0x2dc0 -> resolve(uid_a) -> 0x784a -> the loaded payload. The engine
+       resolves through the variable store and keeps the slot by handle; no
+       object is created or needed (creating one here would change the object
+       table -- JUNGMAIN's fixed corpus count caught exactly that). */
+    uint16_t handle = resolve_word(rt, uid_a);
+    if (handle == 0) return;
+    jg_click_slot *s = click_slot(rt, handle, true);
+    if (!s) return;
+    s->state = 0;                    /* payload +0x0E = 0 first (0x403a) */
+    if (f16) { s->state = 1; return; }
+    if (f15) return;                 /* explicitly clickable, script kept */
+    s->script = uid_b;               /* raw word, as 0x406c stores it */
+}
+
+size_t jg_runtime_mouse_button(jg_runtime *rt, int16_t x, int16_t y,
+                               uint8_t button, bool down) {
+    if (!rt) return 0;
+    /* 2b04 sets DS:0x5A59/0x5A61 and 2d2a clears them; neither a release nor
+       the middle button posts anything, and the drag tail (0x2628) is not
+       modelled -- no shipped script reads the drag state. */
+    if (!down) return 0;
+    if (button != JG_MOUSE_LEFT && button != JG_MOUSE_RIGHT) return 0;
+
+    uint16_t target = 0, arg0 = 0;
+    uint16_t hit = rt->ops.hit_test ? rt->ops.hit_test(rt->ops.ctx, x, y) : 0;
+    if (hit && !click_is_disabled(rt, hit)) {
+        uint16_t script = 0;
+        for (size_t i = 0; i < rt->click_count; i++)
+            if (rt->click_slots[i].handle == hit) {
+                script = rt->click_slots[i].script;
+                break;
+            }
+        if (script) {
+            /* The object's uid is the word the script sees as argument 0. */
+            target = script;
+            arg0 = (uint16_t)(hit - 0x7531);
+        }
+    }
+    if (!target) {                   /* 0x3e66: no object script -> scan */
+        arg0 = 0;                    /* 0x3e64 discards the object uid */
+        for (size_t i = rt->hot_count; i-- > 0; ) {
+            const jg_hot_group *g = &rt->hot_groups[i];
+            if (g->disabled || !g->script) continue;
+            if (x < g->rect[0] || x >= g->rect[2]) continue;
+            if (y < g->rect[1] || y >= g->rect[3]) continue;
+            target = g->script;
+            break;
+        }
+    }
+    if (!target) return 0;
+    event_append(rt, target, arg0, 0);
+    return 1;
+}
+
 size_t jg_runtime_cursor_dispatch(jg_runtime *rt) {
     /* Hover notifications share the 1008:35de queue with tag-0x1E posts; this
        entry point stays for callers that only know about cursor traffic. */
@@ -2279,6 +2444,15 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
                         (unsigned)buf[pos + 11], (unsigned)rt->now);
             jg_runtime_set_timer(rt, idx, val, delay, buf[pos + 11]);
             pos += 12;
+            continue;
+        }
+        if (tag == 0x04) {                                /* click regions */
+            /* 18 bytes: {tag, 0, uid_a, uid_b, x0, y0, x1, y1, f0, f1, f2}
+               where x0..y1 are uid-encoded coordinates. FUN_1008_2dc0. */
+            if (pos + 18 > len)
+                return fail(e, "script: click region truncated at %zu", pos);
+            hot_apply(rt, buf + pos, 18);
+            pos += 18;
             continue;
         }
         if (tag == 0x0C) {                                /* event bind: 12 bytes */
