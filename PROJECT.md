@@ -1878,8 +1878,24 @@ byte (gate override) and the authored priority that a WAV cannot hold, and the
 loader hands the mixer an *uncoded* source over the decoded PCM instead of the
 container's ADPCM payload — so the encoding field differs while the samples do
 not: `jg_dump_audio` compares equal on **628/628** shipped sounds, which the
-same gate checks alongside the frames. Still container-side: the script and
-object layers.
+same gate checks alongside the frames.
+
+**The script layer is a pack (2026-12-07).** `tools/pack7l.py build FILE OUT`
+writes a 7L container with the media stripped: every index entry survives (the
+index space must not change -- script handles, table uids, the type audit and the
+script-call convention all address resources by index), dir-type payloads are
+re-concatenated into slot 5, slots 3/4/6 are copied verbatim, and a media record
+becomes `{type, 0, 0}`. Media identity moves to the manifest (`jg_assets_find_uid`
+answers what `jg_container_find_uid` used to read out of the sprite/sound
+headers). A scene therefore runs off exactly two project-built files: the pack
+and the asset export. `engine/tests/pack_gate.py` packs all 13 containers,
+renders each from the pack + assets and from the original `.BIN`, and requires
+**26/26 byte-identical frames and identical scene statistics**
+(script calls, interpreter faults, no-ops, objects, painted pixels; 0 failures,
+~19 s). What is *not* converted is the bytecode itself: the VM still interprets
+the shipped command streams, so a reimplementation still needs the original
+media pack to run a scene. Decompiling the streams to an IR is a separate
+project, and this pack is the seam it would land in.
 
 `roundtrip7l.py --via-png` pushes sprites through that format and back:
 **11,506/11,506 lossless** (11,478 at the time of writing), identical to the
@@ -2194,9 +2210,9 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
 
 ### Phase 4 — Game correctness
 
-- [~] Boot to main menu with original converted assets — sprite + palette legs
-      done 2026-12-07 (frames byte-identical); audio and the script layer still
-      load from the container
+- [x] Boot to main menu with original converted assets — 2026-12-07: media
+      (sprites, palette, audio) from the asset manifest and the script/object
+      layer from `tools/pack7l.py`, frames byte-identical to the container
 - [ ] Each minigame playable: Hippo Hop, Bug Drop, Burper, Jungle Pinball, Slingshooter
 - [ ] Intro/credits/options/score screens
 - [ ] Side-by-side verification vs. original under DOSBox-with-Win3.1 or 86Box

@@ -455,6 +455,31 @@ static sound_entry *find_sound(const jg_assets *a, size_t res) {
     return NULL;
 }
 
+bool jg_assets_find_uid(const jg_assets *a, uint16_t type, uint16_t uid,
+                        size_t *res) {
+    if (!a || !uid) return false;
+    if (type == 1) {
+        /* The table is sorted by resource index, not uid; the scan is linear and
+           only ever over the sprites (a scene does this a few hundred times at
+           load). */
+        for (size_t i = 0; i < a->sprite_count; i++)
+            if (a->sprites[i].uid == uid) {
+                if (res) *res = a->sprites[i].res;
+                return true;
+            }
+        return false;
+    }
+    if (type == 7) {
+        for (size_t i = 0; i < a->sound_count; i++)
+            if (a->sounds[i].uid == uid) {
+                if (res) *res = a->sounds[i].res;
+                return true;
+            }
+        return false;
+    }
+    return false;
+}
+
 bool jg_assets_has_sound(const jg_assets *a, size_t res) {
     return find_sound(a, res) != NULL;
 }

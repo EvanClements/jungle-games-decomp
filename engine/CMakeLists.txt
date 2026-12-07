@@ -114,6 +114,19 @@ if(Python3_FOUND)
   set_tests_properties(assets_gate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 endif()
 
+# --- script-pack gate: a scene rendered from the pack must be identical ---
+# tools/pack7l.py strips the media, the export supplies it, and the frame plus
+# the scene statistics have to match the original container exactly
+# (tests/pack_gate.py).
+if(Python3_FOUND)
+  add_test(NAME pack_gate
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/pack_gate.py
+            $<TARGET_FILE:jg_dump_frame>
+            ${CMAKE_CURRENT_SOURCE_DIR}/../tools/pack7l.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/../tools/assets7l.py)
+  set_tests_properties(pack_gate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+endif()
+
 # --- oracle gate: engine frame vs a capture of the original game ---
 # Needs the shipped containers (JUNGLE_DATA), a captured reference frame
 # (JUNGLE_ORACLE_REF) and Pillow; exits 77 so ctest reports it as skipped when

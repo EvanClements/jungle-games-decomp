@@ -58,6 +58,14 @@ jg_status  jg_assets_sprite_decode(const jg_assets *a, size_t res,
                                    uint8_t *dst, size_t dst_cap,
                                    jg_sprite_hdr *h, jg_error *e);
 
+/* Resource index whose media header carries `uid`, for type 1 (sprites) and
+   type 7 (sounds) -- the same lookup `jg_container_find_uid` does on the shipped
+   container, served here from the manifest's `uid` fields. This is what lets a
+   script pack (which has no media payloads, so no media headers) still resolve
+   a uid to an index. */
+bool       jg_assets_find_uid(const jg_assets *a, uint16_t type, uint16_t uid,
+                              size_t *res);
+
 /* True when the set has a sound for container resource `res` (type 7). */
 bool       jg_assets_has_sound(const jg_assets *a, size_t res);
 

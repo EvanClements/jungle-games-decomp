@@ -418,6 +418,18 @@ static int test_manifest(void) {
     CHECK(jg_assets_sound(a, 21, &src, &ah, &e) == JG_OK);
     CHECK(src.forced && src.priority == 0);
     CHECK(src.len == sizeof pcm_b && memcmp(src.data, pcm_b, sizeof pcm_b) == 0);
+    /* uid -> resource index, the lookup a script pack needs (it has no media
+       headers to read a uid out of). */
+    size_t res = 0;
+    CHECK(jg_assets_find_uid(a, 1, 0x8AD6, &res) && res == 7);
+    CHECK(jg_assets_find_uid(a, 1, 0x8ADB, &res) && res == 12);
+    CHECK(jg_assets_find_uid(a, 7, 0x8AE3, &res) && res == 20);
+    CHECK(!jg_assets_find_uid(a, 1, 0x8AE3, &res));   /* a sound uid, type 1 */
+    CHECK(!jg_assets_find_uid(a, 7, 0x8AD6, &res));   /* a sprite uid, type 7 */
+    CHECK(!jg_assets_find_uid(a, 1, 0x1234, &res));   /* unknown */
+    CHECK(!jg_assets_find_uid(a, 1, 0, &res));        /* uid 0 is "no uid" */
+    CHECK(!jg_assets_find_uid(a, 15, 0x8AD6, &res));  /* only media types */
+
     /* The cache: a second call must return the same buffer, not re-read. */
     const uint8_t *first = src.data;
     CHECK(jg_assets_sound(a, 21, &src, &ah, &e) == JG_OK && src.data == first);

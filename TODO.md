@@ -1007,9 +1007,19 @@ must not be built on.
       `jg_audio_source` derives from the 28-byte header on the container side.
       `jg_dump_audio <scene.BIN> [--assets DIR] --out DIR` dumps PCM + fields
       for every type-7 resource, and the same gate requires the bytes to match:
-      **628/628 shipped sounds identical**, plus the frames (26/26). Still on
-      the container: the script and object layers -- that is the next split,
-      not this one.
+      **628/628 shipped sounds identical**, plus the frames (26/26).
+      **The script/object split landed (2026-12-07, later):**
+      `tools/pack7l.py build` writes a 7L *script pack* -- every index entry kept
+      (the index space must not change), dir-type payloads re-concatenated into
+      slot 5, slots 3/4/6 copied, media records emptied to `{type,0,0}`. Media
+      identity then comes from the manifest (`jg_assets_find_uid`, which the
+      scene consults before the container's header), so a scene runs off two
+      project-built files: the pack + the asset export. `engine/tests/pack_gate.py`
+      packs all 13 containers and requires **26/26 byte-identical frames and
+      identical scene statistics** (script calls, faults, no-ops, objects,
+      painted pixels; ~19 s, ctest `pack_gate`). Not converted: the bytecode
+      itself -- the VM still interprets the shipped command streams; an IR would
+      replace the pack's slot 5, which is why the pack is the seam.
 - [ ] [B1] Menu hover/click handlers firing. The P3 click path landed
       2026-12-07 (`jg_scene_mouse_button`, tag 0x04 regions), so clicks now
       reach the shipped scripts; what is left is *verifying* the menu reacts

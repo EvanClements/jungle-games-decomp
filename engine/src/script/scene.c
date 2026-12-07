@@ -291,13 +291,23 @@ static int16_t scene_res_type(void *ctx, uint16_t uid) {
     return (int16_t)s->container.index[res].type;
 }
 
+/* A media uid (type 1 sprite or type 7 sound) to its resource index. The
+   converted asset set carries the uid in its manifest, and a script pack has no
+   media headers at all, so the set is consulted first; the shipped container is
+   the fallback (it reads the uid out of the sprite/sound header). */
+static bool scene_find_media_uid(const jg_scene *s, uint16_t type, uint16_t uid,
+                                 size_t *res) {
+    if (s->assets && jg_assets_find_uid(s->assets, type, uid, res)) return true;
+    return jg_container_find_uid(&s->container, type, uid, res);
+}
+
 /* Resolve a type-15 frame entry's uid to a drawable type-1 sprite. A frame may
    name a type-10 hot-spot override instead of a sprite; then the referenced
    type-1 is drawn with the override hot spot. Returns false when the entry is
    not drawable (audio/behaviour timeline entries are skipped by the caller). */
 static int frame_sprite_resolve(const jg_scene *s, uint16_t uid, size_t *sprite,
                                 int16_t *hot_x, int16_t *hot_y) {
-    if (jg_container_find_uid(&s->container, 1, uid, sprite)) return 1;
+    if (scene_find_media_uid(s, 1, uid, sprite)) return 1;
     for (size_t i = 0; i < s->t10_count; i++) {
         if (s->t10[i].uid != uid) continue;
         jg_blob b;
@@ -306,8 +316,7 @@ static int frame_sprite_resolve(const jg_scene *s, uint16_t uid, size_t *sprite,
             return 0;
         if (b.size < 6) return 0;
         size_t si;
-        if (!jg_container_find_uid(&s->container, 1, rd16(b.data), &si))
-            return 0;
+        if (!scene_find_media_uid(s, 1, rd16(b.data), &si)) return 0;
         *sprite = si;
         *hot_x = (int16_t)rd16(b.data + 2);
         *hot_y = (int16_t)rd16(b.data + 4);
@@ -1227,8 +1236,7 @@ static void backdrop_prepare(jg_scene *s, int w, int h) {
     for (int i = 0; i < 2; i++) {
         if (!s->bd_uid[i]) continue;
         size_t idx;
-        if (!jg_container_find_uid(&s->container, 1, s->bd_uid[i], &idx))
-            continue;
+        if (!scene_find_media_uid(s, 1, s->bd_uid[i], &idx)) continue;
         if (!scene_sprite_header(s, idx, &hdr[n])) continue;
         cand[n] = idx;
         n++;
