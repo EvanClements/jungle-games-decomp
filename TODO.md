@@ -750,7 +750,7 @@ plays bytes.
       the script's uid arguments, max 4 parts, built at `1000:0d3c`, drawn by
       `1000:0c48`; ported with the kind-2 work above (`test_composite_parts`,
       `test_hit_tests` — the part arrays feed 134/138).
-- [ ] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
+- [ ] [L7] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
       `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
       byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which
       the per-frame dispatcher `FUN_1000_4b16` calls for every object with a
