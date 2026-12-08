@@ -1081,8 +1081,24 @@ must not be built on.
         2.0-2.5 s, the device showed the new scene 4.8 s after the click; the
         device's input pump alone was 8.8 s late once, so this may be a
         measurement artifact, otherwise it is the `v0024` step chain).
-- [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
-      Pinball, Slingshooter; then intro/credits/options/score screens.
+- [ ] [L7] Per-minigame fidelity, starting with Bug Drop.
+      **First device measurement (2026-12-07, `findings/bugdrop_intro.md`):**
+      the menu click reaches the Bug Drop intro (device switches 4.8 s after the
+      click, reproduced three times; a click sent before the pump drains is
+      coalesced). The port paints the **RULES/KEYBOARD card's final state at
+      tick 0** and then never changes -- frames at ticks 0..600 are
+      byte-identical and script calls stop at 85 -- while the device unrolls the
+      card over several seconds. Scores: **64.9 %** against the +1 s pre-roll
+      capture, **73.6 %** against the fully-unrolled card.
+      Two concrete gaps:
+      (a) the card's **text and buttons are missing** in the port (blank paper):
+      the table shows objects with a valid anchor but an empty box
+      (`1 8ca9 x=246 y=45 (0,0,0,0)`), i.e. `resolve_sprite` failing on an empty
+      or out-of-range type-15 bank -- the same class as the menu's creation gate;
+      (b) **nothing animates**: objects 18/19 carry behaviour blocks (495/496)
+      and frame 28, but no tick, timer or script advances after ~0.5 s.
+      Next: trace the behaviour tick (`JG_TRACE_BEH=1`) and the empty-box
+      objects' banks, then re-capture the device to phase-match.
 
 - [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
       step one uid word (`+idx` global, `-idx` local, `+idx` for a handle
