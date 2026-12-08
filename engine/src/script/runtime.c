@@ -342,7 +342,7 @@ bool jg_runtime_frame_acquire(jg_runtime *rt, jg_object *o, uint16_t uid) {
     if (o->frame_cache_n == JG_FRAME_CACHE) {     /* 5ea2: evict the tail */
         uint16_t victim = o->frame_cache[JG_FRAME_CACHE - 1];
         if (rt->ops.sprite_release)
-            rt->ops.sprite_release(rt->ops.ctx, victim);
+            rt->ops.sprite_release(rt->ops.ctx, victim, true);
         o->frame_cache_n--;
     }
     memmove(&o->frame_cache[1], &o->frame_cache[0],
@@ -356,32 +356,53 @@ void jg_runtime_frame_release_all(jg_runtime *rt, jg_object *o) {
     if (!o) return;
     if (rt && rt->ops.sprite_release)
         for (uint8_t i = 0; i < o->frame_cache_n; i++)
-            rt->ops.sprite_release(rt->ops.ctx, o->frame_cache[i]);
+            rt->ops.sprite_release(rt->ops.ctx, o->frame_cache[i], false);
     o->frame_cache_n = 0;
 }
 
-/* 1000:1278 resolves the object's FIRST frame at creation, through
-   1000:606e, and the create fails when it cannot. Stage 1 loads it (so the
-   ledger's pattern matches the original's) but never fails on a frame that
-   does not resolve: that is the port's existing "no sprite" case, and §11.2 of
-   findings/bugdrop_intro_timeline.md measured that failing on those is far too
-   strict (JUNGBUGD 22 -> 8 objects). A load the ARENA refuses is a different
-   signal and does fail, exactly as WINMALLOC returning 0 does.
+/* 1008:5fdc -- the create's frame walk, and what it loads.
 
-   The frame count is payload+2; 5e9a copies it into +4 before the walk
-   (`*(u16*)(p+4) = *(u16*)(p+2)`), so the shipped payload's +4 is not the
-   count -- reading it there skips every object whose file copy is zero, which
-   is most of them. */
-static bool object_acquire_first_frame(jg_runtime *rt, jg_object *o,
-                                       uint16_t handle) {
+   The payload's +2 is the count and +0x14 the word list. 5e9a copies the count
+   into +4 first (`*(u16*)(p+4) = *(u16*)(p+2)`), so the shipped payload's +4 is
+   not the count. `+0x10` is the "strict" flag:
+
+     strict  (p+0x10 != 0): only types 1/0x10/10 are frames, and each is stored
+                            in the frame array as a uid with no segment, i.e.
+                            DEFERRED -- 1278 loads just the first.
+     default (p+0x10 == 0): every word goes through FUN_1008_669c, which LOADS
+                            it (type 1 `59d2`, type 10 `5a66`, type 13 `5bb2`,
+                            ...), so the whole list is resident by the time the
+                            create returns.
+
+   That second path is why the arena matters at all: shipped payloads carry
+   16-40 words each (res537 is a type-13 behaviour word followed by 20
+   sprites), so a load chain touches hundreds of sprites. The port used to load
+   only each object's first frame, which under-counts exactly the pressure this
+   model exists to measure.
+
+   A word naming a resource whose loader is not modelled (behaviour 13, audio 7,
+   cache 4/8) is skipped: 669c returning 0 for it aborts the create in the
+   original, which section 11.2 of findings/bugdrop_intro_timeline.md measured
+   to be far too strict for this port. */
+static bool object_acquire_frames(jg_runtime *rt, jg_object *o,
+                                  uint16_t handle) {
     if (!rt->ops.res_payload) return true;
     const uint8_t *p = NULL;
     size_t n = 0;
     if (!rt->ops.res_payload(rt->ops.ctx, handle, &p, &n)) return true;
-    if (n < 0x16 || rd16(p, 2) == 0) return true;
-    uint16_t first = rd16(p, 0x14);
-    if (!first) return true;
-    return jg_runtime_frame_acquire(rt, o, first);
+    if (n < 0x16) return true;
+    uint16_t count = rd16(p, 2);
+    if (count == 0) return true;
+    bool strict = n >= 0x12 && rd16(p, 0x10) != 0;
+    for (uint16_t k = 0; k < count; k++) {
+        if (0x14 + 2u * k + 2u > n) break;
+        uint16_t w = rd16(p, 0x14 + 2u * k);
+        int16_t t = rt->ops.res_type ? rt->ops.res_type(rt->ops.ctx, w) : -1;
+        if (t != 1 && t != 10 && t != 16) continue;
+        if (!jg_runtime_frame_acquire(rt, o, w)) return false;
+        if (strict) break;                    /* 1278: only the first */
+    }
+    return true;
 }
 
 /* Tag 0x02 / 0x05 creation: resolve the word, ask the container for the
@@ -412,7 +433,7 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
         }
     }
     jg_object *o = jg_runtime_object_create(rt, handle, handle, 15);
-    if (o && !object_acquire_first_frame(rt, o, handle)) {
+    if (o && !object_acquire_frames(rt, o, handle)) {
         /* FUN_1008_56c2: tear the half-built object down again. */
         o->alive = false;
         o->visible = false;
@@ -2499,7 +2520,7 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         jg_object *o = object_find_or_create_behavior(rt, handle);
         /* 1278 again: a script-created object resolves its first frame now,
            not on its first draw. */
-        if (o && !o->frame_cache_n) object_acquire_first_frame(rt, o, handle);
+        if (o && !o->frame_cache_n) object_acquire_frames(rt, o, handle);
         return o ? (int16_t)handle : 0;
     }
     case 102: {                       /* destroy type-15 script object */

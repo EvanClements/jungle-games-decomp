@@ -240,7 +240,7 @@ typedef struct {
        frees at zero. The scene implements both over jungle/residency.h. May be
        NULL: then nothing is tracked and nothing can be refused. */
     bool (*sprite_acquire)(void *ctx, uint16_t uid);
-    void (*sprite_release)(void *ctx, uint16_t uid);
+    void (*sprite_release)(void *ctx, uint16_t uid, bool evicted);
 
     /* Scene hit test for builtin 111's hover tracking (JUNGS01 S_029): the
        handle of the topmost object under the point, or 0. The runtime calls

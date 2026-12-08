@@ -27,8 +27,9 @@ static bool fake_acquire(void *ctx, uint16_t uid) {
     return jg_residency_acquire(&f->led, uid, 100, 1000, NULL);
 }
 
-static void fake_release(void *ctx, uint16_t uid) {
+static void fake_release(void *ctx, uint16_t uid, bool evicted) {
     fake_hook *f = ctx;
+    (void)evicted;
     if (f->rel_n < 8) f->rel_uid[f->rel_n++] = uid;
     jg_residency_release(&f->led, uid);
 }
@@ -157,7 +158,7 @@ static int test_frame_cache(void) {
     CHECK(o->frame_cache[JG_FRAME_CACHE - 1] == 0x2000);
     CHECK(jg_residency_refs(&f.led, 0x8B3D) == 0);
     CHECK(jg_residency_refs(&f.led, 0x1111) == 0);
-    CHECK(f.led.evictions == 0);             /* the runtime does not pre-label */
+    CHECK(f.led.evictions == 0);             /* the scene labels them, not the cache */
     CHECK(jg_residency_live(&f.led) == JG_FRAME_CACHE);
 
     /* Destroying the object drops every reference it held. */

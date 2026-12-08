@@ -393,6 +393,41 @@ static int frame_sprite_resolve(const jg_scene *s, uint16_t uid, size_t *sprite,
         *hot_y = (int16_t)rd16(b.data + 4);
         return 2;                     /* hot-spot override */
     }
+    /* 1008:5fdc resolves EVERY frame word through the script variables first
+       (`word < 0x159F -> DS:0x151E + 2*word`) and only then asks RESGETTYPE,
+       so a frame held in a variable is a normal case, not a missing frame.
+       The value stored there is a HANDLE (a container index), which is also
+       what a literal word decodes to (`word + 0x7531` mod 0x10000 = the
+       index), so the two paths agree by construction. The literal-uid scans
+       above cannot match a word below 0x159F -- sprite header uids start at
+       0x8ACF -- so adding this can only find frames the port used to drop. */
+    uint16_t handle = uid;
+    if (uid < 0x159F) handle = (uint16_t)jg_runtime_var_get(s->runtime, uid);
+    if ((size_t)handle < s->container.index_count) {
+        uint16_t type = s->container.index[handle].type;
+        if (type == 1) { *sprite = handle; return 1; }
+        if (type == 10) {             /* 1008:5a66 override by handle */
+            jg_blob b;
+            jg_error e;
+            if (jg_container_resource(&s->container, handle, &b, &e) != JG_OK ||
+                b.size < 6)
+                return 0;
+            uint16_t ref = rd16(b.data);
+            size_t si;
+            if (!scene_find_media_uid(s, 1, ref, &si)) {
+                uint16_t rh = ref;
+                if (ref < 0x159F) rh = (uint16_t)jg_runtime_var_get(s->runtime, ref);
+                if ((size_t)rh >= s->container.index_count ||
+                    s->container.index[rh].type != 1)
+                    return 0;
+                si = rh;
+            }
+            *sprite = si;
+            *hot_x = (int16_t)rd16(b.data + 2);
+            *hot_y = (int16_t)rd16(b.data + 4);
+            return 2;
+        }
+    }
     return 0;
 }
 
@@ -445,13 +480,15 @@ static bool scene_sprite_acquire(void *ctx, uint16_t uid) {
     return ok;
 }
 
-/* FUN_1008_69e4(1, uid): drop the reference the object's cache held. */
-static void scene_sprite_release(void *ctx, uint16_t uid) {
+/* FUN_1008_69e4(1, uid): drop the reference the object's cache held. `evicted`
+   says the cache overflowed (1000:6054) rather than the object went away. */
+static void scene_sprite_release(void *ctx, uint16_t uid, bool evicted) {
     jg_scene *s = ctx;
     size_t index;
     int16_t hx, hy;
     if (frame_sprite_resolve(s, uid, &index, &hx, &hy) == 0) return;
     jg_residency_release(&s->residency, (uint16_t)index);
+    if (evicted) jg_residency_note_eviction(&s->residency);
 }
 
 /* obj+0x40 (JUNGS01): the frame count of the object's *current* sprite bank
