@@ -2310,6 +2310,21 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       slide and the card's text/buttons are already right
       (`findings/bugdrop_intro_timeline.md` §12).
 
+      **Stage 1 of the arena model landed (2026-12-08,
+      `findings/residency.md`):** `jungle/residency.h` counts what the game
+      holds the way `FUN_1008_666a`/`FUN_1008_69e4` do (per-resource refcount,
+      the container bytes plus the expanded bitmap), the object's 20-entry MRU
+      frame cache (`1000:5f14/5ea2/6054`) is the only path from an object to a
+      sprite, the create resolves its first frame (`1000:1278`), and the
+      tag-0x06 backdrop is in the ledger. With an unlimited arena it is a
+      measured no-op (identical device scores, 22/22 ctest) and reports the
+      peaks: Bug Drop pre-roll 495,812 px, its card page 552,904, the menu
+      526,928, JUNGHIPP 596,664. It also shows why the budget cannot be
+      calibrated yet: the port resolves most frame words lazily, so the card's
+      frame is loaded first with the arena empty, while the original resolves
+      every frame word through the script variables (`5fdc`) -- that is the
+      next step.
+
 ### Phase 4 — Game correctness
 
 - [x] Boot to main menu with original converted assets — 2026-12-07: media

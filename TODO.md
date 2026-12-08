@@ -804,11 +804,23 @@ plays bytes.
       92.6 %** for the pre-roll, and from **67.3 %** to **94.8 %** against the
       device's settled card (`t11b`). So the reveal chain, the slide and the
       card's text/buttons are all correct; nothing else needs fixing. **Open
-      decision:** express the missing object either as a *documented
-      divergence* (deny the load-time create for this object) or as a 16-bit
-      **heap model** for the resource cache -- the real mechanism is a failed
-      `RESLOADRESOURCE`, so only a heap model can be faithful. Gate whichever
-      one on 93.0 % / 94.8 %.
+      decision (2026-12-08): a **16-bit arena model**, because the real
+      mechanism is a failed `RESLOADRESOURCE` and only a model can be
+      faithful. **Stage 1 landed** (`findings/residency.md`,
+      `engine/src/res/residency.c`, `test_residency`): the ledger counts every
+      resident resource the way `FUN_1008_666a`/`FUN_1008_69e4` do -- `raw`
+      (the container bytes) plus `px` (the expanded bitmap) -- with the
+      object's 20-entry MRU frame cache and the tag-0x06 backdrop, and an
+      unlimited arena, so it is a measured no-op (device scores unchanged,
+      22/22 ctest). **Next:** `5fdc`'s resolve-through-the-variables for frame
+      words. Without it the port loads the card's frame first, with the arena
+      empty (`live=0 -> 179,208`), so the arena interval is `budget < 179,208`
+      for Bug Drop against `>= 526,928` for the menu -- empty, i.e. a budget
+      calibrated today would model a port artifact. Re-measure after the
+      variable fix: if the load peak then exceeds the reveal's pre-create peak
+      the model is alive and the budget is calibratable; if not, the heap story
+      is dead and the card needs the documented divergence instead. Gate either
+      outcome on 93.0 % / 94.8 %.
 - [ ] [L7] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
       `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
       byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which
