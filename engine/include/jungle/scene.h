@@ -168,6 +168,23 @@ const char  *jg_scene_link_name(const jg_scene *s, size_t index);
 /* The scene the scripts asked for (jg_scene_link_name(request-1)), or NULL. */
 const char  *jg_scene_pending_scene(const jg_scene *s);
 
+/* The container this scene was opened from ("" when unknown). */
+const char  *jg_scene_path(const jg_scene *s);
+
+/* Copy the pending request into OUT and clear it (one switch per request).
+   False when nothing is pending. */
+bool         jg_scene_take_link(jg_scene *s, char *out, size_t cap);
+
+/* Perform the scripts' scene request: resolve the name against the current
+   container's directory, open it, attach the converted asset set from
+   `assets_dir` when given (it must belong to the NEW container), re-apply the
+   viewport, run its main script and focus it, then close the old scene.
+   Returns the new scene, which the caller must use from then on; NULL when
+   nothing was pending or the new container failed to open -- in that case the
+   old scene is untouched (the request is consumed either way). */
+jg_scene    *jg_scene_follow_link(jg_scene *s, const char *assets_dir,
+                                 jg_error *e);
+
 /* Topmost live object under a screen point (JUNGS01 S_029, the same walk
    builtin 111's hover tracking uses), or 0. The point is in screen
    coordinates, i.e. after the viewport offset. */

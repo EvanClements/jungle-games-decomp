@@ -4,7 +4,7 @@
    Usage:
      jg_dump_frame <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]
                    [--assets DIR] [--mouse X,Y] [--click X,Y[:TICK]]...
-                   [--w W] [--h H] [--objects]
+                   [--follow] [--w W] [--h H] [--objects]
                    [--per-object] [--origin X,Y] [--only N] [--no-viewport]
 
    Writes W*H palette indices (one byte per pixel, row-major, pitch = W).
@@ -50,7 +50,7 @@ static int parse_pair(const char *s, int *a, int *b) {
 static void usage(const char *argv0) {
     fprintf(stderr,
         "usage: %s <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]\n"
-        "       [--assets DIR] [--mouse X,Y] [--click X,Y[:TICK]]...\n"
+        "       [--assets DIR] [--mouse X,Y] [--click X,Y[:TICK]]... [--follow]\n"
         "       [--w W] [--h H] [--objects]\n"
         "       [--per-object] [--origin X,Y] [--only N] [--no-viewport]\n",
         argv0);
@@ -145,6 +145,7 @@ int main(int argc, char **argv) {
     const char *out = NULL;
     long ticks = 0, tick_ms = 16, w = 640, h = 480;
     int mouse_set = 0, mouse_x = 0, mouse_y = 0, show_objects = 0;
+    int follow = 0;
     int per_object = 0, origin_set = 0, origin_x = 0, origin_y = 0;
     int no_viewport = 0;
     long only = -1;
@@ -208,6 +209,10 @@ int main(int argc, char **argv) {
             }
             clicks[nclicks].tick = tick;
             nclicks++;
+        } else if (!strcmp(a, "--follow")) {
+            /* Perform the scripts' scene request during the run (the menu's
+               exit names the minigame container), as the player does. */
+            follow = 1;
         } else if (!strcmp(a, "--objects")) {
             show_objects = 1;
         } else if (!strcmp(a, "--per-object")) {
@@ -302,6 +307,21 @@ int main(int argc, char **argv) {
         }
         jg_scene_tick(s, now);
         jg_scene_animate(s, now);
+        if (follow && jg_scene_pending_scene(s)) {
+            jg_error se;
+            memset(&se, 0, sizeof se);
+            const char *want = jg_scene_pending_scene(s);
+            fprintf(stderr, "scene switch at tick %ld -> %s\n", i, want);
+            /* No asset dir: a converted set belongs to ONE container, so the
+               menu's manifest must not be attached to the minigame. */
+            jg_scene *next = jg_scene_follow_link(s, NULL, &se);
+            if (next) {
+                s = next;
+                jg_scene_set_viewport(s, (int)w, (int)h);
+            } else {
+                fprintf(stderr, "scene switch failed: %s\n", se.msg);
+            }
+        }
     }
 
     size_t n = (size_t)w * (size_t)h;

@@ -99,6 +99,23 @@ int main(int argc, char **argv) {
         if (audio_on) audio_pump(s);
         jg_scene_tick(s, plat_ticks_ms());
         jg_scene_animate(s, plat_ticks_ms());
+        /* The scripts' scene request (tag 0x4E -> res32(index)): the menu's
+           exit names the minigame container. The swap closes this scene and
+           opens the next one, so refresh the palette LUT afterwards -- each
+           container carries its own palette. Assets are per container, so the
+           converted set no longer applies after a switch. */
+        if (jg_scene_pending_scene(s)) {
+            jg_error se;
+            memset(&se, 0, sizeof se);
+            jg_scene *next = jg_scene_follow_link(s, NULL, &se);
+            if (next) {
+                s = next;
+                const jg_blob *pal = jg_scene_palette(s);
+                jg_palette_build(&lut, pal->data, pal->size);
+            } else {
+                fprintf(stderr, "scene switch failed: %s\n", se.msg);
+            }
+        }
         memset(frame, 0, (size_t)w * h);
         jg_scene_render(s, frame, w, h, pitch);
         plat_present(frame, pitch, &lut);

@@ -79,7 +79,46 @@ blocks would otherwise wipe `res32`'s).
 - Test: `test_scene_link` (corpus) clicks the sign and BUG DROP and asserts
   `jungshot.bin` / `jungbugd.bin`, plus the table order.
 
-**Still open (the rest of `B3`):** perform the swap — close the current
-`jg_scene`, open the requested container, carry the mixer and palette across,
-re-run its main script, and keep the ~4.8 s exit animation the original plays
-before the new scene appears (measured: scene change at +4.8 s after the click).
+## 4. The swap (ported 2026-12-07)
+
+`jg_scene_follow_link(scene, assets_dir, err)` does the whole switch: take the
+pending name, resolve it against the *current* container's directory, open the
+new container, attach a converted asset set when one is given, re-apply the
+viewport (the scene remembers it), run the new main script, focus it
+(`WM_ACTIVATEAPP`, which is what arms a scene's idle script), and close the old
+scene. The caller keeps using the returned pointer; on failure the old scene is
+untouched and the request is consumed either way (`jg_scene_take_link`).
+
+Two details the shipped content forces:
+
+- **Case.** The tables store `jungshot.bin`; the files are `JUNGSHOT.BIN` and
+  the original reads them on a case-insensitive filesystem. The open retries
+  with the *basename* upper-cased (the directory keeps its own case — a first
+  attempt that upper-cased the whole path failed on `$JUNGLE_DATA`).
+- **Assets are per container.** `manifest.json` describes one container, so the
+  menu's set must not be attached to the minigame; the player and the dump tool
+  pass NULL across a switch.
+
+Palette: each container carries its own, so the player rebuilds its LUT after
+a switch (`engine/src/main.c`). Audio: the mixer lives in the scene, so the
+menu's voices stop with it, which is what the transition does anyway.
+
+**Verification**
+
+- Bug Drop, byte-exact: `jg_dump_frame JUNGMAIN.BIN --mouse 600,255
+  --click 600,255:5 --ticks 200 --follow` switches at tick 154 and its frame is
+  **identical (0 differing bytes)** to `jg_dump_frame JUNGBUGD.BIN --ticks 60`,
+  with the same statistics (21 objects, 8 drawn, 85 script calls).
+- Slingshooter: the same run scores 69.6 % exact / 100 % coverage against the
+  oracle's live Slingshooter capture (a direct JUNGSHOT open at tick 60 scores
+  70.6 %; the phases differ), so the switch lands on the scene the device shows.
+- `test_scene_switch` (corpus) pins it: click the sign, tick to the request,
+  follow it, then require the same object count and palette as a direct
+  `JUNGSHOT.BIN` open + focus.
+
+**Timing, not yet reconciled:** the engine reaches the table at tick 126
+(Slingshooter, 2.0 s) and 154 (Bug Drop, 2.5 s), while the device showed the
+new scene 4.8 s after the click. The device's input pump alone was measured
+8.8 s late once, so this is not yet evidence of a pacing difference; if the
+exit animation turns out to be slower in the original, the diverge is in the
+menu step machine (the `v0024` chain), not in the switch.

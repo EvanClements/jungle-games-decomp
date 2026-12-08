@@ -1056,33 +1056,31 @@ must not be built on.
       payload[0] rule, and the tag-0x04 region rects being world coordinates
       (shifted at registration through `jg_runtime_ops.view_origin`; the
       viewport must be set before `jg_scene_run_main`).
-- [ ] [B3] **Scene switch: the trigger and table are decoded and ported; the
-      container swap itself is what is left.** `findings/scene_switch.md`:
-      - The exit is `res32(index)` -> tag 0x4E. `res32` stores its argument in
-        `v139B` and runs the table; the argument is the **1-based entry index**
-        of the scene list (`jungburp, jungbugd, junghipp, jungpinb, jungshot`).
-        Verified on the device: clicking SLINGSHOOTER reaches `res32(5)` and the
-        original lands in the Slingshooter; clicking BUG DROP reaches
-        `res32(2)` and the original starts Bug Drop.
-      - The record is `{0x4E, 0, lenA, lenB(=size), count, 4 bytes}` + `count`
-        x 22-byte entries `{u16 0x12, char name[14], 1, 0x25, off}` + a
-        `(lenB-lenA)/6` tag-0x71 ref table. Tag 0x4E is *also* a plain code
-        block elsewhere (JUNGHIPP has 24), so the port only accepts a table
-        whose entries all validate as `*.bin` names.
-      - **Ported:** `scene_effect` parses the table, records
-        `link_request = v139B`, and `jg_scene_pending_scene()` returns the name;
-        `jg_dump_frame ... --click 483,131:5 --ticks 400` prints
-        `-> request jungshot.bin`; `test_scene_link` pins both items.
-      - **Left:** do the swap. Close the current `jg_scene`, open the requested
-        container, carry the mixer/palette over, re-run its main script, and
-        reproduce the ~4.8 s exit animation before the new scene paints (the
-        original's measured delay). Also unresolved: whether tag 0x1F(1), which
-        runs just before the table through the segment-0 thunk `0xc8b6` with
-        `(value, 0x0E12, uid)`, is the load request itself or a mode latch.
-        The engine already renders the target: JUNGSHOT.BIN at tick 60 scores
-        **70.6 % exact / 100 % coverage** against the oracle's Slingshooter
-        capture (`tools/compare_frames.py --reference <png>`), so the swap has a
-        known target to land on.
+- [x] [B3] **Scene switch — CLOSED 2026-12-07.** The menu hands over to a
+      minigame container end to end. `findings/scene_switch.md`:
+      - Trigger: the step machine's last step calls `res32(index)`; `res32`
+        stores the 1-based index in `v139B` and runs a tag-0x4E link block whose
+        entries name the scenes (`jungburp, jungbugd, junghipp, jungpinb,
+        jungshot`). Verified on the device: SLINGSHOOTER reaches `res32(5)` and
+        the original shows the Slingshooter; BUG DROP reaches `res32(2)` and
+        shows Bug Drop.
+      - Tag 0x4E is *also* a plain code block (JUNGHIPP has 24), so the parser
+        only accepts a table whose entries validate as `*.bin` names and never
+        clobbers a parsed one. `jg_scene_link_count/name`,
+        `jg_scene_pending_scene`, `jg_scene_take_link`.
+      - The swap: `jg_scene_follow_link` opens the requested container from the
+        same directory (basename upper-cased on retry — the tables are lower
+        case, the files upper), re-applies the viewport, runs its main script
+        and focus, then closes the old scene; the player rebuilds its palette
+        LUT afterwards. `jg_dump_frame ... --follow` and the player both use it.
+      - Verification: Bug Drop is **byte-identical** to a direct `JUNGBUGD.BIN`
+        open (same statistics); Slingshooter lands on the oracle's scene at
+        69.6 % (direct open 70.6 %); `test_scene_switch` pins it against the
+        corpus.
+      - Not reconciled: the exit animation's length (the engine switches at
+        2.0-2.5 s, the device showed the new scene 4.8 s after the click; the
+        device's input pump alone was 8.8 s late once, so this may be a
+        measurement artifact, otherwise it is the `v0024` step chain).
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 

@@ -2184,6 +2184,60 @@ static int menu_click_pending(const char *dir, int16_t x, int16_t y,
     return 0;
 }
 
+/* The swap itself: `jg_scene_follow_link` closes the menu and opens the
+   container the scripts named, from the same directory, with the viewport
+   re-applied and the new main script run. The result must be the same scene a
+   direct open of that container produces. */
+static int test_scene_switch(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_scene_set_viewport(s, 640, 480);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+    jg_scene_focus(s);
+    jg_runtime *rt = jg_scene_runtime(s);
+
+    jg_scene_set_mouse(s, 483, 131);
+    jg_runtime_event_dispatch(rt);
+    CHECK(jg_scene_mouse_button(s, 483, 131, JG_MOUSE_LEFT, true) == 1);
+    jg_runtime_event_dispatch(rt);
+
+    for (uint32_t i = 0; i < 900 && !jg_scene_pending_scene(s); i++) {
+        uint32_t now = (i + 1) * 16;
+        jg_scene_tick(s, now);
+        jg_scene_animate(s, now);
+    }
+    /* The loaded name is lower case; the shipped file is upper case. */
+    CHECK(jg_scene_pending_scene(s) != NULL);
+    CHECK(strcmp(jg_scene_pending_scene(s), "jungshot.bin") == 0);
+
+    jg_scene *next = jg_scene_follow_link(s, NULL, &e);
+    CHECK(next != NULL);                  /* `s` is closed by the switch */
+    CHECK(jg_scene_pending_scene(next) == NULL);   /* request consumed */
+    CHECK(strstr(jg_scene_path(next), "JUNGSHOT") != NULL);
+
+    /* Same container a direct open gives: same object count, same palette. */
+    char shot[1024];
+    snprintf(shot, sizeof shot, "%s/JUNGSHOT.BIN", dir);
+    jg_scene *ref = jg_scene_open(shot, &e);
+    CHECK(ref != NULL);
+    CHECK(jg_scene_run_main(ref, NULL, &e) == JG_OK);
+    jg_scene_focus(ref);                 /* follow_link focuses the new scene */
+    CHECK(jg_runtime_object_count(jg_scene_runtime(next)) ==
+          jg_runtime_object_count(jg_scene_runtime(ref)));
+    const jg_blob *pa = jg_scene_palette(next);
+    const jg_blob *pb = jg_scene_palette(ref);
+    CHECK(pa && pb && pa->size == pb->size);
+    CHECK(memcmp(pa->data, pb->data, pa->size) == 0);
+
+    jg_scene_close(ref);
+    jg_scene_close(next);
+    return 0;
+}
+
 static int test_scene_link(const char *dir) {
     char want[64];
     /* The SLINGSHOOTER sign is object 123 at (483,131); its script chain is
@@ -2248,6 +2302,7 @@ int main(void) {
     if (test_click_regions(dir)) return 1;
     if (test_click_activate(dir)) return 1;
     if (test_scene_link(dir)) return 1;
+    if (test_scene_switch(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_viewport(dir)) return 1;
     if (test_backdrop(dir)) return 1;

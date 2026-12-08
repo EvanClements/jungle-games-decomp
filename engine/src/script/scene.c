@@ -61,6 +61,11 @@ struct jg_scene {
     char            link_names[JG_SCENE_LINK_MAX][16];
     uint8_t         link_count;
     int16_t         link_request;
+    /* The container this scene was opened from, so a scene request can be
+       resolved against the same directory, and the viewport size, so a swap
+       can re-apply it without the caller repeating itself. */
+    char           *path;
+    int             vp_w, vp_h;
     /* Tag 0x06 playfield backdrop: {mode, uid_800x600, uid_640x480}. The
        record loads a full-screen type-1 page behind everything; JUNGMAIN's
        640x480 page alone explains 87.85% of the captured menu's pixels. The
@@ -542,6 +547,11 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
         free(s);
         return NULL;
     }
+    if (path) {
+        size_t n = strlen(path) + 1;
+        s->path = malloc(n);
+        if (s->path) memcpy(s->path, path, n);
+    }
 
     s->active_audio = -1;
     s->bd_res = SIZE_MAX;
@@ -601,6 +611,7 @@ void jg_scene_close(jg_scene *s) {
     if (!s) return;
     free(s->t10);
     free(s->bd_px);
+    free(s->path);
     jg_runtime_destroy(s->runtime);
     jg_container_close(&s->container);
     free(s);
@@ -1389,6 +1400,67 @@ const char *jg_scene_pending_scene(const jg_scene *s) {
 void jg_scene_set_viewport(jg_scene *s, int w, int h) {
     s->vp_x = w > 0 ? (w - 1) / 2 : 0;
     s->vp_y = h > 0 ? (h - 1) / 2 : 0;
+    s->vp_w = w;
+    s->vp_h = h;
+}
+
+const char *jg_scene_path(const jg_scene *s) {
+    return s && s->path ? s->path : "";
+}
+
+bool jg_scene_take_link(jg_scene *s, char *out, size_t cap) {
+    if (!s || !out || cap == 0) return false;
+    const char *want = jg_scene_pending_scene(s);
+    if (!want) return false;
+    snprintf(out, cap, "%s", want);
+    s->link_request = 0;              /* one switch per request */
+    return true;
+}
+
+jg_scene *jg_scene_follow_link(jg_scene *s, const char *assets_dir,
+                               jg_error *e) {
+    char name[64];
+    if (!jg_scene_take_link(s, name, sizeof name)) return NULL;
+
+    /* Same directory as the container we were opened from. */
+    char path[1024];
+    const char *cur = jg_scene_path(s);
+    const char *slash = strrchr(cur, '/');
+    if (slash) {
+        size_t n = (size_t)(slash - cur) + 1;
+        if (n + strlen(name) + 1 > sizeof path) return NULL;
+        memcpy(path, cur, n);
+        snprintf(path + n, sizeof path - n, "%s", name);
+    } else {
+        snprintf(path, sizeof path, "%s", name);
+    }
+
+    jg_scene *next = jg_scene_open(path, e);
+    if (!next) {
+        /* The containers store the names in lower case ("jungshot.bin") while
+           the shipped files are upper case, and the original reads them on a
+           case-insensitive filesystem. Retry with the name upper-cased before
+           giving up -- every shipped .BIN is upper case. */
+        /* Only the basename: the directory keeps its own case. */
+        char *base = strrchr(path, '/');
+        base = base ? base + 1 : path;
+        for (char *c = base; *c; c++)
+            if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');
+        next = jg_scene_open(path, e);
+    }
+    if (!next) return NULL;           /* the old scene stays valid */
+    if (assets_dir && *assets_dir) {
+        jg_assets *a = jg_assets_open(assets_dir, e);
+        if (a) jg_scene_attach_assets(next, a, e);
+    }
+    jg_scene_set_viewport(next, s->vp_w, s->vp_h);
+    if (jg_scene_run_main(next, NULL, e) != JG_OK) {
+        jg_scene_close(next);
+        return NULL;
+    }
+    jg_scene_focus(next);             /* the new screen's WM_ACTIVATEAPP */
+    jg_scene_close(s);
+    return next;
 }
 
 size_t jg_scene_render(jg_scene *s, uint8_t *frame, int w, int h, int pitch) {
