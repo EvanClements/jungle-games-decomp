@@ -1108,9 +1108,24 @@ must not be built on.
       calls `559(2, 2777, 6)` and res559's 0x4E dispatches on that first
       argument, so the Bug Drop branch now runs. Also corrected: the text
       object's uid is **0x95A8**, not the 0x9280 the first pass named (0x9280
-      is a type-10 hot-spot override uid, `0x8ACF + 1969`). The remaining gap
-      is who calls scripts 113/116, the two consumers that `builtin 90` a
-      behaviour onto the object named by `v068b = 2777`.
+      is a type-10 hot-spot override uid, `0x8ACF + 1969`).
+      **Second device measurement, same day** (`findings/bugdrop_intro_timeline.md`):
+      the intro is ~12 s -- the card is **absent for the first 11 s**, then
+      slides in from above in under half a second (device paper rows
+      69..345, i.e. the card's rest position is object **y = -43**, not 0;
+      script 113 parks it rolled up at y = -437 and hides it). Script **113 is
+      the builder**: called directly after `run_main` it hides/rolls the card
+      and creates the text object `0x95A8` (bank 2777) plus the four button
+      objects (`0x8b44`..`0x8b48` = indices 117/119/120/121), through script
+      95 reading `v068b = 2777`. Measured: the pre-roll frames go 64.9 % ->
+      **92.3 %** (t+1 s), 91.3 % (t+4 s). The device's own trigger is
+      `res571(0)` (post-event 0x8B40), reachable from `res2756`/`res2763`.
+      The intro director is object 20 / behaviour `res1174`, whose kind-2
+      records name **object uids**, not bank frames -- that is why nothing
+      animates: the engine's kind-2 handler resolves them as frames of res494
+      and fails, so the table races through in one tick. Next: give kind 2 (or
+      a new kind) an object-list mode, find the text hide step, and gate the
+      reveal (object 0 y -437 -> -43).
 
 - [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
       step one uid word (`+idx` global, `-idx` local, `+idx` for a handle

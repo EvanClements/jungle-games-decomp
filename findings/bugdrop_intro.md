@@ -127,10 +127,16 @@ does not model, and the next step is to find the caller of the script uids
 
 ## 5. Next steps
 
-1. Find the caller of script uids `0x8B40` (113) / `0x8B43` (116): neither
-   index is named by any `callscript` in JUNGBUGD, and no tag-0x0C event slot
-   holds those uids, so the entry is a record form the port still treats as
-   inert. `res116` starts with a `0x4E` block and `res113` is two records.
+> **Superseded 2026-12-07 by `findings/bugdrop_intro_timeline.md`**, which
+> drives the live oracle through the whole intro: the card is absent for the
+> first 11 s and slides in at the end; script 113 builds the card assembly
+> (measured: pre-roll 64.9 % -> 92.3 %) and the director is behaviour
+> `res1174`, whose kind-2 records name *object* uids rather than bank frames.
+> Steps 1 and 3 below are answered there.
+
+1. The caller of script 113 is the event queue: `res571(0)` posts uid `0x8B40`
+   (tag 0x1E) and `res63` binds `VK_F1` to it. `res116` starts with a `0x4E`
+   block and `res113` is two records.
 2. Trace the behaviour tick for objects 18/19 (`JG_TRACE_BEH=1`,
    `JG_TRACE_TAGS=1`) over 200 ticks and find where the chain stops; compare
    with the two type-13 payloads bound to them (res 495/496). Object 20 is
