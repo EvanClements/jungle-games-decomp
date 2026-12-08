@@ -110,7 +110,31 @@ after the pre-roll. Set = "attempted and failed"; clear = "created, then
 removed". The same idea covers `5e9a`'s entry, which separates "never attempted"
 from both.
 
-## 6. Numbers measured today
+## 6. Why the uid store is still unreadable from the host
+
+The two breadcrumbs that would settle the question without patching code are in
+JUNGLE.EXE's DGROUP, behind `FUN_1008_666a`: the slot for the card's payload
+(handle `109 + 0x7531`) keeps `{payload far ptr, object, created flag}`, and the
+create teardown `FUN_1008_56c2` clears `+4` but not the rest, so a pre-roll read
+would separate "attempted and failed" (`payload != 0, object == 0`) from
+"created" (`object != 0`). Two obstacles, both measured today:
+
+* **The Lua sandbox only reaches the first megabyte.** A 16-bit segment address
+  is `seg*16 + ofs`, so `dosbox.mem_read` cannot touch anything above 1 MB. The
+  context is inside that window (palette at `ctx+0x462`, found at `0x06c0ca`),
+  but the resource heap is not: neither the res109 payload (`17 fc … 3d 8b`) nor
+  the res110 sprite header appears anywhere below 1 MB, so `WINMALLOC` blocks
+  live higher.
+* **The REST memory route wedges a running guest.** `POST /memory/search`
+  (16 MB span, advertised as supported) never returned within 60 s and left the
+  emulation thread blocked: `/status` still answered, but `/script/load`
+  timed out from then on and only a cold boot recovered. That widens the
+  existing warning in `findings/oracle.md` (64 KB linear reads at the animated
+  menu) to the search route, and means a guest-side marker patch is now the
+  cheapest way in -- written through the *Lua* route, read back through it too,
+  with the address found by a signature scan of the first megabyte.
+
+## 7. Numbers measured today
 
 * **Device, pre-roll** (`tools/oracle_objects.py --container JUNGBUGD.BIN
   --fields`, after the usual blind click on the sign): counter **22**, base
@@ -124,7 +148,7 @@ from both.
   therefore 20 vs 22 with the card included, so once the card is gone the
   unexplained difference is two objects, not one.
 
-## 7. Reproduce
+## 8. Reproduce
 
 The JUNGS01 side (`1000:5f14`, `5f9e`, `5ea2`, `6054`, `606e`, `61a2`, `1278`,
 `S_035`, `S_050`, `S_059`) is decompiled through the pyghidra recipe in
