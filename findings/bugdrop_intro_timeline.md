@@ -316,3 +316,67 @@ before treating one as the other.
   non-zero, so "created hidden" cannot simply be adopted. The note has the
   decompilation, the three measured rules and the one remaining cheap probe
   (F1 → script 113 on the live oracle).
+
+## 10. What res113 actually does (builtin trace) and where the port stops
+
+`jg_dump_frame <scene> --script N` (new, see `tools/dump_frame.c`) runs one
+script function after `run_main` + `focus`, and `JG_TRACE_BUILTINS=1` logs the
+engine builtins. `--script 113` on JUNGBUGD, in call order:
+
+```
+111(75)                      install the mouse-over handler
+105(74) 129() 105(101)       page setup
+108(0, 1)                    hide ALL objects (+0x5C on every live object)
+109(1)                       pause the script timers
+101(109)                     create the card object (handle 109)
+91(109, 1, 0, 0, 0)          behaviour type 1  (frame animation)
+91(109, 16, 41)              behaviour type 16
+91(109, 9, 0, -43, 32, 1)    behaviour type 9  (linear move to (0,-43), 32 steps)
+91(109, 21, 96, 0)           behaviour type 21 (callback -> script 96, step 0)
+```
+
+Three things fall out.
+
+**The card is created *after* the hide-all.** `108(0,1)` only walks the objects
+alive at that moment, and `101(109)` runs next, so on the device the card page's
+card is fresh and *not* hidden. In the port it already exists -- script 93
+created it at load (2026-12-07 experiment, §4) -- so `108(0,1)` hides it and
+`101(109)` is a no-op on an existing handle. That is the whole
+"created too early" hypothesis, now with a mechanism rather than an inference:
+**if the card object does not exist before 113 runs, the reveal works**.
+
+**109 does not stop object animation (landed in the engine 2026-12-08).**
+`FUN_1008_e04a` (`1008:e04a`) sets `DS:0x5A5E`, and the only readers of that
+byte are the two *script timer* tables (`FUN_1008_df36` `1008:df36`,
+`FUN_1008_dfca` `1008:dfca`). Neither `S_001`'s per-object loop nor
+`FUN_1000_4b16` tests it. The device proves it: 113 pauses *before* it starts
+the card's animations, and they run. The engine used to return early from
+`jg_runtime_behaviour_tick` while paused; it no longer does (script timers stay
+suspended, and the resume-time deadline shift is unchanged). Pinned by
+`test_pause_does_not_stop_objects`.
+
+**Builtin 90/91 *appends* a behaviour record; the engine keeps one.** The four
+`91(109, …)` calls each append a 22-byte record (`FUN_1000_52c6`/`5d06`) to the
+object's behaviour array; `FUN_1000_45b2`/`4b16` then walk them in order. The
+engine's `case 90/91` instead writes the single `o->behavior` field, so the
+last call wins: the card ends as a type-21 callback object with no move, which
+is exactly what `--script 113 --ticks 300` shows:
+
+```
+  0 8b3c  handle 6d  res 6d  x=0  y=-437  vis=1  hid=1  beh=0
+ 20 8b44  (button)  ...  box (245,91)-(405,129)
+ 24 95a8  (text)    ...  box (179,128)-(459,285)
+```
+
+-- the text and buttons are created (as on the device) but the paper stays at
+the rolled-up `y = -437` because the type-9 record never runs. The type-9 body
+is also still unported: `FUN_1000_3f34` → `FUN_1000_3ee2` steps a counter at
+record `+0x12` up to `+0x14` and sets the object to
+`x0 + (x1-x0)*t/steps, y0 + (y1-y0)*t/steps` via `FUN_1000_37ca(1,0,…)` --
+i.e. an absolute linear interpolate, not the frame counter the engine advances
+today.
+
+So the remaining work on the card is, in order: (1) the 90/91 append model
+(`FUN_1000_52c6`/`5d06` + the 22-kind walker), (2) behaviour type 9's linear
+move, (3) the load-order question (why the port's script 93 runs at load and
+the device's does not). Only (3) needs the oracle.

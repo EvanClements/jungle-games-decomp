@@ -2252,6 +2252,16 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       id** (`obj+0x38`), and the real creation failure is the frame-array
       build (`1008:5fdc` -> `S_003` -> `1000:1278`).
 
+      **Two engine fixes came out of decoding the Bug Drop card page
+      (2026-12-08, `findings/bugdrop_intro_timeline.md` §10):** builtin 109's
+      pause (`1008:e04a`) only suspends the two script-timer tables -- its
+      `DS:0x5A5E` flag has no other readers, so the per-object behaviour tick
+      must keep running while paused (`test_pause_does_not_stop_objects`); and
+      `jg_dump_frame` grew `--script N` (run one script function after
+      main+focus) plus `JG_TRACE_BUILTINS=1`, which is how the card page's
+      `108(0,1)` hide-all / `101(109)` create / four `91(109,…)` behaviour
+      records were read out.
+
 ### Phase 4 — Game correctness
 
 - [x] Boot to main menu with original converted assets — 2026-12-07: media

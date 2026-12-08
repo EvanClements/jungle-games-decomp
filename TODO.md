@@ -765,6 +765,18 @@ plays bytes.
       failure is the frame-array build (`1008:5fdc` -> `S_003` ->
       `1000:1278`), not `S_009`. Replacing the `+0x0C` gate with that
       condition is the follow-up.
+- [ ] [L7] **Builtin 90/91 appends behaviour records; the engine keeps one.**
+      `FUN_1000_5d80`/`5da8` (S_069/S_067) -> `FUN_1000_57d6` -> per-type
+      builders that call `FUN_1000_52c6(kind, obj)` / `FUN_1000_5d06`, so an
+      object can hold several records at once (the engine's own comment in
+      `jg_runtime_behaviour_tick` already assumes this) and `FUN_1000_45b2`/
+      `4b16` walk them in order. `runtime.c`'s `case 90/91` instead writes the
+      single `o->behavior`, so only the last call survives -- JUNGBUGD's card
+      page (`91(109,1,...)`, `91(109,16,...)`, `91(109,9,...)`,
+      `91(109,21,...)`) ends as a type-21 callback with no move. Port the
+      append plus the kind-9 linear interpolate (`FUN_1000_3ee2`,
+      `FUN_1000_3e82`) to close Bug Drop's card reveal; `--script 113` on
+      JUNGBUGD is the reproduction (`findings/bugdrop_intro_timeline.md` §10).
 - [ ] [note] Then: 125 (composite overlap blit, dead in shipped content), 107 (P3
       input).
 
@@ -1185,6 +1197,22 @@ must not be built on.
       `JUNGBUGD_intro_t11b.raw.bin`), so it is the help path, not proof of
       the intro's placement. Still unidentified: what schedules the intro's
       11 s reveal (`bugdrop_intro_timeline.md` §9).
+      **The 113 chain decoded (2026-12-08, `bugdrop_intro_timeline.md` §10).**
+      `jg_dump_frame --script 113` plus `JG_TRACE_BUILTINS=1` gives the page's
+      whole builtin sequence: `108(0,1)` hides every *live* object, `109(1)`
+      pauses, then `101(109)` **creates the card**, then four `91(109, ...)`
+      calls append behaviour records -- types 1, 16, **9** (linear move to
+      (0,-43) in 32 steps) and 21 (the script-96 callback). So on the device
+      the card is created *after* the hide-all and is never hidden, while the
+      port's card already exists (script 93 at load), gets hidden, and
+      `101(109)` is a no-op on an existing handle. Two engine gaps fell out:
+      (a) `109` must not stop object animation -- `DS:0x5A5E` is read only by
+      the two script-timer tables, **fixed 2026-12-08** and pinned by
+      `test_pause_does_not_stop_objects`; (b) builtin 90/91 must *append* a
+      behaviour record instead of overwriting the single `o->behavior` field
+      (see the P2 item), and behaviour type 9 must interpolate, otherwise only
+      the last record (the type-21 callback) survives and the paper stays at
+      y = -437.
 
 - [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
       step one uid word (`+idx` global, `-idx` local, `+idx` for a handle
