@@ -512,6 +512,33 @@ this analysis produced -- the 10 s idle timer's entry, `interval=10000`,
 *removes* the entry when it fires, so it only exists for the first 10 s of the
 menu, and the client has to find the whole table before then. Not attempted.
 
+### The live object table (2026-12-08)
+
+`tools/oracle_objects.py` answers "what objects does the scene hold right now?"
+against the running guest. `S_001(ctx)` (JUNGS01 `1000:0024`) walks a 64 KB
+context segment: `ctx+0` cursor, `ctx+2` end, `ctx+4` list base (u16 object
+offsets), `ctx+0x87C` count, `ctx+0x882` frame counter, and `ctx+0x462` the
+256x4 palette S_005 wrote (pixel value v -> container entry v-10).
+
+Finding `ctx` is the interesting part: it is a Win16 segment with no base the
+API reports, but it lives in the **first megabyte** (linear `~0x6C0CA` here),
+so the **Lua sandbox** reaches it, and the active container palette at
+`ctx+0x462` is a 16-byte signature. The tool loads one Lua script that scans
+0..1 MB in 64 KB `dosbox.mem_read` chunks, validates candidates against the
+header fields, then snapshots (and can `--watch`) the count and the list.
+
+The wedge warning is confirmed and sharper than before: **one 64 KB REST read
+while the menu animates never completes** and from then on every
+emulation-thread request (`memory`, `cpu/state`, `script/*`, even
+`input/sequence`) times out while `/status` and `/video/frame` keep answering;
+only a cold boot recovers. Small reads had worked on a static screen (the
+rules card), so it is load-dependent -- use the Lua route for anything while
+the game runs, and keep REST reads tiny if you must.
+
+Measured with it: the Bug Drop card assembly does not exist during the
+pre-roll and is created at the reveal -- `findings/bugdrop_intro_timeline.md`
+section 11.
+
 ### How to inspect the guest while it is in graphics mode (no app running)
 
 The `2026-12-07` note that "the memory route hangs under a graphics load" is

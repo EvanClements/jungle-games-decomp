@@ -391,3 +391,62 @@ creates the card at load, so `108(0,1)` hides it and `101(109)` is a no-op. A
 hidden object does not tick (S_001 gates on `obj+0x5C`), so the record block is
 inert in the port until the card is created after the hide-all. Only (3) needs
 the oracle.
+
+## 11. The live object table: the card is created at the reveal (2026-12-08)
+
+Section 10 left one question open: the port's script 93 creates the card at
+scene load, the device's pre-roll shows no card. Settled against the running
+guest with `tools/oracle_objects.py` (new): the Sprite context `ctx` is found
+by the container palette at `ctx+0x462` and read through the **Lua sandbox**
+(the REST linear memory route wedges a running guest -- one 64 KB read at the
+animated menu never completed and blocked every later request until a cold
+boot; see `findings/oracle.md`). `ctx+0x87C` is the object count, `ctx+4` the
+list base, `ctx+0` the walk cursor.
+
+**Measurement** (cold boot, menu, click BUG DROP; a count read every 120 ms):
+
+| t after the click | object count | state |
+|---|---|---|
+| menu (before) | 51 | menu |
+| t+0.30 s | 51 | click registered (a 52-object hover transient ended) |
+| t+5.95 s | **22** | scene switched, intro pre-roll; stays 22 |
+| t+14.43 s | **28** | the card reveal: **+6** |
+| press Esc | **22** | the card page closes: **−6** |
+
+No intermediate 23/29 appeared at 120 ms resolution, so there is no
+created-then-destroyed card either: the 6 objects simply do not exist during
+the pre-roll and are built at the reveal.
+
+**Why +6 is the card assembly.** `--script 113` in the port adds **five**
+objects (21 -> 26) because its card already exists, so `101(109)` is a no-op
+there; the same chain against an object table without the card adds six -- the
+card plus the four buttons and the text, exactly the objects the port's 113
+trace lists (`findings/bugdrop_intro_timeline.md` §10). The device's +6
+therefore includes the card.
+
+**Why the load-time chain leaves nothing behind.** The content is explicit:
+`res988` (the scene script) *unconditionally* runs `559(2, 2777, 6)`, `res559`
+runs `62`, and `res62` runs `93`, whose records set `v0688 = 109` and
+`CREATE-obj`. So 93 does run at load on the device too. §10's scan showed that
+no shipped record names uid `0x8B3C` and only 93 writes `v0688`, so no script
+can *destroy* the card -- and the count never shows it. The only consistent
+explanation is that **the original's creation fails at load**: the same failure
+mode as the draw-gate item (`S_009` -> the frame-array build `S_003` ->
+`FUN_1000_1278`), which the port does not model (its create gate only checks
+the type-15 uid and the `+0x0C` sentinel).
+
+**Consequences.**
+
+* The "load-order" question is not a script-order difference. It is the
+  creation gate: the port must fail the load-time create and succeed at the
+  reveal. That folds this item into `obj+0x4E`/frame-array-build item in TODO.
+* The reveal's slide from above the screen is explained by the same chain: the
+  reveal creates the card at (0,0), the port's 113 -> 95 -> 114 chain already
+  places it at `y = -437`, and the kind-9 record then slides it to -43.
+* Port vs device counts still differ by one object at the pre-roll (21 vs 22,
+  card included in the port's 21), which is a separate, smaller question.
+* The object *field* offsets in `--fields` are not yet reliable: the u16 list
+  entries are documented as object offsets and the count agrees exactly (51 at
+  the menu), but +0/+2 read as 0 and +4 as 0x0101 on every entry, so either
+  the list holds descriptors or some fields moved. The count and the offsets
+  are trustworthy; treat the field columns as exploratory.

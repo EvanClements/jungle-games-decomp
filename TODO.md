@@ -750,6 +750,23 @@ plays bytes.
       the script's uid arguments, max 4 parts, built at `1000:0d3c`, drawn by
       `1000:0c48`; ported with the kind-2 work above (`test_composite_parts`,
       `test_hit_tests` — the part arrays feed 134/138).
+- [ ] [L7] **The creation gate — the live object table settles the card
+      question (2026-12-08).** The Bug Drop card's load order is *not* a
+      script-order difference: the device runs `res988 -> 559 -> 62 -> 93`
+      at load (988's call is unconditional), but its object table holds **22**
+      objects for the whole pre-roll and **28** after the reveal (+6 = card +
+      4 buttons + text), then 22 again on Esc; no transient object appears at
+      120 ms resolution, and no shipped record can destroy it (§10's scan:
+      the uid appears in no operand, only 93 writes `v0688`). So the
+      original's **load-time creation fails** and the reveal's succeeds --
+      the same `S_009` -> frame-array build (`S_003` -> `FUN_1000_1278`)
+      failure the draw-gate item describes. The port's create gate is too
+      permissive (it only checks the type-15 uid and the `+0x0C` sentinel),
+      which is why its card exists at load and its 113 adds only five
+      objects. Measurement and tooling: `findings/bugdrop_intro_timeline.md`
+      §11, `tools/oracle_objects.py`.
+      **Next:** model the frame-array-build condition as the creation gate
+      (below), then the card appears only at the reveal.
 - [ ] [L7] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
       `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
       byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which

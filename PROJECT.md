@@ -461,6 +461,17 @@ load-bearing). Bug Drop's card page is the test case: four `91(109, …)` calls,
 `y = -437 → -43` in 13 steps at 41 ms, then a kind-21 callback
 (`test_bugdrop_card_records`).
 
+**The live object table (2026-12-08)** — `tools/oracle_objects.py` reads the
+running guest's Sprite context through the Lua sandbox (the REST linear memory
+route wedges the emulation thread under load): palette at `ctx+0x462` locates
+the segment, `ctx+0x87C` is the object count. It measured the Bug Drop card
+assembly as *absent* during the pre-roll (22 objects) and *created* at the
+reveal (28, +6 = card + 4 buttons + text, and −6 on Esc). Since `res988` runs
+`559 -> 62 -> 93` unconditionally at load and no record can destroy the card,
+the original's load-time *creation* must fail — the `S_009` -> frame-array
+build (`S_003` -> `FUN_1000_1278`) gate, not a script-order difference. Detail:
+`findings/bugdrop_intro_timeline.md` §11.
+
 **Frame windows (2026-12-07)** — kinds 1 and 15 share `FUN_1000_6364`
 (`findings/descriptor_bank.md` §8): `6364(last, first, current, obj)` writes
 `obj+0x48/+0x4A` (window), `obj+0x53` (direction), `obj+0x55` (`last !=
