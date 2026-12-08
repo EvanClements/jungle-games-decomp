@@ -212,16 +212,27 @@ file offsets in JUNGLE.EXE (rizin maps NE at raw file offsets, `va:false`):
   type 1..16 — case indices are **7L resource types** (1=sprite, 7=audio, …),
   matching the observed type set exactly. Case bodies now decompiled in the
   DB (`functions.source = 'reseed'`).
-- **Tag 0x4E** (in-stream, size = u16 at +6): a link block — header
-  `{u16 tag, u16 0, u16 lenA, u16 lenB, u16 count, 4 bytes}` then `count`
-  × 22-byte entries `{u16 0x12, char name[14] "jungXXXX.bin", u16 1, u16 0x25,
-  u16 off}`, then a `(lenB-lenA)/6`-entry tag-0x71 ref table (`lenB` is the
-  record size). JUNGMAIN `res32` carries the scene list
+- **Tag 0x4E** (in-stream, size = u16 at +6) is a **switch block**, the
+  same idea as 0x2B with a different header. Corrected 2026-12-07: header
+  `{u16 0x4E, u16 0, u16 tbl, u16 size, u16 count}` then a **guard RPN
+  expression** (typically `02 <uid> 00`, 4 bytes), then the case bodies.
+  `tbl` is the offset of a `count`-entry tag-0x71 match table *from the
+  record start*; it may lie **after** `size` (JUNGHIPP `res116`: size 0x48,
+  table 0x54, with a one-record stub at +0x48 that jumps over it). Each
+  entry `{0x71, match, distance}` selects a case at `record + distance`; the
+  default is `+size`, the byte after the code. There are **322 shipped
+  blocks** (PINB 95, BUGD 64, HIPP 58, SHOT 39, BURP 35, SCOR 14, OPTS 11,
+  the rest one each) and **13 of them are the scene-link name tables**: one
+  per container, whose cases are `0x12 <char name[14] "jungXXXX.bin"> 1`
+  filename records. JUNGMAIN `res32` carries the scene list
   `jungburp, jungbugd, junghipp, jungpinb, jungshot`, and the scripts call
   `res32(index)` with the **1-based entry index** (they store it in `v139B`
-  first) — the menu's exit, verified on the device. **The same tag is a plain
-  code block elsewhere** (JUNGHIPP has 24 of them, no names), so a consumer
-  must validate the entries. Port and evidence: `findings/scene_switch.md`.
+  first) — the menu's exit, verified on the device. A name table's cases are
+  data (the host parses the names); every other block's cases are ordinary
+  record runs, which the port used to skip as inert. Port, tests and the
+  per-container object/script deltas: `findings/scene_switch.md` §5.
+  (The earlier "plain code block" reading was this: the code *is* the switch's
+  case bodies.)
 
 ### Command-stream OPCODE semantics (first pass, 2026-07-16)
 

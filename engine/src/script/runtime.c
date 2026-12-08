@@ -2360,6 +2360,57 @@ void jg_runtime_destroy(jg_runtime *rt) {
 
 const jg_expr_env *jg_runtime_env(jg_runtime *rt) { return &rt->env; }
 
+/* ---- tag 0x4E switch blocks ------------------------------------------ */
+
+/* RPN run length including the 0x00 terminator, or 0 when unframeable. Mirrors
+   expr.c's operand sizes. Used to frame the guard expression of a 0x4E block,
+   which sits between the 10-byte header and the code/table. */
+static size_t rpn_run_len(const uint8_t *b, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        uint8_t t = b[i++];
+        switch (t) {
+        case 0x00:
+            return i;
+        case 0x01: case 0x02: case 0x04: case 0x25: case 0x26:
+            if (i + 2 > len) return 0;
+            i += 2;
+            break;
+        case 0x0C: case 0x0D:
+            if (i + 4 > len) return 0;
+            i += 4;
+            break;
+        default:
+            break;
+        }
+    }
+    return 0;
+}
+
+/* A tag-0x4E block is the scene-link table when every case body is a
+   `0x12 <name[14]> 1` filename record (JUNGMAIN res32). Those cases are data,
+   not code: scene.c's tag-0x4E handler parses the names and the block falls
+   through. Every other 0x4E block carries executable case bodies selected by
+   the guard expression -- the shape the port used to skip entirely. */
+static bool is_link_name_table(const uint8_t *b, size_t len, size_t pos,
+                               uint16_t size) {
+    if (pos + 14 > len || size < 36) return false;
+    uint16_t count = rd16(b, pos + 8);
+    if (count == 0 || count > 8) return false;
+    if (pos + 14 + (size_t)22 * count > len) return false;
+    for (uint16_t k = 0; k < count; k++) {
+        const uint8_t *e = b + pos + 14 + (size_t)22 * k;
+        if (rd16(e, 0) != 0x12) return false;
+        size_t n = 0;
+        while (n < 14 && e[2 + n]) n++;
+        if (n < 5 || n > 13) return false;
+        if (memcmp(e + 2 + n - 4, ".bin", 4) != 0) return false;
+        for (size_t j = 0; j < n; j++)
+            if (e[2 + j] < 0x20 || e[2 + j] > 0x7E) return false;
+    }
+    return true;
+}
+
 /* ---- executor -------------------------------------------------------- */
 
 static jg_status fail(jg_error *e, const char *fmt, ...);
@@ -2444,6 +2495,57 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
             }
             int32_t t = (int32_t)pos + dist;
             if (t < 0) return fail(e, "script: switch branch negative at %zu", pos);
+            pos = (size_t)t;
+            if (pos >= len) break;
+            continue;
+        }
+
+        if (tag == 0x4E) {   /* link block: a switch, or the scene name table */
+            /* Header {u16 0x4E, u16 0, u16 tbl, u16 size, u16 count, RPN guard}:
+               `count` 6-byte 0x71 entries at +tbl map a guard value to a signed
+               branch distance (from the record start); the default is +size,
+               i.e. the byte after the block's code. The table does not have to
+               lie inside the record: res116 puts it at +0x54 with size 0x48 and
+               a two-record stub at +0x48 that jumps past it. Every shipped 0x4E
+               record frames this way (322 of them, 13 of which are the
+               scene-link name tables) -- the port used to treat them all as
+               inert, which silently dropped whole script branches
+               (findings/bugdrop_intro.md: BUGD res559's 5-way dispatch on its
+               first argument). */
+            if (pos + 10 > len)
+                return fail(e, "script: link block truncated at %zu", pos);
+            uint16_t tbl   = rd16(buf, pos + 4);
+            uint16_t size  = rd16(buf, pos + 6);
+            uint16_t count = rd16(buf, pos + 8);
+            if (size < 14 || pos + size > len)
+                return fail(e, "script: link block size %u at %zu",
+                            (unsigned)size, pos);
+            bool names = is_link_name_table(buf, len, pos, size);
+            /* The scene link handler parses a name table and records the
+               request; for every other block it is a no-op. */
+            if (rt->ops.effect)
+                rt->ops.effect(rt->ops.ctx, tag, buf + pos, size);
+            if (names || count == 0 || tbl < 10 ||
+                pos + tbl + (size_t)6 * count > len) {
+                pos += size;
+                continue;
+            }
+            int32_t sel = 0;
+            size_t glen = rpn_run_len(buf + pos + 10, (size_t)tbl - 10);
+            if (glen && jg_expr_eval(buf + pos + 10, glen, &rt->env, &sel, e)
+                        != JG_OK)
+                return JG_ERR;
+            int32_t dist = size;                 /* default: after the code */
+            for (uint16_t k = 0; k < count; k++) {
+                size_t p = pos + tbl + (size_t)6 * k;
+                if (rd16(buf, p) == 0x71 && rd16(buf, p + 2) == (uint16_t)sel) {
+                    dist = rds16(buf, p + 4);
+                    break;
+                }
+            }
+            int32_t t = (int32_t)pos + dist;
+            if (t < 0 || dist == 0 || (size_t)t > len)
+                return fail(e, "script: link branch %d at %zu", (int)dist, pos);
             pos = (size_t)t;
             if (pos >= len) break;
             continue;

@@ -1101,6 +1101,16 @@ must not be built on.
       and frame 28, but no tick, timer or script advances after ~0.5 s.
       Next: trace the behaviour tick (`JG_TRACE_BEH=1`) and the empty-box
       objects' banks, then re-capture the device to phase-match.
+      **Landed 2026-12-07 (tag 0x4E is a switch).** The port was silently
+      skipping every tag-0x4E record that is not a scene table; they are
+      switch blocks with executable case bodies (322 shipped, 13 of them the
+      scene lists). Detail: `findings/scene_switch.md` §5. BUGD's `res988`
+      calls `559(2, 2777, 6)` and res559's 0x4E dispatches on that first
+      argument, so the Bug Drop branch now runs. Also corrected: the text
+      object's uid is **0x95A8**, not the 0x9280 the first pass named (0x9280
+      is a type-10 hot-spot override uid, `0x8ACF + 1969`). The remaining gap
+      is who calls scripts 113/116, the two consumers that `builtin 90` a
+      behaviour onto the object named by `v068b = 2777`.
 
 - [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
       step one uid word (`+idx` global, `-idx` local, `+idx` for a handle
@@ -1122,6 +1132,15 @@ must not be built on.
       `findings/script_frames.md` §1 "Corollary: the array stride".
 
 ### Loose analysis ends (low priority; nothing depends on them)
+- [x] **Tag 0x4E is a switch, not only a scene table (2026-12-07).** All 322
+      shipped 0x4E records share one shape: `{0x4E, 0, u16 tbl, u16 size,
+      u16 count}` + a guard RPN + case bodies, with `count` 6-byte 0x71
+      `{match, distance}` entries at `record+tbl` (which may lie past `size`)
+      and the default branch at `+size`. 13 are the scene-link name tables;
+      the other 309 are executable dispatches the port used to skip. Ported in
+      `runtime.c`, three unit tests (both table placements), pins moved in
+      `test_scene` (PINB 4->73 objects, HIPP 18->34, OPTS 6->17, ...).
+      `findings/scene_switch.md` §5, PROJECT.md tag table.
 - [x] **Type-1 sprite header field B = the row stride, `width` rounded up to
       a multiple of 4** (closed 2026-12-07: 11,506/11,506 sprites, 0
       exceptions; 233 of the 317 distinct `(width, stride)` pairs are padded,

@@ -108,7 +108,7 @@ menu's voices stop with it, which is what the transition does anyway.
 - Bug Drop, byte-exact: `jg_dump_frame JUNGMAIN.BIN --mouse 600,255
   --click 600,255:5 --ticks 200 --follow` switches at tick 154 and its frame is
   **identical (0 differing bytes)** to `jg_dump_frame JUNGBUGD.BIN --ticks 60`,
-  with the same statistics (21 objects, 8 drawn, 85 script calls).
+  with the same statistics (22 objects, 8 drawn, 91 script calls).
 - Slingshooter: the same run scores 69.6 % exact / 100 % coverage against the
   oracle's live Slingshooter capture (a direct JUNGSHOT open at tick 60 scores
   70.6 %; the phases differ), so the switch lands on the scene the device shows.
@@ -122,3 +122,59 @@ new scene 4.8 s after the click. The device's input pump alone was measured
 8.8 s late once, so this is not yet evidence of a pacing difference; if the
 exit animation turns out to be slower in the original, the diverge is in the
 menu step machine (the `v0024` chain), not in the switch.
+
+## 5. Tag 0x4E is a switch, not just a scene table (2026-12-07)
+
+Every one of the **322** tag-0x4E records in the 13 shipped containers frames
+the same way, and only 13 of them (one per container) are the scene-link name
+table above. The rest carry executable code that the port used to skip as
+inert, which silently dropped whole script branches.
+
+```
+{u16 0x4E, u16 0, u16 tbl, u16 size, u16 count}   10-byte header
+<guard RPN>                                       usually `02 <uid> 00`
+<case bodies>                                     from +guard_len
+...                                               ...
+tbl: count x {u16 0x71, u16 match, i16 distance}  distance from record start
+```
+
+- `size` (u16 at +6) is the end of the **code** part and the default branch:
+  a guard value with no match falls through to `record + size`.
+- `tbl` is relative to the record start and may lie **after** `size`:
+  JUNGHIPP `res116` has size 0x48, table 0x54, and the byte at +0x48 is a
+  one-record stub (0x59 expr + 0x25 jmp) that skips over the table.
+- The guard is a real RPN expression, not a uid word (the 0x2B switch's
+  selector is the uid at +2). 279 blocks use `02 <uid> 00`, 45 use an
+  address form (`04 <uid> 02 <uid> 03 00` = `arr[]` over `&v...`).
+- A name table is detected structurally: `count` 1..8 and every case body is
+  a `0x12` (18-byte filename) record whose 14-byte field is a printable
+  `*.bin` name. Those cases are data; the scene handler parses them and the
+  record falls through.
+
+Distribution: PINB 95, BUGD 64, HIPP 58, SHOT 39, BURP 35, SCOR 14, OPTS 11,
+and one each in the eight single-scene/minigame containers.
+
+**Ported** in `engine/src/script/runtime.c` (`jg_script_exec`, tag 0x4E). The
+scene-link effect still runs first, so name tables keep setting
+`link_request`; the runtime only takes a branch for non-name blocks. Three
+unit tests in `test_runtime.c` build the shipped shapes: match, second case,
+default, and the same three with the table outside the record.
+
+What changed per container at load + three 20 ms ticks (`test_scene` pins):
+
+| container | scripts | objects |
+|---|---|---|
+| JUNGBUGD | 80 -> 86 | 21 -> 22 |
+| JUNGBURP | 86 -> 93 | 41 -> 46 |
+| JUNGHIPP | 150 -> 397 | 18 -> 34 |
+| JUNGPINB | 71 -> 77 | 4 -> 73 |
+| JUNGSHOT | 42 -> 49 | 36 -> 41 |
+| JUNGOPTS | 33 -> 107 | 6 -> 17 |
+
+The menu (JUNGMAIN) is unchanged (42/51): its only 0x4E is the scene list in
+`res32`. The oracle gate is unchanged and still passes.
+On the Bug Drop side it is the concrete creator path the intro note was
+missing: BUGD `res988` calls `559(2, 2777, 6)` and `res559`'s 0x4E block is a
+5-way dispatch on its first argument; case 2 (the Bug Drop index) is the
+branch that runs when the scene loads, and it allocates the two uid buffers
+(0x817f, 0x8187) that the rest of the intro's script chain reads.

@@ -200,6 +200,91 @@ static int test_switch_default(void) {
     return 0;
 }
 
+/* Tag 0x4E = link block. Header {0x4E, 0, u16 tbl, u16 size, u16 count} then
+   a guard RPN expression, then executable case bodies; the match table is
+   `count` 6-byte 0x71 entries at +tbl and may sit outside [0, size]. The
+   default branch is +size (the byte after the code). JUNGBUGD res559 and
+   JUNGHIPP res116 are the shipped shapes this reproduces. */
+static void build_link_switch_script(buf_t *b, size_t *blk_out,
+                                     size_t *table_out, int table_outside) {
+    size_t blk = b->n;
+    *blk_out = blk;
+    tag(b, 0x4E);
+    put16(b, 0);                    /* always 0 in shipped blocks */
+    put16(b, 0);                    /* table offset, patched */
+    put16(b, 0);                    /* code size, patched */
+    put16(b, 2);                    /* case count */
+    e_var(b, 0x10); e_end(b);       /* guard: selector = var 0x10 */
+
+    size_t case1 = b->n;
+    stmt_assign(b, 0x30, 111);
+    size_t jmp1 = b->n;
+    jmp(b, 0);                      /* patched to the block end */
+    size_t case2 = b->n;
+    stmt_assign(b, 0x30, 222);
+    size_t jmp2 = b->n;
+    jmp(b, 0);
+
+    size_t size = b->n - blk;       /* code ends here (patched below) */
+    size_t cont, table;
+    if (table_outside) {
+        /* JUNGHIPP res116 shape: the table follows the record, and the byte
+           at +size is a one-record stub that jumps over it. */
+        size_t stub = b->n;
+        size_t j = b->n;
+        jmp(b, 0);                  /* patched to `cont` */
+        table = b->n;
+        tag(b, 0x71); put16(b, 1); put16(b, (uint16_t)(case1 - blk));
+        tag(b, 0x71); put16(b, 2); put16(b, (uint16_t)(case2 - blk));
+        cont = b->n;
+        patch16(b, j + 2, (uint16_t)(cont - j));
+        (void)stub;
+    } else {
+        /* JUNGBUGD res559 shape: the table is the tail of the record. */
+        table = b->n;
+        tag(b, 0x71); put16(b, 1); put16(b, (uint16_t)(case1 - blk));
+        tag(b, 0x71); put16(b, 2); put16(b, (uint16_t)(case2 - blk));
+        size = b->n - blk;
+        /* The default branch is +size, so the code there is the default path;
+           the case bodies jump past it to the shared continuation. */
+        stmt_assign(b, 0x30, -1);
+        cont = b->n;
+    }
+    *table_out = table;
+    patch16(b, blk + 4, (uint16_t)(table - blk));
+    patch16(b, blk + 6, (uint16_t)size);
+    patch16(b, jmp1 + 2, (uint16_t)(cont - jmp1));
+    patch16(b, jmp2 + 2, (uint16_t)(cont - jmp2));
+}
+
+static int link_switch_case(int32_t sel, int32_t want, int table_outside) {
+    buf_t b; memset(&b, 0, sizeof b);
+    size_t blk, table;
+    build_link_switch_script(&b, &blk, &table, table_outside);
+    (void)blk; (void)table;
+    end(&b);
+
+    jg_runtime *rt = jg_runtime_create(NULL);
+    CHECK(rt != NULL);
+    jg_runtime_var_set(rt, 0x10, sel);
+    jg_runtime_var_set(rt, 0x30, -123);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_var_get(rt, 0x30) == want);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+static int test_link_switch_match(void) { return link_switch_case(1, 111, 0); }
+static int test_link_switch_second(void) { return link_switch_case(2, 222, 0); }
+static int test_link_switch_default(void) { return link_switch_case(9, -1, 0); }
+/* Same switch with the match table outside the record (res116's shape). */
+static int test_link_switch_outside(void) { return link_switch_case(1, 111, 1); }
+static int test_link_switch_outside_default(void) {
+    /* res116's default path is a bare stub: nothing is written. */
+    return link_switch_case(7, -123, 1);
+}
+
 static int test_if_compare(void) {
     /* IF-compare (0x26): else_dist, uidA, uidB, op. 10 bytes. */
     buf_t b; memset(&b, 0, sizeof b);
@@ -3721,6 +3806,11 @@ int main(void) {
     if (test_if_false()) return 1;
     if (test_switch_match()) return 1;
     if (test_switch_default()) return 1;
+    if (test_link_switch_match()) return 1;
+    if (test_link_switch_second()) return 1;
+    if (test_link_switch_default()) return 1;
+    if (test_link_switch_outside()) return 1;
+    if (test_link_switch_outside_default()) return 1;
     if (test_if_compare()) return 1;
     if (test_script_call()) return 1;
     if (test_script_call_nested()) return 1;

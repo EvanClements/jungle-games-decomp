@@ -1219,9 +1219,17 @@ static int test_type13_movers(const char *dir) {
         CHECK(o->beh_size > 0);
         CHECK(jg_runtime_behaviour_bound(rt) >= 1);
 
+        /* Tick the behaviour directly instead of the whole scene: the scene's
+           own scripts may hide every object (builtin 108 with handle 0, which
+           JUNGHIPP's intro does now that its tag 0x4E dispatch runs) and the
+           behaviour walker skips hidden objects. This test is about the
+           type-13 mover, not about the scene that owns it. */
         for (uint32_t t = 20; t <= 2000; t += 20) {
-            jg_scene_tick(s, t);
-            jg_scene_animate(s, t);
+            jg_object *ob = jg_runtime_objects_mut(rt);
+            size_t nn = jg_runtime_object_count(rt);
+            for (size_t q = 0; q < nn; q++)
+                if (ob[q].handle == t15) { ob[q].hidden = false; break; }
+            jg_runtime_behaviour_tick(rt, t);
         }
         objs = jg_runtime_objects_mut(rt);
         n = jg_runtime_object_count(rt);
@@ -1977,10 +1985,17 @@ static int test_all_scenes(const char *dir) {
            out of range: the frog res1924, ...). */
         { "JUNGMAIN.BIN",  42, 51, 0 },
         /* 13 -> 14 (a kind-0x14 wrapper creates one), then 14 -> 21 with the
-           initial-sprite gate relaxed to the 0xFFFF sentinel only. */
-        { "JUNGBUGD.BIN",  80, 21, 0 },
-        /* 32 -> 41: initial-sprite gate relaxed to the 0xFFFF sentinel. */
-        { "JUNGBURP.BIN",  86, 41, 0 },
+           initial-sprite gate relaxed to the 0xFFFF sentinel only.
+           80/21 -> 86/22 because tag 0x4E now runs as the switch it is: BUGD
+           res559 dispatches on its first argument, and its case 2 (the
+           "Bug Drop" index) runs a record chain that creates one more
+           type-15 object (the intro's title/score sprite) and calls six more
+           scripts. */
+        { "JUNGBUGD.BIN",  86, 22, 0 },
+        /* 32 -> 41: initial-sprite gate relaxed to the 0xFFFF sentinel.
+           86/41 -> 93/46: tag 0x4E switches now run (same intro family as
+           BUGD: a 5/6-way dispatch on the first argument). */
+        { "JUNGBURP.BIN",  93, 46, 0 },
         /* 133 -> 135: two tag-0x22 table steps run a record each;
            9 -> 18 objects with the relaxed initial-sprite gate.
            135 -> 150: tag 0x13 timers now resolve their word as a script
@@ -1990,14 +2005,23 @@ static int test_all_scenes(const char *dir) {
            error: the 15 calls were silently dropped before, and the two
            "non-handle" no-ops were exactly those two timer words (0xA63E /
            0xA63F = res7023 / res7024) being handed to the script caller as
-           raw indices -- they are real type-14 scripts. */
-        { "JUNGHIPP.BIN", 150, 18, 0 },
-        { "JUNGPINB.BIN",  71,  4, 0 },   /* initial-sprite gate relaxed */
-        { "JUNGSHOT.BIN",  42, 36, 0 },   /* initial-sprite gate relaxed */
+           raw indices -- they are real type-14 scripts.
+           150/18 -> 397/34: tag 0x4E switches now run. HIPP has 58
+           of them and its load-time scene graph is built by two of them, so
+           most of the object table (and the script chains that pose it)
+           existed only after this landed. */
+        { "JUNGHIPP.BIN", 397, 34, 0 },
+        /* 71/4 -> 77/73: tag 0x4E switches now run (PINB has 95 of them; its
+           scene builds almost the whole object table through them). */
+        { "JUNGPINB.BIN",  77, 73, 0 },
+        /* 42/36 -> 49/41: tag 0x4E switches now run. */
+        { "JUNGSHOT.BIN",  49, 41, 0 },
         { "JUNGINT1.BIN",  12, 11, 0 },
         { "JUNGINT2.BIN",   9,  9, 0 },
         { "JUNGCRED.BIN",   7,  1, 0 },
-        { "JUNGOPTS.BIN",  33,  6, 0 },
+        /* 33/6 -> 107/17: tag 0x4E switches now run (OPTS dispatches its
+           option pages through them). */
+        { "JUNGOPTS.BIN", 107, 17, 0 },
         /* 28/6 -> 29/20: a tag-0x22 table step builds the party screen. */
         { "JUNGPRTY.BIN",  29, 26, 0 },
         { "JUNGSCOR.BIN",  20, 19, 0 },

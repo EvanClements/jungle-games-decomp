@@ -86,26 +86,65 @@ Rendering the large sprites in the container identifies it:
 | 2778-2781 (≈280x155) | the four rules-text variants (keyboard/joystick, 1/2 players) |
 | **2777** (type 15, 6 frames) | the text object's bank: frames 0-3 = the four text variants, frame 4 = 122, frame 5 = the button row |
 
-So the card's text is an *object* whose type-15 bank is 2777, uid `0x9280`. It is
-**not** in the port's object table, and no type-13/type-14/type-9/10/11/16
-resource in JUNGBUGD contains the word `0x9280`, i.e. no script names it
-literally — it must be created by a path the port does not model yet (a kind-2
-composite part list, a tag-0x18 re-bind target, or a host callback). Finding who
-creates uid `0x9280` is the concrete next step; everything else about the card
-(paper, title, position) already matches.
+So the card's text is an *object* whose type-15 bank is 2777. It is **not** in
+the port's object table. **Correction (2026-12-07): `0x9280` is not that
+object's uid.** `0x9280` is a *type-10 hot-spot override* uid: the engine
+builds those as `0x8ACF + resource index`, so `0x9280` is res1969 (which
+points at sprite 0x8DAB, a 159x143 figure). It appears in `res1964`'s frame
+list, i.e. a completely different animation. The text object's uid would be
+`2777 - 0x7531` (wrapping) = **`0x95A8`**, which is why a literal-word scan
+finds nothing: the scripts never name it, they pass the *resource index*
+2777 through `callscript` arguments. Finding who creates uid `0x95A8` is
+the concrete next step.
 
 Note the text sprites are stored **mirrored**, so whichever object draws them
 must set the flip byte (`obj+0x3A`); the port's `mirror` field is the analogue.
 
+## 4a. The actual creator path: `res988 -> 559(2, 2777, 6)`
+
+BUGD `res988` (run at load from `res0`) is:
+
+```
++0x0000  STMT  559 2 2777 6 callscript(frame=0,argc=3)   ; res559(2, 2777, 6)
++0x0016  STMT  2739 callscript(...)
++0x0023  sprite ...
+```
+
+`res559` starts with `v13ae = v13fe` (arg0 = 2) and then a **tag-0x4E switch**
+on `v13ae`: five cases, and case 2 is the one that runs. It allocates two uid
+buffers (0x817f and 0x8187, 13 and 14 words) and exits. The rest of `res559`
+then runs unconditionally: `111(2777, 6)` stores `v068b = 2777`,
+`v068c = 6`, `v068d = 0`; scripts `113` and `116` are the consumers that
+`builtin 90`-append a behaviour to the object named by `v068b` rather than
+creating it outright (`res116`: `90 v068b 1 v068d v068d 0`).
+
+The port skipped the 0x4E switch entirely before 2026-12-07 (see
+`findings/scene_switch.md` §5); it now runs it, which adds six script calls
+and one hidden object at load but does not yet paint the card text. That means
+the 113/116 chain is still not reached -- they are called from a path the port
+does not model, and the next step is to find the caller of the script uids
+`0x8B40` (113) / `0x8B43` (116).
+
 ## 5. Next steps
 
-1. Trace the behaviour tick for objects 18/19 (`JG_TRACE_BEH=1`,
+1. Find the caller of script uids `0x8B40` (113) / `0x8B43` (116): neither
+   index is named by any `callscript` in JUNGBUGD, and no tag-0x0C event slot
+   holds those uids, so the entry is a record form the port still treats as
+   inert. `res116` starts with a `0x4E` block and `res113` is two records.
+2. Trace the behaviour tick for objects 18/19 (`JG_TRACE_BEH=1`,
    `JG_TRACE_TAGS=1`) over 200 ticks and find where the chain stops; compare
-   with the two type-13 payloads bound to them (res 495/496).
-2. Resolve the empty-box objects: print `res1`/frame for objects 1..16 and the
-   type-15 header of each (frame count, frame uids) — an object whose bank is
-   empty at load is a creation/binding gap, the same class as the menu's
-   "creation gate".
-3. Re-capture the device once the port advances, so the comparison is
+   with the two type-13 payloads bound to them (res 495/496). Object 20 is
+   now bound to behaviour 0x496 (6310 bytes) and moves; 18/19's blocks are
+   only 10 bytes each, so they are guards, not movers.
+3. The card is 43 px too low: the reference's paper spans y 69..345 at the
+   same x range (143..486) as the engine's 112..388, i.e. the sprite is right
+   but the object's y is 43 px off *and* the port paints it at tick 0 while
+   the device unrolls it over seconds. Both point at the intro's animation
+   chain, not at the sprite.
+4. Resolve the remaining empty-box objects: print `res1`/frame for objects
+   1..16 and the type-15 header of each (frame count, frame uids) — an object
+   whose bank is empty at load is a creation/binding gap, the same class as
+   the menu's "creation gate".
+5. Re-capture the device once the port advances, so the comparison is
    phase-matched (the gate should sweep engine ticks against a device capture
    taken *at the card*, as `oracle_gate.py` does for the menu).
