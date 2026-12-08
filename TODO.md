@@ -1030,31 +1030,31 @@ must not be built on.
       painted pixels; ~19 s, ctest `pack_gate`). Not converted: the bytecode
       itself -- the VM still interprets the shipped command streams; an IR would
       replace the pack's slot 5, which is why the pack is the seam.
-- [ ] [B1] The menu's hover **and** click both work; what is left is the port's
-      fidelity. Ground truth as of 2026-12-07 (`findings/oracle.md`, "B1: the
-      menu's pointer"; `findings/input_path_p3.md` §6.2):
-      - `tools/oracle_mouse.py probe X Y --box L,T,R,B` measures transients (pin
-        away, settle, baseline, move, sample raws with no gap). On a painted
-        menu the original flashes the SLINGSHOOTER sign **orange, 937 px in
-        (441,99)-(525,160), from ~0.47 s to ~0.69 s** after the pointer lands,
-        then blue again -- the *same* frame the engine paints. The earlier
-        "the original never highlights" was a capture-timing artifact.
-      - **The click works on the second press-release**: the first one turns
-        the sign orange *persistently* (the "selected" state) and does nothing
-        else for 60 s; a second one at the same point changes 307k pixels after
-        ~4.8 s and lands in the Slingshooter jungle scene. The earlier "a click
-        starts nothing" was one click short.
-      - The chain: `FUN_1008_2b04` -> the hit object's `payload[0]` script
-        (JUNGMAIN `res533` assigns the eight items theirs; the sign's is
-        `0x8D0E` = res575 -> res576, whose `if (v1389 == 2)` arm differs
-        between the two clicks). The **region table is only the fallback**, and
-        its rects are **centred world coordinates** (res129 registers
-        `(-400,-300)-(400,300)`), so the engine's screen-coordinate region
-        table is offset by (320,240) -- fix that at registration.
-      Next: reproduce the two-click activate in the engine end-to-end (add a
-      `--click X,Y` to `jg_dump_frame` and assert the Slingshooter scene
-      appears), and reconcile the hover *schedule* (the port bursts twice and
-      starts ~0.4 s early -- the event drain vs the animate pass).
+- [ ] [B1] **Hover and click are both solved and faithful; the port just has
+      no scene transition to show for the click.** Ground truth 2026-12-07
+      (`findings/oracle.md`, "B1: the menu's pointer"; `input_path_p3.md` §6.2):
+      - Hover: the sign flashes orange (937 px in (441,99)-(525,160)) and
+        **loops** -- 0.33 s orange, 0.33 s blue, ~0.66 s period -- for as long
+        as the pointer stays. That is res105 (`01 00 00 00 01 00 00 00 4d 01 |
+        06 00 00 00 00 00 00 00`, kind 1 [0,1] @333 ms + a kind-6 loop back to
+        0). The engine does the same; `test_behaviour_kind6_loop` pins it.
+        (`tools/oracle_mouse.py probe X Y --box L,T,R,B` is the measurement.)
+      - Click: **one** left press-release on the sign starts the Slingshooter
+        (~4.8 s to the jungle scene). The engine posts the same event and runs
+        the same scripts (`jg_dump_frame --click 483,131:5` ->
+        res575 -> res576 -> res11 -> res63 -> res552 -> res551), pinned by
+        `test_click_activate`. The earlier "a click does nothing" and "it needs
+        two clicks" were input-latency artifacts: the guest drains a relative
+        move replay slowly (a hover enter was once 8.8 s late), so a click sent
+        right after a 200-event pin sweep is coalesced -- move, drain ~10 s,
+        then click.
+      - Region rects are world coordinates and now shifted at registration
+        through `jg_runtime_ops.view_origin`; the viewport must be set *before*
+        `jg_scene_run_main` (both the player and `jg_dump_frame` now do), and
+        `test_click_regions` pins the shifted values.
+      What is left is **the scene transition** (`FUN_1008_...` load/switch path,
+      i.e. the minigame containers) -- a Phase 3 feature, and the same one the
+      per-minigame lane needs.
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 

@@ -437,27 +437,36 @@ measures nothing at all -- pointer moves included -- so any hover/click
 measurement has to check that the sign is painted in the baseline, not just
 that the box is stable.
 
-What still differs is the *schedule*, and the click:
+Where that leaves the two halves:
 
-- The engine bursts from about tick 1 to tick 21 (orange measured at ticks
-  5-20 = 80-320 ms after the mouse is set, blue again at 25-40) and a second
-  time at ticks 50-60 (800-960 ms); the original's first burst was at 0.47-0.69 s
-  and its second 0.67 s later. Same two-burst shape, but the port starts ~0.4 s
-  earlier and the gap is shorter -- the engine's event drain and animate pass
-  are ordered differently from the original's main loop. Worth reconciling,
-  but it is a timing divergence, not a content one.
-- The click half **works, on the second click** (measured 2026-12-07 on a
-  fresh boot). One press-release with the pointer verified on the sign leaves
-  the menu up but turns the sign **orange and keeps it there** (the persistent
-  "selected" state, distinct from the ~0.2 s hover flash); a second
-  press-release 60 s later -- same point, no other input in between -- changes
-  307k pixels after ~4.8 s and lands in the **Slingshooter jungle scene**. So
-  the earlier "a click starts nothing" was a one-click-only measurement: the
-  first click selects, the second activates. The port has to reproduce that
-  two-click sequence (`FUN_1008_2b04` -> `payload[0]` script; JUNGMAIN
-  `res533` assigns the eight menu objects their scripts, the sign's is
-  `0x8D0E` = res575 -> res576, whose `if (v1389 == 2)` arm is the one that
-  differs between the two clicks).
+- The *period* agrees; the *start* does not, and should not be expected to.
+  The engine's first burst begins on the first animate tick after the mouse is
+  set (orange at ticks 5-20 = 80-320 ms, blue at 25-40, orange again at
+  50-60), while the original's first burst was seen at 0.47 s, 1.1 s, 1.75 s
+  and once 8.8 s after the move -- the guest's input/pump latency, not a game
+  difference. So there is nothing to reconcile in the port here; the hover
+  schedule is closed.
+- **The click works, on one press-release** -- but only if the input pipeline
+  has drained first. Pin, wait 12 s, move the pointer onto the sign, wait
+  12 s, then *one* click: the screen changes 307k pixels at +4.8 s and lands in
+  the **Slingshooter jungle scene**. The earlier "a click starts nothing" (and
+  the "it needs a second click" reading of the 60 s pair) were input-latency
+  artifacts: the guest drains a replay slowly -- one hover enter was measured
+  8.8 s late -- so a click sent a fraction of a second after a 200-event pin
+  sweep can be coalesced or delivered after the state it needed. Protocol for
+  any future click test: **move, drain ~10-12 s, then click, then watch ~10 s**
+  (the transition itself takes ~4.8 s).
+  The chain is confirmed in the engine too: `jg_dump_frame --click 483,131:5`
+  posts one event and runs res575 -> res576 -> res11 -> res63 -> res552 ->
+  res551, the same scripts; what the port cannot do yet is the *transition*
+  (loading JUNGSHOT.BIN), which is a Phase 3 item, not a click-path bug.
+- The **hover loop**, measured over 6 s with the probe: orange ~0.33 s, blue
+  ~0.33 s, period ~0.66 s, repeating for as long as the pointer stays on the
+  sign. That is exactly JUNGMAIN res105 -- kind 1 `[0,1]` with interval 333 ms
+  followed by kind 6 `{0,0,back 0}`, an unbounded loop -- and exactly what the
+  engine does (`test_behaviour_kind6_loop`). The earlier "one flash then blue"
+  and "orange persists after a click" notes were both single-sample reads of
+  this loop.
 
 The sprite path `FUN_1008_23c8` also *drags* the hit object by the pointer
 delta (`S_051` -> `FUN_1000_37ca` relative, last-hit point in

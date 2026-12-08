@@ -951,6 +951,13 @@ void jg_runtime_behaviour_bind(jg_runtime *rt, jg_object *o,
     o->beh_size = (uint16_t)len;
     o->beh_cursor = 0;
     o->beh_kind = 0;
+    /* JG_TRACE_BEH=1: log every bind (debug aid, like JG_TRACE_SCRIPTS in
+       scene.c). Useful because a repeat-bind is the difference between "the
+       hover handler ran twice" and "the block itself loops". */
+    if (getenv("JG_TRACE_BEH"))
+        fprintf(stderr, "beh bind t=%u obj=%#06x beh=%#06x len=%zu frame=%u\n",
+                (unsigned)rt->now, (unsigned)o->handle,
+                (unsigned)o->behaviour_res, len, (unsigned)o->frame);
     /* S_039 tail: 45b2 runs the first record and chains through the kinds
        that apply-and-continue (13/14/15/16 and the immediate movers). */
     beh_enter_chain(rt, o, 0);

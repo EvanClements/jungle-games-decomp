@@ -162,7 +162,9 @@ size_t       jg_scene_mouse_button(jg_scene *s, int16_t x, int16_t y,
 uint16_t     jg_scene_hit_object(jg_scene *s, int32_t x, int32_t y);
 
 /* World->screen origin for the centred 7L world: world (0,0) maps to screen
-   ((w-1)/2, (h-1)/2). Verified against the original: with a 640x480 frame the
+   ((w-1)/2, (h-1)/2). Call it **before jg_scene_run_main**: the tag-0x04 click
+   regions are recorded in world coordinates and are shifted into screen space
+   when they register, so a later call would leave them offset. Verified against the original: with a 640x480 frame the
    JUNGMAIN menu's sign sprites match the captured frame pixel-for-pixel at
    (319,239), and a 640x480 hot-(0,0) backdrop placed at world (0,0) lands
    exactly on screen row/column 0. Pass the render target's size; call it

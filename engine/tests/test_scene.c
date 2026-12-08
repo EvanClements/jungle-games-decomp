@@ -2084,6 +2084,10 @@ static int test_click_regions(const char *dir) {
     jg_error e;
     jg_scene *s = jg_scene_open(path, &e);
     CHECK(s != NULL);
+    /* The viewport has to be set *before* the main script: the tag-0x04 rects
+       arrive in world coordinates and are shifted into screen space when they
+       are registered (jg_runtime_ops.view_origin). */
+    jg_scene_set_viewport(s, 640, 480);
     CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
     jg_runtime *rt = jg_scene_runtime(s);
 
@@ -2092,19 +2096,20 @@ static int test_click_regions(const char *dir) {
     CHECK(g != NULL);
     CHECK(n == 10);
 
-    /* res129's 4-tuple: the whole menu, uid-encoded -400,-300,400,300. */
-    CHECK(g[0].rect[0] == -400 && g[0].rect[1] == -300);
-    CHECK(g[0].rect[2] == 400 && g[0].rect[3] == 300);
+    /* res129's 4-tuple: the whole world, uid-encoded -400,-300,400,300, shifted
+       by the viewport's (319,239) into screen space. */
+    CHECK(g[0].rect[0] == -400 + 319 && g[0].rect[1] == -300 + 239);
+    CHECK(g[0].rect[2] == 400 + 319 && g[0].rect[3] == 300 + 239);
     CHECK(g[0].script == 0x8B53 && !g[0].disabled);
     /* Registration order is script-call order, not file order: res1743's
        board region lands fifth, res2429's three button regions next, and
        res852/res936's two last. */
-    CHECK(g[4].rect[0] == -399 && g[4].rect[1] == -58);
+    CHECK(g[4].rect[0] == -399 + 319 && g[4].rect[1] == -58 + 239);
     CHECK(g[4].script == 0x91A0);
-    CHECK(g[7].rect[0] == 160 && g[7].rect[1] == -209);
-    CHECK(g[7].rect[2] == 255 && g[7].rect[3] == -158);
+    CHECK(g[7].rect[0] == 160 + 319 && g[7].rect[1] == -209 + 239);
+    CHECK(g[7].rect[2] == 255 + 319 && g[7].rect[3] == -158 + 239);
     CHECK(g[7].script == 0x945D);
-    CHECK(g[9].rect[0] == 72 && g[9].rect[1] == 132);
+    CHECK(g[9].rect[0] == 72 + 319 && g[9].rect[1] == 132 + 239);
     CHECK(g[9].script == 0x8E7A);
 
     /* The eight menu items: uid 0x8B4D -> handle 126 etc., scripts from
@@ -2125,9 +2130,8 @@ static int test_click_regions(const char *dir) {
 
     /* A click at the menu centre misses every object but lands in res129's
        region, which posts that region's script with argument 0. Mouse
-       coordinates are screen coordinates, so the viewport must be set first
-       (the player does it before pumping events). */
-    jg_scene_set_viewport(s, 640, 480);
+       coordinates are screen coordinates; the rects were registered with the
+       viewport already set, so the click lands on screen. */
     CHECK(jg_scene_hit_object(s, 320, 240) == 0);
     CHECK(jg_scene_mouse_button(s, 320, 240, 1, true) == 1);
     jg_scene_tick(s, 100);                     /* tick drains the queue */
@@ -2135,6 +2139,43 @@ static int test_click_regions(const char *dir) {
     /* A release posts nothing, and a click outside every region is ignored. */
     CHECK(jg_scene_mouse_button(s, 320, 240, 1, false) == 0);
     CHECK(jg_scene_mouse_button(s, -1000, -1000, 1, true) == 0);
+
+    jg_scene_close(s);
+    return 0;
+}
+
+/* The menu's click chain, end to end on the shipped content. FUN_1008_2b04
+   runs the hit object's payload[0] script; JUNGMAIN res533 gave the
+   SLINGSHOOTER sign (uid 0x8B4A, handle 123) script 0x8D0E = res575, which
+   calls res576 -> res11 -> res63 -> res552 -> res551 (measured against the
+   original too: `jg_dump_frame --click 483,131:5` reports one posted event
+   and that chain). The release posts nothing, and the click's argument pair is
+   (object uid, 0) -- the same parking the hover uses with (object, 1/0). */
+static int test_click_activate(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_scene_set_viewport(s, 640, 480);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+    jg_runtime *rt = jg_scene_runtime(s);
+
+    /* Park the pointer on the sign first, so the click is the only new event
+       (the enter posts its own hover notification otherwise). */
+    jg_scene_set_mouse(s, 483, 131);
+    jg_runtime_event_dispatch(rt);
+
+    size_t before = jg_scene_script_calls(s);
+    CHECK(jg_scene_mouse_button(s, 483, 131, JG_MOUSE_LEFT, true) == 1);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);     /* the click's script ran */
+    /* res575, res576, res11, res63, res552, res551. */
+    CHECK(jg_scene_script_calls(s) >= before + 6);
+
+    /* Release and middle button post nothing (2d2a only clears capture). */
+    CHECK(jg_scene_mouse_button(s, 483, 131, JG_MOUSE_LEFT, false) == 0);
+    CHECK(jg_scene_mouse_button(s, 483, 131, 4, true) == 0);
 
     jg_scene_close(s);
     return 0;
@@ -2153,6 +2194,7 @@ int main(void) {
     if (test_tag1e_scene(dir)) return 1;
     if (test_jungmain(dir)) return 1;
     if (test_click_regions(dir)) return 1;
+    if (test_click_activate(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_viewport(dir)) return 1;
     if (test_backdrop(dir)) return 1;

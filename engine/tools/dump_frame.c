@@ -3,7 +3,8 @@
 
    Usage:
      jg_dump_frame <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]
-                   [--assets DIR] [--mouse X,Y] [--w W] [--h H] [--objects]
+                   [--assets DIR] [--mouse X,Y] [--click X,Y[:TICK]]...
+                   [--w W] [--h H] [--objects]
                    [--per-object] [--origin X,Y] [--only N] [--no-viewport]
 
    Writes W*H palette indices (one byte per pixel, row-major, pitch = W).
@@ -49,7 +50,8 @@ static int parse_pair(const char *s, int *a, int *b) {
 static void usage(const char *argv0) {
     fprintf(stderr,
         "usage: %s <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]\n"
-        "       [--assets DIR] [--mouse X,Y] [--w W] [--h H] [--objects]\n"
+        "       [--assets DIR] [--mouse X,Y] [--click X,Y[:TICK]]...\n"
+        "       [--w W] [--h H] [--objects]\n"
         "       [--per-object] [--origin X,Y] [--only N] [--no-viewport]\n",
         argv0);
 }
@@ -147,6 +149,13 @@ int main(int argc, char **argv) {
     int no_viewport = 0;
     long only = -1;
     const char *assets_dir = NULL;
+    /* --click X,Y[:TICK]: a left button down+up at that screen point on that
+       tick (default 0). Repeatable, so the menu's two-click activate can be
+       reproduced. The engine has no scene transitions yet, so the click's
+       observable effect is the script chain it runs (reported as
+       script_calls) and the events it posts. */
+    struct { int x, y; long tick; } clicks[8];
+    int nclicks = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -177,6 +186,28 @@ int main(int argc, char **argv) {
                 usage(argv[0]); return 2;
             }
             mouse_set = 1;
+        } else if (!strncmp(a, "--click", 7)) {
+            const char *v = val ? val : (i + 1 < argc ? argv[++i] : NULL);
+            if (!v) { usage(argv[0]); return 2; }
+            char buf[64];
+            if (strlen(v) >= sizeof buf) { usage(argv[0]); return 2; }
+            strcpy(buf, v);
+            long tick = 0;
+            char *colon = strchr(buf, ':');
+            if (colon) {
+                char *end = NULL;
+                *colon = 0;
+                tick = strtol(colon + 1, &end, 0);
+                if (!end || *end || tick < 0) { usage(argv[0]); return 2; }
+            }
+            if (nclicks >= (int)(sizeof clicks / sizeof clicks[0])) {
+                usage(argv[0]); return 2;
+            }
+            if (!parse_pair(buf, &clicks[nclicks].x, &clicks[nclicks].y)) {
+                usage(argv[0]); return 2;
+            }
+            clicks[nclicks].tick = tick;
+            nclicks++;
         } else if (!strcmp(a, "--objects")) {
             show_objects = 1;
         } else if (!strcmp(a, "--per-object")) {
@@ -224,14 +255,16 @@ int main(int argc, char **argv) {
         }
         jg_scene_attach_assets(s, assets, &e);
     }
+    /* Before the main script: tag-0x04 region rects are registered in world
+       coordinates and are shifted into screen space at registration, so the
+       viewport has to be known by then. */
+    if (!no_viewport) jg_scene_set_viewport(s, (int)w, (int)h);
     if (jg_scene_run_main(s, NULL, &e) != JG_OK) {
         fprintf(stderr, "error: %s\n", e.msg);
         jg_scene_close(s);
         return 1;
     }
     jg_scene_focus(s);   /* WM_ACTIVATEAPP: starts the registered idle script */
-
-    if (!no_viewport) jg_scene_set_viewport(s, (int)w, (int)h);
 
     if (mouse_set) jg_scene_set_mouse(s, (int16_t)mouse_x, (int16_t)mouse_y);
 
@@ -257,6 +290,16 @@ int main(int argc, char **argv) {
 
     for (long i = 0; i < ticks; i++) {
         uint32_t now = (uint32_t)((i + 1) * tick_ms);
+        for (int k = 0; k < nclicks; k++) {
+            if (clicks[k].tick != i) continue;
+            size_t posted = jg_scene_mouse_button(s, (int16_t)clicks[k].x,
+                                                  (int16_t)clicks[k].y,
+                                                  JG_MOUSE_LEFT, true);
+            jg_scene_mouse_button(s, (int16_t)clicks[k].x, (int16_t)clicks[k].y,
+                                  JG_MOUSE_LEFT, false);
+            fprintf(stderr, "click %d,%d at tick %ld: posted %zu event(s)\n",
+                    clicks[k].x, clicks[k].y, i, posted);
+        }
         jg_scene_tick(s, now);
         jg_scene_animate(s, now);
     }

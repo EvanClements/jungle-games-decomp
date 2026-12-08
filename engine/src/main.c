@@ -44,6 +44,9 @@ int main(int argc, char **argv) {
         }
         jg_scene_attach_assets(s, assets, &e);
     }
+    /* The viewport must be known before the main script: tag-0x04 region
+       rects arrive in world coordinates and are shifted at registration. */
+    jg_scene_set_viewport(s, 640, 480);
     if (jg_scene_run_main(s, NULL, &e) != JG_OK) {
         fprintf(stderr, "error: %s\n", e.msg);
         jg_scene_close(s);
@@ -71,7 +74,6 @@ int main(int argc, char **argv) {
         jg_scene_close(s);
         return 1;
     }
-    jg_scene_set_viewport(s, w, h);
     bool audio_on = plat_audio_init();
 
     for (;;) {

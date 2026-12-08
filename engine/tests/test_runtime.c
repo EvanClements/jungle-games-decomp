@@ -7,6 +7,9 @@
 typedef struct { uint8_t b[512]; size_t n; } buf_t;
 static void put8(buf_t *b, uint8_t v)  { b->b[b->n++] = v; }
 static void put16(buf_t *b, uint16_t v){ put8(b, v & 0xFF); put8(b, v >> 8); }
+static uint16_t rd16_at(const uint8_t *p, size_t off) {
+    return (uint16_t)(p[off] | ((uint16_t)p[off + 1] << 8));
+}
 static void patch16(buf_t *b, size_t at, uint16_t v) {
     b->b[at] = v & 0xFF; b->b[at + 1] = v >> 8;
 }
@@ -779,6 +782,65 @@ static int test_create_keeps_bank(void) {
     return 0;
 }
 
+/* Kind 6 with count 0 is an unbounded loop: FUN_1000_4164 reads
+   {kind, count, reload, back} at +2/+4/+6, and when count is 0 it neither
+   decrements nor falls through -- it jumps to `back` (0 = the block start)
+   and the enter pass re-applies the first record. That is the shipped menu's
+   hover animation: JUNGMAIN res105 is exactly
+   `01 00 <first> <last> 00 00 <interval> | 06 00 00 00 00 00 00 00`, so the
+   sign alternates blue/orange every 2 x interval (measured against the
+   original: 0.33 s orange, 0.33 s blue, ~0.66 s period). */
+static int test_behaviour_kind6_loop(void) {
+    buf_t blk; memset(&blk, 0, sizeof blk);
+    tag(&blk, 1);
+    put16(&blk, (uint16_t)(0x8ACF + 0));      /* first  */
+    put16(&blk, (uint16_t)(0x8ACF + 1));      /* last   */
+    put16(&blk, 0);                           /* count (written by 6364) */
+    put16(&blk, (uint16_t)(0x8ACF + 333));    /* interval 333 ms      */
+    tag(&blk, 6);                             /* loop {0, 0, back 0}  */
+    put16(&blk, 0); put16(&blk, 0); put16(&blk, 0);
+
+    payload_ctx pc = { blk.b, blk.n, 0x8B17 };
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    ops.res_data = payload_cb;
+    ops.ctx = &pc;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+
+    jg_object *o = jg_runtime_object_create(rt, 0x8B16, 0x8B16, 15);
+    CHECK(o != NULL);
+    jg_runtime_behaviour_bind(rt, o, blk.b, blk.n);
+    CHECK(o->beh_kind == 1);
+    CHECK(o->frame == 0);                     /* enter: frame = first */
+    CHECK(rd16_at(o->beh_data, 6) == 2);      /* count = |1-0|+1 */
+
+    CHECK(jg_runtime_behaviour_tick(rt, 0) == 0);   /* due at once: two left */
+    CHECK(o->frame == 1);
+    CHECK(rd16_at(o->beh_data, 6) == 1);
+    /* 63ee steps in the window's direction and wraps to `first` past the far
+       end, so the second fire is blue again, not a third frame. */
+    CHECK(jg_runtime_behaviour_tick(rt, 333) == 0); /* count 0, interval != 0 */
+    CHECK(o->frame == 0);
+    CHECK(rd16_at(o->beh_data, 6) == 0);
+    /* count 0 -> finished -> advance -> kind 6 loops back to 0 -> the window
+       is re-entered and the frame restarts on `first`. One cycle is 2 x the
+       interval: 0.33 s orange, 0.33 s blue. */
+    CHECK(jg_runtime_behaviour_tick(rt, 666) == 0);   /* no anchor moves */
+    CHECK(o->beh_data != NULL);               /* never unbound */
+    CHECK(o->beh_kind == 1);
+    CHECK(o->frame == 0);
+    CHECK(rd16_at(o->beh_data, 6) == 2);
+    CHECK(jg_runtime_behaviour_bound(rt) == 1);
+
+    /* ... and the cycle keeps running. */
+    CHECK(jg_runtime_behaviour_tick(rt, 999) == 0);
+    CHECK(o->frame == 1);
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 /* FUN_1000_6364's contract: the shared frame-window setter behind kind 1 and
    kind 15 (decoded 2026-12-07). Three properties the pre-decode port did not
    have:
@@ -794,9 +856,6 @@ static uint16_t g_frame_total;
 static int32_t frame_count_cb(void *ctx, uint16_t handle) {
     (void)ctx; (void)handle;
     return (int32_t)g_frame_total;
-}
-static uint16_t rd16_at(const uint8_t *p, size_t off) {
-    return (uint16_t)(p[off] | ((uint16_t)p[off + 1] << 8));
 }
 
 static int test_frame_window_contract(void) {
@@ -3678,6 +3737,7 @@ int main(void) {
     if (test_table22_step()) return 1;
     if (test_frame_window_step()) return 1;
     if (test_frame_window_contract()) return 1;
+    if (test_behaviour_kind6_loop()) return 1;
     if (test_behaviour_large_steps()) return 1;
     if (test_behaviour_interval_kind14()) return 1;
     if (test_behaviour_kind7_tail()) return 1;
