@@ -30,66 +30,66 @@ Deliberately not counted yet: type-15 payloads and type-13 behaviour copies
 (`FUN_1008_6978`, `S_039` — a few kB each), audio (type 7), the type-4 cache,
 and the script/stream buffers.
 
-## 2. The numbers (2026-12-08, `jg_dump_frame --residency`)
+## 2. What the create actually loads (the `5fdc` walk)
 
-`live` is the resident resource count, `peak px` the high-water mark of expanded
-bitmap bytes:
+The first cut of this section loaded each object's *first* frame, which
+under-counted the arena by an order of magnitude. `1008:5fdc` is a walk of the
+whole frame list (`payload+2` = count, `+0x14` = words), and its `+0x10` flag
+picks two very different behaviours:
 
-| scene / frame | live | peak px |
-|---|---|---|
-| JUNGBUGD, intro pre-roll (shipped) | 9 | **495,812** |
-| JUNGBUGD, pre-roll with the load-time create suppressed (0x0688 patched to an unused variable) | 8 | **316,604** |
-| JUNGBUGD, card page (`--script 113`, patched container) | 14 | **552,904** |
-| JUNGMAIN, menu | 33 | **526,928** |
-| JUNGHIPP, load | 12 | **596,664** |
-| JUNGPRTY, load | 2 | 362,864 |
+| `payload+0x10` | what happens for every word |
+|---|---|
+| non-zero ("strict") | types 1/0x10/10 are stored in the frame array as a uid with **no segment** -- deferred; `1000:1278` loads only the first |
+| zero (shipped default) | every word goes through `FUN_1008_669c`, which **loads** it: type 1 `59d2`, type 10 `5a66`, type 13 `5bb2`, type 7 `621e`, type 4 `5cf6`, type 8 `5da4` |
 
-Two of these are exact: `BUGD_nocreate + 179,208 (res110) = 495,812` and
-`552,904 - 316,604 = 236,300` (the reveal's buttons/text/material added on top of
-the intro's set).
+So a scene's load chain is supposed to pull in *hundreds* of sprites, not one
+per object. The port now does that (skipping the loaders it does not model:
+13/7/4/8) and the numbers become believable -- and the LRU starts working:
 
-**The trace exposes the problem.** `JG_TRACE_RESIDENCY=1` on the shipped
-pre-roll:
+| scene / frame | live | peak px | loads | hits | evictions |
+|---|---|---|---|---|---|
+| JUNGBUGD, intro pre-roll (shipped) | 179 | **1,053,164** | 183 | 41 | 23 |
+| JUNGMAIN, menu | 232 | **1,342,684** | -- | -- | -- |
+| JUNGHIPP, load | 206 | **1,820,712** | 4,246 | 2,735 | 6,692 |
+
+**Frame lists mix resource types.** `res537` (a Bug Drop object) is
+`[type-13 behaviour, sprite x20]`; the behaviour word is not a frame, and the
+frame `1000:1278` builds the object's box from is the first *sprite* word, not
+word 0. `res474` is 40 type-10 override words. The port's frame resolution now
+also resolves a word below `0x159F` through the script variables (`5fdc`'s
+`DS:0x151E + 2*word`) to the handle it holds -- the same value a literal
+decodes to (`word + 0x7531` mod 0x10000), so the two paths agree by
+construction. Neither change moved a single pixel: the device scores are
+identical (59.0 %/58.6 % pre-roll, 67.3 %/94.8 % card page) and the menu gate
+still reads 95.58 %/96.10 %/97.01 %.
+
+## 3. Where the arena model stands
+
+With the loading faithful, Bug Drop holds **1.05 MB** of expanded sprites and
+the menu 1.34 MB. The card, however, is still the *first* create of the whole
+load chain:
 
 ```
-res: +res110  uid=8b3d px=179208 live=0      -> 179208     <- the card FIRST
-res: +res987  uid=8ca5 px=416    live=179208 -> 179624
-res: +res975  uid=8caa px=352    live=179624 -> 179976
-res: +res2310 uid=93d5 px=1080   live=179560 -> 180640     (+ 5 small, then the backdrop)
-res: +res885  uid=8f80 px=4012   live=491800 -> 495812
+res: +res110 uid=8b3d px=179208 live=0 -> 179208
 ```
 
-The card is the **first** sprite the port loads, with the arena empty. On the
-device it cannot be: `5e9a` resolves the object's frame list through the script
-variables (`uid < 0x159F -> DS:0x151E + 2*uid`) and loads the first frame at
-creation, so script 93's create runs *after* the twelve `450/531` binds of the
-same load chain have created their own objects. The port's `frame_sprite_resolve`
-does not consult the variable store, so most objects' create-time frames do not
-resolve; they only appear later, at render time, and only for the seven that
-draw.
+so a budget small enough to refuse the card's 179 kB at that moment (< 179 kB)
+could not run the scene at all. One modelling gap is left, and it is the only
+one that can still rescue the hypothesis: **the scene switch**. The port builds
+a *new* `jg_scene` for the switch and its ledger starts at zero; the original
+loads the new scene while the old one's resources are still resident (the menu
+holds 1.34 MB) and frees them afterwards. If the old scene is still in the
+arena when Bug Drop's load scripts run, the card's create meets a nearly full
+arena, and by the reveal (11 s later, after the menu's sprites and the intro's
+pages are gone) there is room -- which is exactly the observed behaviour.
 
-## 3. Why no budget works *yet*
+**Verdict for now: not yet decidable, and not calibratable.** A budget fitted
+today would model the port's artifact. The next step is to carry the previous
+scene's ledger across `jg_scene_follow_link` (load new, then free old) and
+re-measure the interval at the card's create; if it stays empty, the heap story
+is dead and the card needs the documented divergence.
 
-With the ordering as measured, the arena interval for Bug Drop is
-`budget < 179,208` (the card must be refused while the arena is empty) while the
-menu requires `budget >= 526,928` (all 33 of its sprites stay resident on the
-device too). Empty intersection — so today's accounting cannot reproduce the
-device, and calibrating a constant against it would only be modelling a port
-artifact.
-
-That is a stage-1 result, not a verdict on the hypothesis: the accounting is
-missing the one thing that decides *when* the loads happen, namely `5fdc`'s
-resolve-through-the-variables. Fix that first (it is a fidelity fix in its own
-right — the original resolves every frame word that way, and §11.2 already
-measured that the port's frame classification is the reason an earlier gate was
-too strict), then re-measure:
-
-* if the load-time peak then lands above the reveal's pre-create peak, the
-  arena hypothesis is alive and the budget interval is real;
-* if it still cannot, the heap story is dead and the card needs the documented
-  divergence (`TODO.md` has both options).
-
-## 4. Tests
+## 5. Tests
 
 `engine/tests/test_residency.c` pins the arithmetic and the cache shape:
 refcounted loads and hits, live totals, the high-water mark, release-to-zero,
@@ -100,4 +100,5 @@ and `jg_runtime_frame_release_all` on object destruction.
 The stage-1 acceptance criterion — "a no-op" — was checked against the device
 frames: the same pixel counts as before the change (59.0 %/58.6 % pre-roll,
 67.3 % shipped card page, 94.8 % patched card page) with all 22 ctest cases
-green.
+green. The same held after the `5fdc` walk and the variable resolution landed,
+which is the point: the ledger changed, the picture did not.

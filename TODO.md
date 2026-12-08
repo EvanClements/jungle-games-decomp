@@ -812,15 +812,25 @@ plays bytes.
       (the container bytes) plus `px` (the expanded bitmap) -- with the
       object's 20-entry MRU frame cache and the tag-0x06 backdrop, and an
       unlimited arena, so it is a measured no-op (device scores unchanged,
-      22/22 ctest). **Next:** `5fdc`'s resolve-through-the-variables for frame
-      words. Without it the port loads the card's frame first, with the arena
-      empty (`live=0 -> 179,208`), so the arena interval is `budget < 179,208`
-      for Bug Drop against `>= 526,928` for the menu -- empty, i.e. a budget
-      calibrated today would model a port artifact. Re-measure after the
-      variable fix: if the load peak then exceeds the reveal's pre-create peak
-      the model is alive and the budget is calibratable; if not, the heap story
-      is dead and the card needs the documented divergence instead. Gate either
-      outcome on 93.0 % / 94.8 %.
+      22/22 ctest). **Stage 1.5 landed (2026-12-08): the `5fdc` walk, i.e. what a create
+      really loads.** Non-strict payloads (`+0x10 == 0`, the shipped default)
+      load *every* sprite word of the frame list, not just the first; strict
+      ones defer all but the first. Frame lists also mix resource types
+      (`res537` = a type-13 behaviour followed by 20 sprites), and a word below
+      `0x159F` resolves through the script variables to the handle it holds.
+      With that in, Bug Drop's pre-roll holds **1,053,164 px** (183 loads, 23
+      evictions), the menu 1,342,684, JUNGHIPP 1,820,712 -- and no pixel moved
+      (59.0/58.6, 67.3/94.8, menu gate identical).
+      **The arena is still not decidable:** the card remains the *first* create
+      of the load chain (`live=0 -> 179,208`), so a budget that refuses it is
+      smaller than what the scene itself needs. The one gap that can still
+      rescue the hypothesis is the **scene switch**: the port builds a new scene
+      and starts its ledger at zero, while the original loads the new scene with
+      the old one's 1.34 MB still resident and frees it afterwards (which would
+      also explain the reveal succeeding 11 s later). **Next:** carry the ledger
+      across `jg_scene_follow_link` and re-measure the interval at the card's
+      create; if it stays empty, the heap story is dead and the card takes the
+      documented divergence. Gate either outcome on 93.0 % / 94.8 %.
 - [ ] [L7] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
       `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
       byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which

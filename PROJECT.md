@@ -2320,10 +2320,19 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       measured no-op (identical device scores, 22/22 ctest) and reports the
       peaks: Bug Drop pre-roll 495,812 px, its card page 552,904, the menu
       526,928, JUNGHIPP 596,664. It also shows why the budget cannot be
-      calibrated yet: the port resolves most frame words lazily, so the card's
-      frame is loaded first with the arena empty, while the original resolves
-      every frame word through the script variables (`5fdc`) -- that is the
-      next step.
+      calibrated yet, and `5fdc`'s walk sharpened both halves: a non-strict
+      payload loads **every** sprite word of its frame list at create (the
+      shipped default; strict payloads defer all but the first), frame lists mix
+      resource types (a type-13 behaviour word ahead of the sprites), and a word
+      below `0x159F` resolves through the script variables to a handle. With
+      that modelled, Bug Drop's pre-roll holds 1,053,164 px (183 loads, 23 LRU
+      evictions), the menu 1,342,684 and JUNGHIPP 1,820,712 -- with no pixel
+      moved. The card is still the load chain's first create with the arena
+      empty, so the remaining question is the **scene switch**: the port starts
+      the new scene's ledger at zero while the original loads the new scene with
+      the old one's 1.34 MB still resident. Carry the ledger across
+      `jg_scene_follow_link` and re-measure; if the interval stays empty the
+      heap story is dead and the card takes the documented divergence.
 
 ### Phase 4 — Game correctness
 
