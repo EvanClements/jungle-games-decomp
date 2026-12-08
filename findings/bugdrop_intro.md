@@ -74,7 +74,30 @@ kind the port treats as inert) or the animation is behind the card and the card
 never moves. The device's intro is clearly driven over several seconds, so the
 chain that drives it is missing or stalled.
 
-## 4. Next steps
+## 4. The card's text is type-15 bank 2777
+
+Rendering the large sprites in the container identifies it:
+
+| resource | content |
+|---|---|
+| 54 (424x176) | the "BUG DROP" title banner (stored mirrored; the object flips it) |
+| 110 (454x393) | the card's blank paper — the only frame of bank 109, i.e. object 0 |
+| 122 (224x148) | the "RULES" banner |
+| 2778-2781 (≈280x155) | the four rules-text variants (keyboard/joystick, 1/2 players) |
+| **2777** (type 15, 6 frames) | the text object's bank: frames 0-3 = the four text variants, frame 4 = 122, frame 5 = the button row |
+
+So the card's text is an *object* whose type-15 bank is 2777, uid `0x9280`. It is
+**not** in the port's object table, and no type-13/type-14/type-9/10/11/16
+resource in JUNGBUGD contains the word `0x9280`, i.e. no script names it
+literally — it must be created by a path the port does not model yet (a kind-2
+composite part list, a tag-0x18 re-bind target, or a host callback). Finding who
+creates uid `0x9280` is the concrete next step; everything else about the card
+(paper, title, position) already matches.
+
+Note the text sprites are stored **mirrored**, so whichever object draws them
+must set the flip byte (`obj+0x3A`); the port's `mirror` field is the analogue.
+
+## 5. Next steps
 
 1. Trace the behaviour tick for objects 18/19 (`JG_TRACE_BEH=1`,
    `JG_TRACE_TAGS=1`) over 200 ticks and find where the chain stops; compare
