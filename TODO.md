@@ -750,6 +750,21 @@ plays bytes.
       the script's uid arguments, max 4 parts, built at `1000:0d3c`, drawn by
       `1000:0c48`; ported with the kind-2 work above (`test_composite_parts`,
       `test_hit_tests` — the part arrays feed 134/138).
+- [ ] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
+      `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
+      byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which
+      the per-frame dispatcher `FUN_1000_4b16` calls for every object with a
+      behaviour, plus the kind-2 composite and the behaviour-type-1 tick.
+      Creation (`1008:5e9a` -> `S_009` `1000:15b0` -> zeroed `LOCALALLOC`)
+      leaves it 0. Two porting directions were measured and reverted (they
+      break `JUNGOPTIONS res69`'s `if (68(obj))` guard, which expects a fresh
+      object to report non-zero), so the engine still sets `visible` at
+      creation as a proxy. Detail, numbers and the remaining probe:
+      `findings/object_visibility.md`. Related correction in the same note:
+      type-15 `+0x0C` is the group id (`obj+0x38`), and the real creation
+      failure is the frame-array build (`1008:5fdc` -> `S_003` ->
+      `1000:1278`), not `S_009`. Replacing the `+0x0C` gate with that
+      condition is the follow-up.
 - [ ] [note] Then: 125 (composite overlap blit, dead in shipped content), 107 (P3
       input).
 
@@ -1136,6 +1151,31 @@ must not be built on.
       objects it needs; frames were byte-identical before). So the remaining
       gap is only the card's roll/reveal: object 0 y = -437 hidden -> -43 at
       ~11 s, with the text/buttons hidden until then.
+      **The whole pre-roll gap is the card, and nothing in the content can
+      move it (2026-12-08, `findings/object_visibility.md`).** Hiding object 0
+      takes the port's pre-roll frames from 59.0 % / 58.6 % (device t00 / t04)
+      to **93.0 % / 92.6 %**; creating every object hidden gives
+      **93.9 % / 93.6 %**. The card paints 108,564 of 307,200 pixels on its
+      own, i.e. it *is* the 11-second difference. A structured walk of every
+      type-9/14 record in JUNGBUGD finds the handle variable `v0688` only in
+      script 93 and the literal uid `0x8B3C` in no record operand, so no
+      shipped record hides or moves it (the `0x8B3C`s in `res1049`/`res1174`
+      are frame uids, `0x8ACF + 109`). The decompiled creation path
+      (`1008:5e9a` -> `S_009` `1000:15b0` -> zeroed `LOCALALLOC`) leaves the
+      draw gate `obj+0x4E` at 0, and `FUN_1000_36a2` paints nothing while it
+      is 0 -- but "created hidden" is *not* the answer either: `JUNGOPTIONS`
+      `res69` guards its item bindings on builtin 68 (that same byte), so the
+      content expects a fresh object to report non-zero (the rule costs 7
+      script calls per page in `test_scene`). Both rules were tried and
+      reverted; `ctest` 20/20 on the committed tree. Also corrected: type-15
+      `+0x0C` is the object's **group id** (`obj+0x38`), not an initial
+      sprite, and `S_009` cannot fail on a bogus handle -- the real creation
+      failure is the frame-array build (`1008:5fdc` -> `S_003` ->
+      `1000:1278`). Next probe: press **F1** during the pre-roll on the live
+      oracle (`res63` maps VK_F1 -> `uid 0x8B40` = script 113, the roll/hide
+      builder) -- a visible card means 113 is the reveal and the port merely
+      creates it too early; nothing means the card already sits in 113's
+      state.
 
 - [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
       step one uid word (`+idx` global, `-idx` local, `+idx` for a handle

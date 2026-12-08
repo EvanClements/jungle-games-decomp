@@ -2229,11 +2229,28 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       `((w-1)/2, (h-1)/2)`, applied by `jg_scene_set_viewport`; every
       container's tag-0x06 playfield backdrop is decoded and composited, and
       type-15 creation is gated on the payload's initial-sprite uid (which is
-      why the PAUSE board never exists). The captured JUNGMAIN menu is now
+      why the PAUSE board never exists — a *proxy*: the field is really the
+      object's group id, see below). The captured JUNGMAIN menu is now
       reproduced at 93.0% pixel-exact, 94.2% after one second of animation
       ticks; the residual is animation phase. See
       `findings/scene_viewport.md`, `TODO.md` and
       `findings/descriptor_bank.md`.
+
+      **Object visibility was decoded 2026-12-08**
+      (`findings/object_visibility.md`): the draw gate is `obj+0x4E`
+      (`FUN_1000_36a2` `1000:36a2` bails out while it is 0), set by `S_043`
+      (`1000:3a9e`) from the per-frame behaviour dispatcher — so "carries a
+      behaviour and has frames" is what makes an object drawable. Creation
+      (`1008:5e9a` -> `S_009` `1000:15b0` -> zeroed `LOCALALLOC`) leaves the
+      byte 0, but the shipped content disagrees with making that the port's
+      default (`JUNGOPTIONS res69` guards its item bindings on builtin 68 =
+      the same byte), so the engine still sets `visible` at creation as a
+      proxy. This is the whole Bug Drop pre-roll gap: the card is created at
+      load with no behaviour (hence never painted by the original's rule) and
+      hiding it takes the port from 59 % to 93-94 % against the device's
+      frames. Also corrected there: type-15 `+0x0C` is the object's **group
+      id** (`obj+0x38`), and the real creation failure is the frame-array
+      build (`1008:5fdc` -> `S_003` -> `1000:1278`).
 
 ### Phase 4 — Game correctness
 

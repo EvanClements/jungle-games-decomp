@@ -253,3 +253,24 @@ never emits a wave. `SYSTEM.INI` has `sound.drv=mmsound.drv` but no
 initialises for Windows apps. Until the guest's wave driver is configured (or
 a DOS-side player proves the mixer path), the L2 item "verify against DOSBox
 audio captures" cannot be started: there is nothing to capture.
+
+## 9. The card is the whole pre-roll gap, and nothing in the content can move it
+
+2026-12-08. Follow-up measurements for §7's first item, in
+`findings/object_visibility.md`:
+
+- Hiding object 0 in the port takes the pre-roll frames from **59.0 %/58.6 %**
+  (vs the device's t00/t04) to **93.0 %/92.6 %**; hiding every object at
+  creation gives **93.9 %/93.6 %**. The card alone paints 108,564 of the
+  port's 307,200 pixels, so it is the entire 11-second difference.
+- No shipped record can hide or move it: a structured walk of every
+  type-9/14 record in JUNGBUGD finds the handle variable `v0688` only in
+  script 93 (its creator) and the literal uid `0x8B3C` in **no** record
+  operand. The `0x8B3C`s in `res1049`/`res1174` are frame uids
+  (`0x8ACF + 109`), not the object.
+- The draw gate is `obj+0x4E` (`FUN_1000_36a2` bails out when it is 0) and
+  creation leaves it 0 — but `JUNGOPTIONS res69` guards its item bindings on
+  builtin 68 (the same byte) and therefore expects a *fresh* object to report
+  non-zero, so "created hidden" cannot simply be adopted. The note has the
+  decompilation, the three measured rules and the one remaining cheap probe
+  (F1 → script 113 on the live oracle).
