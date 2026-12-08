@@ -218,3 +218,32 @@ options, in order of cheapness to test: dump the port's 113 chain with
 `JG_TRACE_TAGS=1` and compare its moves with the device's rest position;
 then look for a tag-0x13 timer that calls 113 (none of the 83 shipped timer
 records names `0x8B40`, but a computed uid would not show up in that census).
+
+## 8. Reproduce the decompilations
+
+The Ghidra projects are `$JUNGLE_DATA/ghidra-project` (JUNGLE.EXE, name
+`JungleGames`) and `$JUNGLE_DATA/JUNGS01.DLL_ghidra` (JUNGS01.DLL). The MCP
+server was holding a stale lock from a killed session (2026-12-08: two
+`ghidra-mcp` processes from earlier sessions held it; `kill` plus removing
+`JungleGames.lock`) and a direct pyghidra call is quicker anyway:
+
+```python
+import pyghidra; pyghidra.start()
+with pyghidra.open_program('/home/evan/Games/Jungle/JUNGS01.DLL',
+        project_location='/home/evan/Games/Jungle/JUNGS01.DLL_ghidra',
+        project_name='JUNGS01.DLL_ghidra', analyze=False,
+        nested_project_location=False) as api:
+    prog = api.getCurrentProgram(); fm = prog.getFunctionManager()
+    from ghidra.app.decompiler import DecompInterface
+    from ghidra.util.task import ConsoleTaskMonitor
+    d = DecompInterface(); d.openProgram(prog)
+    fn = next(f for f in fm.getFunctions(True) if f.getName() == 'S_009')
+    print(d.decompileFunction(fn, 90, ConsoleTaskMonitor())
+            .getDecompiledFunction().getC())
+```
+
+Run it with the ghidra-mcp venv (`GHIDRA_INSTALL_DIR=/opt/ghidra
+~/.local/share/pipx/venvs/ghidra-mcp/bin/python`). `S_001`'s loop, `S_043`,
+`FUN_1000_36a2`, `FUN_1000_4b16` and `FUN_1000_45b2` are all in JUNGS01;
+`FUN_1008_5e9a`, `FUN_1008_5fdc`, `FUN_1008_669c`, `FUN_1008_a312`,
+`FUN_1008_c724` are in JUNGLE.EXE.
