@@ -2144,6 +2144,58 @@ static int test_click_regions(const char *dir) {
     return 0;
 }
 
+/* The menu's exit: a click runs the step machine to its last step, which calls
+   res32 with a 1-based index into the tag-0x4E scene table (res32 stores it in
+   v139B and executes the record). The port parses that table and exposes the
+   request as `jg_scene_pending_scene`; the swap itself is B3's remaining half.
+   Measured against the original: the same two clicks started the Slingshooter
+   and Bug Drop scenes respectively. */
+static int menu_click_pending(const char *dir, int16_t x, int16_t y,
+                              char *out, size_t cap) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/JUNGMAIN.BIN", dir);
+
+    jg_error e;
+    jg_scene *s = jg_scene_open(path, &e);
+    CHECK(s != NULL);
+    jg_scene_set_viewport(s, 640, 480);
+    CHECK(jg_scene_run_main(s, NULL, &e) == JG_OK);
+    jg_runtime *rt = jg_scene_runtime(s);
+    jg_scene_focus(s);
+
+    jg_scene_set_mouse(s, x, y);
+    jg_runtime_event_dispatch(rt);
+    CHECK(jg_scene_mouse_button(s, x, y, JG_MOUSE_LEFT, true) == 1);
+    jg_runtime_event_dispatch(rt);
+
+    out[0] = 0;
+    for (uint32_t i = 0; i < 900 && !out[0]; i++) {
+        uint32_t now = (i + 1) * 16;
+        jg_scene_tick(s, now);
+        jg_scene_animate(s, now);
+        const char *want = jg_scene_pending_scene(s);
+        if (want) snprintf(out, cap, "%s", want);
+    }
+    /* The table is the same for every item: container order. */
+    CHECK(jg_scene_link_count(s) == 5);
+    CHECK(strcmp(jg_scene_link_name(s, 0), "jungburp.bin") == 0);
+    CHECK(strcmp(jg_scene_link_name(s, 4), "jungshot.bin") == 0);
+    jg_scene_close(s);
+    return 0;
+}
+
+static int test_scene_link(const char *dir) {
+    char want[64];
+    /* The SLINGSHOOTER sign is object 123 at (483,131); its script chain is
+       res575 -> res576 -> ... -> res32(5). */
+    if (menu_click_pending(dir, 483, 131, want, sizeof want)) return 1;
+    CHECK(strcmp(want, "jungshot.bin") == 0);
+    /* BUG DROP (object 126) -> res32(2). */
+    if (menu_click_pending(dir, 600, 255, want, sizeof want)) return 1;
+    CHECK(strcmp(want, "jungbugd.bin") == 0);
+    return 0;
+}
+
 /* The menu's click chain, end to end on the shipped content. FUN_1008_2b04
    runs the hit object's payload[0] script; JUNGMAIN res533 gave the
    SLINGSHOOTER sign (uid 0x8B4A, handle 123) script 0x8D0E = res575, which
@@ -2195,6 +2247,7 @@ int main(void) {
     if (test_jungmain(dir)) return 1;
     if (test_click_regions(dir)) return 1;
     if (test_click_activate(dir)) return 1;
+    if (test_scene_link(dir)) return 1;
     if (test_slot3_inits(dir)) return 1;
     if (test_viewport(dir)) return 1;
     if (test_backdrop(dir)) return 1;

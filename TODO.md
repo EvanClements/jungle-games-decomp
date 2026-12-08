@@ -1056,20 +1056,33 @@ must not be built on.
       payload[0] rule, and the tag-0x04 region rects being world coordinates
       (shifted at registration through `jg_runtime_ops.view_origin`; the
       viewport must be set before `jg_scene_run_main`).
-- [ ] [B3] **Scene transition: a menu click loads the minigame container.**
-      B1's click runs res575 -> res576 -> res552/res551 and the *original* is
-      then in the Slingshooter scene ~4.8 s later; the engine still has one
-      container open forever. Two pieces:
-      (1) tag 0x4E's scene-link prologue (in `res0032`, decoded structurally in
-      `PROJECT.md` and `findings/timeline_start.md` §2c: `count` 22-byte
-      entries naming `jungXXXX.bin` plus a 0x71 ref table with branch
-      distances) and whatever the click chain does with it -- the load path in
-      `FUN_1008_bd72`/the resource library is the other half;
-      (2) the engine side: close the current `jg_scene`, open the named
-      container, re-run its main script, keep the mixer/palette across the
-      switch, and render the new scene. Verify with
-      `jg_dump_frame --click 483,131:5 --ticks ...` loading JUNGSHOT.BIN and
-      matching a fresh oracle capture of the Slingshooter scene.
+- [ ] [B3] **Scene switch: the trigger and table are decoded and ported; the
+      container swap itself is what is left.** `findings/scene_switch.md`:
+      - The exit is `res32(index)` -> tag 0x4E. `res32` stores its argument in
+        `v139B` and runs the table; the argument is the **1-based entry index**
+        of the scene list (`jungburp, jungbugd, junghipp, jungpinb, jungshot`).
+        Verified on the device: clicking SLINGSHOOTER reaches `res32(5)` and the
+        original lands in the Slingshooter; clicking BUG DROP reaches
+        `res32(2)` and the original starts Bug Drop.
+      - The record is `{0x4E, 0, lenA, lenB(=size), count, 4 bytes}` + `count`
+        x 22-byte entries `{u16 0x12, char name[14], 1, 0x25, off}` + a
+        `(lenB-lenA)/6` tag-0x71 ref table. Tag 0x4E is *also* a plain code
+        block elsewhere (JUNGHIPP has 24), so the port only accepts a table
+        whose entries all validate as `*.bin` names.
+      - **Ported:** `scene_effect` parses the table, records
+        `link_request = v139B`, and `jg_scene_pending_scene()` returns the name;
+        `jg_dump_frame ... --click 483,131:5 --ticks 400` prints
+        `-> request jungshot.bin`; `test_scene_link` pins both items.
+      - **Left:** do the swap. Close the current `jg_scene`, open the requested
+        container, carry the mixer/palette over, re-run its main script, and
+        reproduce the ~4.8 s exit animation before the new scene paints (the
+        original's measured delay). Also unresolved: whether tag 0x1F(1), which
+        runs just before the table through the segment-0 thunk `0xc8b6` with
+        `(value, 0x0E12, uid)`, is the load request itself or a mode latch.
+        The engine already renders the target: JUNGSHOT.BIN at tick 60 scores
+        **70.6 % exact / 100 % coverage** against the oracle's Slingshooter
+        capture (`tools/compare_frames.py --reference <png>`), so the swap has a
+        known target to land on.
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 

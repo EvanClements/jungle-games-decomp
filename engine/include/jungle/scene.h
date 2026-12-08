@@ -156,6 +156,18 @@ void         jg_scene_set_mouse(jg_scene *s, int16_t x, int16_t y);
 size_t       jg_scene_mouse_button(jg_scene *s, int16_t x, int16_t y,
                                   uint8_t button, bool down);
 
+/* Scene-link table (tag 0x4E). The running scripts call res32 with a 1-based
+   index; res32 stores it in v139B and executes the record, whose 22-byte
+   entries name the other containers ("jungXXXX.bin"). The port parses the
+   table and records the request -- the *switch* itself (open the named
+   container, carry the mixer/palette over, re-run its main script) is the
+   remaining B3 work. Shipped JUNGMAIN order: burp, bugd, hipp, pinb, shot. */
+#define JG_SCENE_LINK_MAX 8
+size_t       jg_scene_link_count(const jg_scene *s);
+const char  *jg_scene_link_name(const jg_scene *s, size_t index);
+/* The scene the scripts asked for (jg_scene_link_name(request-1)), or NULL. */
+const char  *jg_scene_pending_scene(const jg_scene *s);
+
 /* Topmost live object under a screen point (JUNGS01 S_029, the same walk
    builtin 111's hover tracking uses), or 0. The point is in screen
    coordinates, i.e. after the viewport offset. */

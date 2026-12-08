@@ -315,6 +315,14 @@ int main(int argc, char **argv) {
     size_t nonblack = 0;
     for (size_t i = 0; i < n; i++) if (frame[i]) nonblack++;
 
+    if (jg_scene_link_count(s)) {
+        fprintf(stderr, "scene link: %zu name(s)",
+                jg_scene_link_count(s));
+        for (size_t i = 0; i < jg_scene_link_count(s); i++)
+            fprintf(stderr, " %s", jg_scene_link_name(s, i));
+        const char *want = jg_scene_pending_scene(s);
+        fprintf(stderr, " -> request %s\n", want ? want : "(none)");
+    }
     fprintf(stderr,
             "objects=%zu drawn=%zu ticks=%ld nonblack=%zu/%zu (%.2f%%)"
             " script_calls=%zu script_errors=%zu\n",

@@ -212,11 +212,16 @@ file offsets in JUNGLE.EXE (rizin maps NE at raw file offsets, `va:false`):
   type 1..16 — case indices are **7L resource types** (1=sprite, 7=audio, …),
   matching the observed type set exactly. Case bodies now decompiled in the
   DB (`functions.source = 'reseed'`).
-- **Tag 0x4E** (in-stream, size = u16 at +6): scene linkage — header
-  `{u16 tag, u16 0, u16 lenA, u16 lenB, u16 count}` then `count` × 22-byte
-  entries `{u16 0x12, char name[14] "jungXXXX.bin", u16 1, u16 0x25, u16 off}`
-  naming the other .BIN scenes, then a 6-byte-stride tag-0x71 ref table.
-  All 12 streams share an identical ~1.5 KB prologue containing it.
+- **Tag 0x4E** (in-stream, size = u16 at +6): a link block — header
+  `{u16 tag, u16 0, u16 lenA, u16 lenB, u16 count, 4 bytes}` then `count`
+  × 22-byte entries `{u16 0x12, char name[14] "jungXXXX.bin", u16 1, u16 0x25,
+  u16 off}`, then a `(lenB-lenA)/6`-entry tag-0x71 ref table (`lenB` is the
+  record size). JUNGMAIN `res32` carries the scene list
+  `jungburp, jungbugd, junghipp, jungpinb, jungshot`, and the scripts call
+  `res32(index)` with the **1-based entry index** (they store it in `v139B`
+  first) — the menu's exit, verified on the device. **The same tag is a plain
+  code block elsewhere** (JUNGHIPP has 24 of them, no names), so a consumer
+  must validate the entries. Port and evidence: `findings/scene_switch.md`.
 
 ### Command-stream OPCODE semantics (first pass, 2026-07-16)
 

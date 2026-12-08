@@ -54,6 +54,13 @@ struct jg_scene {
        original at ((640-1)/2, (480-1)/2) and its 640x480 backdrop maps to
        0,0 under the same origin. See findings/scene_viewport.md. */
     int             vp_x, vp_y;
+    /* Scene-link table (tag 0x4E, res32 in JUNGMAIN): the .BIN names this
+       scene can switch to, in container order, and the 1-based index the
+       scripts asked for (res32 stores its argument in v139B and then runs the
+       record). See jg_scene_pending_scene(). */
+    char            link_names[JG_SCENE_LINK_MAX][16];
+    uint8_t         link_count;
+    int16_t         link_request;
     /* Tag 0x06 playfield backdrop: {mode, uid_800x600, uid_640x480}. The
        record loads a full-screen type-1 page behind everything; JUNGMAIN's
        640x480 page alone explains 87.85% of the captured menu's pixels. The
@@ -144,8 +151,13 @@ static void scene_call_script(void *ctx, uint16_t fn, const int32_t *args,
     s->script_calls++;
     /* JG_TRACE_SCRIPTS=1: log every script call (debug aid for tracing the
        shipped event/timer chains, e.g. the menu animation scheduler). */
-    if (getenv("JG_TRACE_SCRIPTS"))
-        fprintf(stderr, "script call fn=%u depth=%zu\n", fn, s->script_depth);
+    if (getenv("JG_TRACE_SCRIPTS")) {
+        fprintf(stderr, "script call fn=%u depth=%zu argc=%u", fn,
+                s->script_depth, (unsigned)argc);
+        for (uint16_t k = 0; k < argc && k < 3; k++)
+            fprintf(stderr, " arg%u=%d", (unsigned)k, (int)args[k]);
+        fputc('\n', stderr);
+    }
     s->script_depth++;
     if (jg_script_exec(s->runtime, b.data, b.size, NULL, &e) != JG_OK)
         scene_note_error(s, fn, "exec failed", e.msg);   /* sets DS:0x40AE */
@@ -219,6 +231,12 @@ static void scene_audio_select(jg_scene *s, size_t res_index) {
 static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
                          uint16_t len) {
     jg_scene *s = ctx;
+    /* JG_TRACE_TAGS=1: log every side-effect record that reaches the scene,
+       with its tag, length and first operand (debug aid for finding which
+       shipped record requests a host action the port does not model yet). */
+    if (getenv("JG_TRACE_TAGS"))
+        fprintf(stderr, "effect tag=%#04x len=%u op1=%#06x\n", tag,
+                (unsigned)len, len >= 4 ? rd16(rec + 2) : 0);
     if (tag == 0x06 && len >= 8) {
         /* Playfield backdrop (JUNGLE.EXE 1008:c724 case 6 -> 05a6 -> 032c ->
            0416). Record: {tag, mode, uid_800x600, uid_640x480, ...}; mode 0
@@ -269,6 +287,47 @@ static void scene_effect(void *ctx, uint16_t tag, const uint8_t *rec,
         jg_mixer_stop_all(&s->mixer);
         s->active_voice = 0;
         s->active_audio = -1;
+        return;
+    }
+    if (tag == 0x4E && len >= 0x10) {
+        /* Scene linkage (PROJECT.md, tag 0x4E). Header
+           {tag, 0, lenA@+4, lenB@+6, count@+8, 4 bytes}, then `count` 22-byte
+           entries whose second field is a 14-byte "jungXXXX.bin" name, then a
+           (lenB - lenA)/6-entry 0x71 ref table; lenB is the record size.
+           res32 runs this right after storing its argument in v139B, so v139B
+           is the 1-based index the scripts chose -- measured: clicking BUG
+           DROP reaches res32(2) (jungbugd) and the SLINGSHOOTER sign res32(5)
+           (jungshot). The *other* shipped 0x4E records (JUNGHIPP res66 and
+           friends) share the header shape but carry code, not names, so a
+           table is only accepted when every entry validates as a name; junk
+           must not clobber the real table or leak bytes into the printed
+           name. */
+        uint16_t count = rd16(rec + 8);
+        if (count > 0 && count <= JG_SCENE_LINK_MAX && len >= 14 + 22u * count) {
+            char tmp[JG_SCENE_LINK_MAX][16];
+            size_t valid = 0;
+            for (; valid < count; valid++) {
+                const uint8_t *name = rec + 14 + 2 + valid * 22;
+                memset(tmp[valid], 0, sizeof tmp[valid]);
+                memcpy(tmp[valid], name, 14);
+                tmp[valid][15] = 0;
+                size_t k = 0;
+                while (k < 13 && tmp[valid][k]) k++;
+                int ok = k >= 5 && k <= 13 &&
+                         strcmp(tmp[valid] + k - 4, ".bin") == 0;
+                for (size_t j = 0; ok && j < k; j++)
+                    if (tmp[valid][j] < 0x20 || tmp[valid][j] > 0x7E) ok = 0;
+                if (!ok) break;
+            }
+            if (valid == count) {
+                memcpy(s->link_names, tmp, sizeof tmp);
+                s->link_count = (uint8_t)valid;
+                /* v139B is a script global (uid-indexed store), not an
+                   address. */
+                s->link_request =
+                    (int16_t)jg_runtime_var_get(s->runtime, 0x139B);
+            }
+        }
         return;
     }
     if ((tag != 0x3B && tag != 0x3C) || len < 10) return;
@@ -1309,6 +1368,22 @@ static void backdrop_prepare(jg_scene *s, int w, int h) {
     s->bd_px = px;
     s->bd_hdr = hh;
     s->bd_res = cand[pick];
+}
+
+size_t jg_scene_link_count(const jg_scene *s) {
+    return s ? s->link_count : 0;
+}
+
+const char *jg_scene_link_name(const jg_scene *s, size_t index) {
+    if (!s || index >= s->link_count) return NULL;
+    return s->link_names[index];
+}
+
+const char *jg_scene_pending_scene(const jg_scene *s) {
+    if (!s || s->link_count == 0) return NULL;
+    if (s->link_request < 1 || s->link_request > (int16_t)s->link_count)
+        return NULL;
+    return s->link_names[s->link_request - 1];
 }
 
 void jg_scene_set_viewport(jg_scene *s, int w, int h) {
