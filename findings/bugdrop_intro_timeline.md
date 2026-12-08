@@ -89,9 +89,18 @@ three places:
 | `res571` +0x1e | tag 0x1E `{0x8B40, 0}` | post-event → script 113 |
 | `res1174` | kind-2 records | the uid appears in a part list, not a call |
 
-`res571` is the trigger: `IF v13b1 <= 5 -> 112(v13fe); post(0x8B40); return 1`,
-called as `571(0)` from `res2756`/`res2763` (the pause/attract path). `v13b1`
-is 1 at load (`res559` sets it), so the guard passes.
+`res571` is the only in-stream trigger: `IF v13b1 <= 5 -> 112(v13fe);
+post(0x8B40); return 1`, and its callers are `res2756`/`res2763`
+(`571(0)`). `v13b1` is 1 at load (`res559` sets it), so the guard passes.
+
+**Caveat, measured:** neither `res2756` nor `res2763` is called by any shipped
+record (a `callscript` census over all 13 containers finds no reference to
+either index), so the 571 -> 113 path is **unreachable from the content the
+port runs**. Script 113 therefore *reproduces* the device's pre-roll state
+(the numbers in section 6) but is not necessarily the original's mechanism --
+treat the boot-113 call as a probe, not as the missing link. The real creator
+is reached through a computed function handle somewhere in the load chain,
+which is why no payload contains the word 0x8B40 as a call operand.
 
 Calling it directly after `jg_scene_run_main` (temporary debug hook, since
 removed) shows what it does. The object table gains six objects and one
