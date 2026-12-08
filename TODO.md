@@ -1030,31 +1030,46 @@ must not be built on.
       painted pixels; ~19 s, ctest `pack_gate`). Not converted: the bytecode
       itself -- the VM still interprets the shipped command streams; an IR would
       replace the pack's slot 5, which is why the pack is the seam.
-- [ ] [B1] **Hover and click are both solved and faithful; the port just has
-      no scene transition to show for the click.** Ground truth 2026-12-07
+- [x] [B1] **Menu hover and click — CLOSED 2026-12-07.** Both fire, and the
+      port reproduces both; the only thing it cannot show is the transition
+      they lead to (split out as `B3` below). Ground truth
       (`findings/oracle.md`, "B1: the menu's pointer"; `input_path_p3.md` §6.2):
       - Hover: the sign flashes orange (937 px in (441,99)-(525,160)) and
-        **loops** -- 0.33 s orange, 0.33 s blue, ~0.66 s period -- for as long
-        as the pointer stays. That is res105 (`01 00 00 00 01 00 00 00 4d 01 |
-        06 00 00 00 00 00 00 00`, kind 1 [0,1] @333 ms + a kind-6 loop back to
-        0). The engine does the same; `test_behaviour_kind6_loop` pins it.
-        (`tools/oracle_mouse.py probe X Y --box L,T,R,B` is the measurement.)
+        **loops** -- 0.33 s orange, 0.33 s blue, ~0.66 s period -- while the
+        pointer stays. That is res105 (kind 1 `[0,1]` @333 ms followed by kind 6
+        `{0,0,back 0}`, a jump back to the block start). The engine does the
+        same; `test_behaviour_kind6_loop` pins it. Measured with
+        `tools/oracle_mouse.py probe X Y --box L,T,R,B`.
       - Click: **one** left press-release on the sign starts the Slingshooter
         (~4.8 s to the jungle scene). The engine posts the same event and runs
-        the same scripts (`jg_dump_frame --click 483,131:5` ->
-        res575 -> res576 -> res11 -> res63 -> res552 -> res551), pinned by
-        `test_click_activate`. The earlier "a click does nothing" and "it needs
-        two clicks" were input-latency artifacts: the guest drains a relative
-        move replay slowly (a hover enter was once 8.8 s late), so a click sent
-        right after a 200-event pin sweep is coalesced -- move, drain ~10 s,
-        then click.
-      - Region rects are world coordinates and now shifted at registration
-        through `jg_runtime_ops.view_origin`; the viewport must be set *before*
-        `jg_scene_run_main` (both the player and `jg_dump_frame` now do), and
-        `test_click_regions` pins the shifted values.
-      What is left is **the scene transition** (`FUN_1008_...` load/switch path,
-      i.e. the minigame containers) -- a Phase 3 feature, and the same one the
-      per-minigame lane needs.
+        the same chain, res575 -> res576 -> res11 -> res63 -> res552 -> res551
+        (`jg_dump_frame --click 483,131:5`, pinned by `test_click_activate`).
+      - Two measurement traps, both now in the findings: a capture taken later
+        than ~0.2 s misses a transient (the first "the original never
+        highlights"), and a click sent right after a 200-event relative-move
+        replay is coalesced by the guest's slow input pump, so it looks like
+        nothing happened (the second "a click does nothing", and the
+        "two clicks" reading). Move, drain ~10 s, then click.
+      Decoded on the way: `S_039`'s frame rule (`FUN_1000_6364`, ported and
+      tested), the hover chain (`res62` registers `res64`; `res64` runs the
+      hovered object's own script with the enter flag), `FUN_1008_2b04`'s
+      payload[0] rule, and the tag-0x04 region rects being world coordinates
+      (shifted at registration through `jg_runtime_ops.view_origin`; the
+      viewport must be set before `jg_scene_run_main`).
+- [ ] [B3] **Scene transition: a menu click loads the minigame container.**
+      B1's click runs res575 -> res576 -> res552/res551 and the *original* is
+      then in the Slingshooter scene ~4.8 s later; the engine still has one
+      container open forever. Two pieces:
+      (1) tag 0x4E's scene-link prologue (in `res0032`, decoded structurally in
+      `PROJECT.md` and `findings/timeline_start.md` §2c: `count` 22-byte
+      entries naming `jungXXXX.bin` plus a 0x71 ref table with branch
+      distances) and whatever the click chain does with it -- the load path in
+      `FUN_1008_bd72`/the resource library is the other half;
+      (2) the engine side: close the current `jg_scene`, open the named
+      container, re-run its main script, keep the mixer/palette across the
+      switch, and render the new scene. Verify with
+      `jg_dump_frame --click 483,131:5 --ticks ...` loading JUNGSHOT.BIN and
+      matching a fresh oracle capture of the Slingshooter scene.
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 
