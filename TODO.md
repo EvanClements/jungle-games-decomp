@@ -397,6 +397,20 @@ end of this file.
       still the shipped streams -- an IR would replace the pack's slot 5, which
       is the seam this shape was chosen for.
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
+- [ ] [L4] **Adopt the DOSBox-X debugger as the "why" instrument (2026-12-08).**
+      The calibrated oracle has no breakpoints and cannot read above 1 MB, so
+      every "why did this fail" question went to static analysis. `salva/dosbox-y`
+      (DOSBox-X fork, `5c3d2a0`) builds in 4 min with `--enable-debug=heavy
+      --enable-debug-lua`, boots this project's own Win 3.1 image to the menu, and
+      exposes its debugger over a line protocol on `[dosbox] mcp_server` -- the
+      engine is the TCP *client*, so `tools/dbxy_debug.py` listens. Measured:
+      `PING`/`BREAK`/`EXEC CPU`/`EXEC BPLIST`/`EXEC RUN` all work. Two traps:
+      SDL2_net must be linked (else the control server is a silent stub) and the
+      emulator must run under a pty (the debugger refuses a redirected stdout).
+      Remaining: (a) a guest framebuffer capture for pixel compatibility -- the
+      palette already matches to +-1, only the X11 geometry is wrong; (b) mouse
+      input for the click-driven scenes (XTest via ctypes, `xdotool` is absent).
+      Detail and recipe: `findings/debugger.md`.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
