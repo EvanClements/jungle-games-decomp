@@ -102,6 +102,10 @@ bool         jg_scene_find_script(const jg_scene *s, uint32_t slot5_off,
    retval may be NULL. */
 jg_status    jg_scene_run_main(jg_scene *s, int32_t *retval, jg_error *e);
 
+/* Run one script function by container index with no arguments (diagnostic
+   aid -- see the note at the definition in scene.c). */
+void         jg_scene_run_script(jg_scene *s, uint16_t index);
+
 /* Model the original's WM_ACTIVATEAPP focus gain (JUNGLE.EXE 1008:edbc): run
    the script registered by the scene's tag-0x1D record. The menu's idle
    chain begins here; call once after jg_scene_run_main. A second call is a

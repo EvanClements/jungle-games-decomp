@@ -590,7 +590,13 @@ static int test_showhide(void) {
 }
 
 /* Builtin 109 pauses/resumes the clock and shifts deadlines on resume
-   (JUNGLE.EXE 1008:e04a). */
+   (JUNGLE.EXE 1008:e04a). What it pauses is exactly the two *script timer*
+   tables: DS:0x5A5E is read only by FUN_1008_df36 (1008:df36) and
+   FUN_1008_dfca (1008:dfca), and neither S_001's per-object loop nor
+   FUN_1000_4b16 looks at it, so object animation keeps running while the
+   tag-0x13 timers are held. JUNGBUGD proves it on the device: script 113
+   calls 109(1) and the rules card's slide still runs
+   (findings/bugdrop_intro_timeline.md section 9). */
 static int test_pause_clock(void) {
     jg_runtime *rt = jg_runtime_create(NULL);
     CHECK(rt != NULL);
@@ -636,6 +642,7 @@ static int test_pause_clock(void) {
     jg_runtime_destroy(rt);
     return 0;
 }
+
 
 static int16_t res_type_cb(void *ctx, uint16_t uid);
 static int16_t all_type15_cb(void *ctx, uint16_t uid);
@@ -789,6 +796,42 @@ static void record_script_calls(void *ctx, uint16_t fn, const int32_t *args,
                                 uint16_t argc) {
     (void)ctx; (void)args; (void)argc;
     if (g_call_n < 8) g_calls[g_call_n++] = fn;
+}
+
+/* The per-object behaviour tick is NOT part of the pause: an object with a
+   behaviour record whose deadline is due advances while 109(1) is in effect.
+   Builtin 109 sets DS:0x5A5E, whose only readers are the two script-timer
+   tables (FUN_1008_df36/FUN_1008_dfca); S_001's loop gates on +0x34/+0x5B/
+   +0x5C instead. */
+static int test_pause_does_not_stop_objects(void) {
+    /* The observation: a kind-21 callback object (the shape JUNGBUGD res113
+       leaves behind for the card page -- 91(109,21,96,0)) fires its script on
+       a tick while 109(1) is in effect. Pausing must not swallow it. */
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.call_script = record_script_calls;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    g_call_n = 0;
+    jg_object *o = jg_runtime_object_create(rt, 0x6d, 0x6d, 15);
+    CHECK(o != NULL);
+    int32_t out = 0;
+    buf_t q; memset(&q, 0, sizeof q);                 /* 91(109, 21, 96, 0) */
+    e_imm(&q, 91); e_imm(&q, 0x6d); e_imm(&q, 21); e_imm(&q, 96); e_imm(&q, 0);
+    e_call(&q, 4); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(o->behavior == 21);
+
+    memset(&q, 0, sizeof q);                          /* 109(1): pause */
+    e_imm(&q, 109); e_imm(&q, 1); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(jg_runtime_paused(rt) == true);
+
+    jg_runtime_behaviour_tick(rt, 1000);
+    CHECK(g_call_n == 1 && g_calls[0] == 96);         /* the callback ran */
+    CHECK(jg_runtime_paused(rt) == true);             /* still paused */
+
+    jg_runtime_destroy(rt);
+    return 0;
 }
 
 static int test_type13_wrapper(void) {
@@ -3836,6 +3879,7 @@ int main(void) {
     if (test_mirror()) return 1;
     if (test_showhide()) return 1;
     if (test_pause_clock()) return 1;
+    if (test_pause_does_not_stop_objects()) return 1;
     if (test_object_attr()) return 1;
     if (test_timers_events()) return 1;
     if (test_sprite_move()) return 1;

@@ -52,7 +52,8 @@ static void usage(const char *argv0) {
         "usage: %s <scene.BIN> [--out FILE] [--ticks N] [--tick-ms MS]\n"
         "       [--assets DIR] [--mouse X,Y] [--click X,Y[:TICK]]... [--follow]\n"
         "       [--w W] [--h H] [--objects]\n"
-        "       [--per-object] [--origin X,Y] [--only N] [--no-viewport]\n",
+        "       [--per-object] [--origin X,Y] [--only N] [--no-viewport]\n"
+        "       [--script N]...   run script N after the main stream + focus\n",
         argv0);
 }
 
@@ -157,6 +158,13 @@ int main(int argc, char **argv) {
        script_calls) and the events it posts. */
     struct { int x, y; long tick; } clicks[8];
     int nclicks = 0;
+    /* --script N: run that script function (container index) after focus,
+       with no arguments. Diagnostic: the shipped scripts address each other
+       through counters and computed handles, so this is the only way to see
+       what one script does on its own (e.g. JUNGBUGD res113, the rules-card
+       reveal behind res63's VK_F1 slot). Repeatable. */
+    long scripts[8];
+    int nscripts = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -209,6 +217,12 @@ int main(int argc, char **argv) {
             }
             clicks[nclicks].tick = tick;
             nclicks++;
+        } else if (!strncmp(a, "--script", 8)) {
+            const char *v = val ? val : (i + 1 < argc ? argv[++i] : NULL);
+            if (!v || nscripts >= (int)(sizeof scripts / sizeof scripts[0]) ||
+                !parse_int(v, &scripts[nscripts]) || scripts[nscripts] < 0 ||
+                scripts[nscripts] > 0xFFFF) { usage(argv[0]); return 2; }
+            nscripts++;
         } else if (!strcmp(a, "--follow")) {
             /* Perform the scripts' scene request during the run (the menu's
                exit names the minigame container), as the player does. */
@@ -270,6 +284,11 @@ int main(int argc, char **argv) {
         return 1;
     }
     jg_scene_focus(s);   /* WM_ACTIVATEAPP: starts the registered idle script */
+
+    for (int k = 0; k < nscripts; k++) {
+        fprintf(stderr, "--script %ld\n", scripts[k]);
+        jg_scene_run_script(s, (uint16_t)scripts[k]);
+    }
 
     if (mouse_set) jg_scene_set_mouse(s, (int16_t)mouse_x, (int16_t)mouse_y);
 

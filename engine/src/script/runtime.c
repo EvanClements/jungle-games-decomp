@@ -978,7 +978,14 @@ size_t jg_runtime_behaviour_inert(const jg_runtime *rt) {
    the applied record chains. Returns how many anchors moved this pass. */
 size_t jg_runtime_behaviour_tick(jg_runtime *rt, uint32_t now_ms) {
     rt->now = now_ms;
-    if (rt->paused) return 0;
+    /* NOT gated on rt->paused: builtin 109's pause (FUN_1008_e04a, 1008:e04a)
+       sets DS:0x5A5E, and the only readers of that flag are the two *script
+       timer* tables (FUN_1008_df36 at 1008:df36 and FUN_1008_dfca at
+       1008:dfca) -- neither S_001's per-object loop nor its per-frame
+       behaviour dispatch looks at it. Pausing therefore suspends tag-0x13
+       timers and nothing else. Bug Drop proves it on the device: script 113
+       calls 109(1) and then the card's slide and its kind-21 callback still
+       run (findings/bugdrop_intro_timeline.md §9). */
     size_t moved = 0;
     for (size_t i = 0; i < rt->object_count; i++) {
         jg_object *o = &rt->objects[i];
@@ -1862,6 +1869,16 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                           uint16_t argc) {
     jg_runtime *rt = ctx;
     int32_t out = 0;
+    /* JG_TRACE_BUILTINS=1: log every engine-builtin call with its arguments
+       (debug aid, like JG_TRACE_SCRIPTS/JG_TRACE_TAGS/JG_TRACE_BEH). Needed
+       when a script's effect is a chain of builtins rather than records --
+       e.g. JUNGBUGD res113's card animation. */
+    if (getenv("JG_TRACE_BUILTINS")) {
+        fprintf(stderr, "builtin fn=%u argc=%u", (unsigned)fn, (unsigned)argc);
+        for (uint16_t k = 0; k < argc && k < 6; k++)
+            fprintf(stderr, " arg%u=%d", (unsigned)k, (int)args[k]);
+        fputc('\n', stderr);
+    }
     if (rt->ops.builtin && rt->ops.builtin(rt->ops.ctx, fn, args, argc, &out))
         return out;
 

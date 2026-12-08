@@ -707,6 +707,17 @@ bool jg_scene_find_script(const jg_scene *s, uint32_t slot5_off,
     return false;
 }
 
+/* Run one script function by container index with no arguments.
+   Diagnostic/replay aid: the shipped scripts address each other through
+   counters, event slots and computed handles, so a tool that wants to inspect
+   what one particular script does (e.g. JUNGBUGD's res113, the rules-card
+   reveal behind the VK_F1 slot) has no other way in. Errors are recorded like
+   any other call, and the call is counted in jg_scene_script_calls. */
+void jg_scene_run_script(jg_scene *s, uint16_t index) {
+    if (!s || !s->runtime) return;
+    scene_call_script(s, index, NULL, 0);
+}
+
 void jg_scene_focus(jg_scene *s) {
     /* Focus gain (JUNGLE.EXE 1008:edbc, from the window proc's case 0x1c =
        WM_ACTIVATEAPP): run the script registered by tag 0x1D and move the
