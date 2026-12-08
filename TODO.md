@@ -778,11 +778,24 @@ plays bytes.
       media uids. Even a faithful classification would **not** fail the card
       (its frame is the literal uid 0x8B3D = res110 and resolves either way),
       so the device's failure is the first frame's *sprite far pointer* not
-      resolving (`FUN_1000_606e`) -- a resource **load** state the port does
-      not model. **Next:** introduce that state on the resource seam (what a
-      scene's load scripts have made available) rather than a pure resolve
-      test, and measure the corpus; the object table reader
-      (`tools/oracle_objects.py`) is the oracle for both sides.
+      resolving (`FUN_1000_606e`).
+      **Settled 2026-12-08 (`findings/create_gate.md`): there is no
+      availability state to model.** `1000:606e` is "the object's own 20-entry
+      frame cache, else the app's load hook", and the hook is
+      `FUN_1008_69e4` (`ctx+0x14`, installed once by `S_059` from the sprite
+      init `FUN_1000_028c`), a refcounted loader whose only failure is
+      `RESLOADRESOURCE` returning 0 -- index out of range, `MMIOSEEK`,
+      `WINMALLOC`, or a decoder failure. Sprites are loaded on demand and
+      synchronously; nothing consults a per-scene "loaded" set, and a
+      scene-init phase rule is ruled out too (the same load chain creates the
+      port's 20 pre-roll objects). So the gate cannot be derived from the
+      content and a faithful port of it is a no-op. What is still needed is
+      the *cause* (failed create vs created-then-destroyed), which the
+      oracle's API cannot breakpoint: mark the teardown `FUN_1008_56c2` (only
+      reached from `5e9a`'s failure path) with a byte via the Lua sandbox,
+      cold-boot, click the sign, read the byte after the pre-roll. Meanwhile
+      the port's pre-roll is **20** objects (not 21) against the device's
+      counter 22, and the card is object 0.
 - [ ] [L7] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
       `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
       byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which

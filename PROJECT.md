@@ -2288,6 +2288,23 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       `108(0,1)` hide-all / `101(109)` create / four `91(109,…)` behaviour
       records were read out.
 
+      **The creation gate has no "availability" to model (2026-12-08,
+      `findings/create_gate.md`).** `1000:606e` -- the lazy expander
+      `1000:1278` calls for the first frame's sprite -- is a per-object
+      20-entry LRU frame cache (`obj+0x2C`/`obj+0x42`, 6-byte `{ofs, seg, uid}`)
+      backed by the app's load hook: a far pointer at `ctx+0x14`, installed
+      once by `S_059` (`1000:60cc`) from the sprite init `FUN_1000_028c`, and
+      that hook is `FUN_1008_69e4` -- a refcounted load/release around
+      `RESLOADRESOURCE` (JUNGR01 `1000:10e6`). Its only failure modes are I/O
+      and heap (index out of range, `MMIOSEEK`, `WINMALLOC`, decoder, the
+      type-1 expander), so "the sprite is not loaded yet" is not a state the
+      engine consults: sprites load on demand, synchronously. The port
+      therefore cannot derive a gate from the content, and a faithful port of
+      this seam is a no-op; what is left is the *cause* of the card's
+      load-time absence (failed create vs created-then-destroyed), which needs
+      a marker patch in the guest, not a breakpoint -- the oracle's API has
+      none.
+
 ### Phase 4 — Game correctness
 
 - [x] Boot to main menu with original converted assets — 2026-12-07: media
