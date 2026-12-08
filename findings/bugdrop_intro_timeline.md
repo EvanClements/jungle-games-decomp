@@ -131,31 +131,50 @@ that this call does not reproduce (or 113 is called at reveal time and the
 device's pre-roll state comes from a *different* path that leaves the objects
 hidden).
 
-## 5. The intro director is object 20 / behaviour res1174
+## 5. The intro director is object 20 / behaviour res1174 (and it runs)
 
-`res1174` (6310 bytes) is bound to object 20 (handle 0x494 = res1172, bank
-res494) by a tag-0x05 record inside its own first bytes, and it walks the intro:
-kind-0x14 wrappers at the top run a 24-byte tag-0x10 record, an audio record
-(uid 0x933e), a kind-0x0d, and a tag-0x05 that creates object 0x8ee6 with
-behaviour 0x8ee8. Everything after that is a long run of kind-1 (10-byte
-"wait") and kind-2 (14-byte) records.
+**Correction (same day, after re-reading the record layout).** An earlier
+revision of this note claimed kind-2's words here name *object* uids. They do
+not: kind 2's 14 bytes are `{2, part uid x4, interval uid, evaluated,
+n}`, and a part uid is `0x8ACF + frame index` of the *object's own bank*, just
+like JUNGMAIN's waterfall. `0x8B3C` is therefore frame `0x6D` = 109 of bank
+`res1172`, whose frame uid list starts at `0x8F64`, i.e. sprite
+`0x8F64 + 109 = 0x8FD1` (index 1282) — not the card object. The word at
+`+0x0A`, which looks like a "target", is the **interval uid**: `0x8B22`
+resolves to 83, and 83 ms per record is exactly the waterfall's cadence.
 
-**The kind-2 records in this resource name object uids, not bank frames.** The
-port's kind-2 handler reads each of the up-to-four uids as a *frame index of the
-object's own type-15 bank* (`ops.frame_sprite(o->res1, frame)`); here they are
-`0x8b3c` (the card), `0x8b3d` (the paper sprite), `0x8b44`..`0x8b48`, `0x8b36`
-.., i.e. an ordered *draw/visibility list* for the card assembly, with the
-record's `target` word pointing at the next behaviour resource
-(`0x8b22` = res83, `0x8c70` = res417, ...). Resolving them as frames of res494
-fails, so the engine advances immediately and races through the table — the
-intro's whole sequence collapses into tick 0, which is exactly the "nothing
-animates" symptom in the first note.
+The director is still object 20, and it is an **atlas animation**:
 
-Open: whether kind 2 has two meanings (bank frames vs object lists) or the
-engine's model is wrong for both. The distinguishing evidence is JUNGMAIN
-res72 (the waterfall), where the uids *are* bank frames of the object — so the
-handler has to tell them apart (a uid whose target resource is type 15 with its
-own bank vs a type-1 sprite uid).
+- object handle 0x494 = res1172, a type-15 bank with **255 frames**
+  (kind `0x8ACF`, frame uids `0x8F64..`) — one big bitmap sheet for the whole
+  intro;
+- behaviour `res1174` (6310 bytes): kind-0x14 wrappers at the top run a
+  24-byte tag-0x10 record, an audio record (uid 0x933E), a kind-0x0D, and a
+  tag-0x05 that creates object `0x8EE6` with behaviour `0x8EE8`; the rest is a
+  long run of kind-1 waits and kind-2 part lists at 83 ms each;
+- object 19 (handle 0x8BB, also bank res1172) gets behaviour `res1173`, a
+  single kind-1 record `{1, 0x8AEB, 0x8AEB, 0, 0x8ACF}` whose count word is 0,
+  so it finishes immediately — the initial pose.
+
+**It animates now.** Before the tag-0x4E fix the first note measured
+byte-identical frames at ticks 0..600; with the fix the object walks the table:
+
+| tick | frame | parts |
+|---|---|---|
+| 0 | 28 | (none yet) |
+| 200 | 28 | 886, 758 |
+| 700 | 32 | 893, 884, 787, 667 |
+| 1500 | 87 | 805, 793, 798 |
+
+and the rendered frame changes at every sample (1,983 differing bytes at tick
+100, 16,642 at tick 700). This is the two heads walking out of the gap: their
+box sits at (285,214)-(355,267), i.e. exactly the middle of the device's
+curtain gap. So the intro's own animation was never the missing piece — the
+4E dispatch that creates the objects it needs was.
+
+What is still wrong in the pre-roll is only the **card**: the port draws object
+0 at y 0 over the heads from tick 0. The device has it rolled up (y = -437,
+hidden) and reveals it at ~11 s.
 
 ## 6. The rest state reproduces: 96.4 %
 
@@ -179,21 +198,25 @@ still does not create (see the render at
 | (361,2)-(455,69) 2.3 k | **Pumbaa's head**, same |
 | (224,317)-(269,339) 824 | the third toolbar button is drawn with the wrong glyph (object 22, index 120) |
 
-So the card's paper, banner, text, buttons, rods and position are all correct;
-the two heads are separate objects created by a path that is still missing
-(not script 116 -- calling it too changes nothing), and one button's frame
-index is off. Neither is the card-object model.
+So the card's paper, banner, text, buttons, rods and position are all correct.
+The two heads are the atlas animation (object 20 walking to its final frames)
+and one button's frame index is off. Neither is the card-object model.
 
 ## 7. Next steps
 
-1. Teach kind 2 (or a new behaviour kind) to draw an *object list*, so object
-   20's table can drive the intro; check it against the t00/t04 captures.
-2. Find the hide step for the text/buttons, or the real reveal trigger for
-   script 113 (`res2756`/`res2763` are the pause path; the attract path should
-   reach `571(0)` on its own).
-3. Then the reveal: object 0 from y = -437 to -43 over ~0.4 s, then the text
-   and buttons.
-4. Find the creator of the two heads over the card's top edge.
-5. Re-run the tick sweep against the five timeline frames instead of the
-   single final-card capture; the pre-roll frames are now the more valuable
-   gate because they are 11 of the intro's 12 seconds.
+1. The card's roll/reveal, which is now the whole remaining difference:
+   object 0 starts at y = -437 hidden and must slide to y = -43 at ~11 s.
+   Script 113 does the first half (measured above); the second half is not
+   wired yet.
+2. The text/buttons must stay hidden until the reveal. Script 113 creates them
+   *visible*, and the device shows nothing for 11 s, so either they are
+   created hidden (a flag the port does not set) or the reveal script shows
+   them. Two candidates: the `108(6,1)` hide inside 113's chain (handle 6 is
+   not the card, so what it hides is unidentified), and the `102` calls that
+   destroy/re-create the button objects.
+3. Find the real trigger for script 113 (`res2756`/`res2763` are the pause
+   path; the attract path should reach `571(0)` on its own) so the port does
+   not have to special-case it.
+4. Re-run the tick sweep against the five timeline frames instead of the
+   single final-card capture; the pre-roll frames are the more valuable gate
+   because they are 11 of the intro's 12 seconds.

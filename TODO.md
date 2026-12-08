@@ -1118,14 +1118,14 @@ must not be built on.
       and creates the text object `0x95A8` (bank 2777) plus the four button
       objects (`0x8b44`..`0x8b48` = indices 117/119/120/121), through script
       95 reading `v068b = 2777`. Measured: the pre-roll frames go 64.9 % ->
-      **92.3 %** (t+1 s), 91.3 % (t+4 s). The device's own trigger is
-      `res571(0)` (post-event 0x8B40), reachable from `res2756`/`res2763`.
-      The intro director is object 20 / behaviour `res1174`, whose kind-2
-      records name **object uids**, not bank frames -- that is why nothing
-      animates: the engine's kind-2 handler resolves them as frames of res494
-      and fails, so the table races through in one tick. Next: give kind 2 (or
-      a new kind) an object-list mode, find the text hide step, and gate the
-      reveal (object 0 y -437 -> -43).
+      **92.3 %** (t+1 s), 91.3 % (t+4 s); forcing the rest state as well
+      reproduces the fully-unrolled card at **96.4 %** (73.1 % shipped).
+      The intro director is object 20 (bank `res1172`, 255 frames) with
+      behaviour `res1174`: kind-2 part lists at 83 ms per record, i.e. an
+      atlas animation -- and it **runs now** (the tag-0x4E fix created the
+      objects it needs; frames were byte-identical before). So the remaining
+      gap is only the card's roll/reveal: object 0 y = -437 hidden -> -43 at
+      ~11 s, with the text/buttons hidden until then.
 
 - [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
       step one uid word (`+idx` global, `-idx` local, `+idx` for a handle
