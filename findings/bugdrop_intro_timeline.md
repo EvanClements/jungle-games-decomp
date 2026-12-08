@@ -457,6 +457,20 @@ the type-15 uid and the `+0x0C` sentinel).
   the scene was running -- and the field columns as exploratory. Decoding the
   record layout is the open sub-question.
 
+  Calibration attempt 2026-12-08 at the menu (52 slots): the *rect* is found
+  in a record at **entry+0x2E** (and a copy at +0x36), and eight of those
+  match the engine's `--objects` boxes **exactly in world coordinates** --
+  e.g. device `(-201,22,-183,114)` = engine box `(118,261,136,353)`, i.e. the
+  `(+319,+239)` viewport shift is confirmed *from the live guest*, not only
+  from captures. That puts the sprite object at `entry+0x2A` (rect at
+  obj+4..+0x0A, the two prev-rect pairs at obj+0x0C..+0x12, both as
+  documented). But only **15 of the 52 slots are non-zero at the menu** while
+  the engine draws 51 objects, and the group field does not come out sorted,
+  so either `ctx+0x87C`/the array mean something other than "live objects"
+  (an allocation high-water mark, with compacting elsewhere) or the base is
+  still off. The +6/-6 reveal/exit transitions are still meaningful as
+  *changes* in that counter, but "22 objects" should be read as "counter 22".
+
 ### 11.1 Why the load-time create fails: the chain, and what is missing
 
 The create path is `FUN_1008_5e9a` (JUNGLE, the tag-0x02 handler) →
