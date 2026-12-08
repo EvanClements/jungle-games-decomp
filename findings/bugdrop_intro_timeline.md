@@ -499,3 +499,31 @@ is to attach the per-frame-resolvability check from `5fdc`/`606e` to creation
 and measure the corpus: if the port's sprites are always resolvable the gate
 is a no-op there, which would prove the difference is load *timing* rather
 than a condition the port can currently express.
+
+### 11.2 Negative result: the renderer's frame seam is not `5fdc`'s condition
+
+A probe gated `object_create_from_word` on `frame_sprite(handle, 0)` (the
+renderer's own frame resolution, behind `JG_CREATE_GATE`). It is **too
+strict** and was reverted: with the gate on, the corpus object counts drop
+far below the device's --
+
+| scene | gate off | gate on | device |
+|---|---|---|---|
+| JUNGBUGD pre-roll | 22 | 8 | 22 |
+| JUNGPRTY | 26 | 1 | (unmeasured) |
+| JUNGPINB | 73 | 64 | (unmeasured) |
+
+The reason is a mismatch in what counts as a frame pointer. `FUN_1008_5fdc`
+resolves each frame word **through the script variables** and then accepts
+types **1, 0x10 (16) and 10** as sprite frames (8 counts, 7/4 cache, anything
+else via `FUN_1008_669c`); the port's `frame_sprite_resolve` only accepts a
+*media* (type-1) uid or a type-10 override. Most of the rejected objects have
+legitimately different frame words (variable-held handles, type-16 frames).
+
+So a faithful gate needs `5fdc`'s classification, and even then it will not
+fail the card: res109's single frame is the literal uid `0x8B3D` (res110, a
+type-1 sprite) and it resolves in both worlds. The device's failure must
+therefore be about the *sprite data* being unavailable at that moment --
+`FUN_1000_1278`'s `FUN_1000_606e` resolving the first frame's **far pointer**
+-- i.e. a resource-*load* state, not a classification the port can express
+today. That is the real remaining work for this item.

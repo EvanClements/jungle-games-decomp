@@ -771,12 +771,18 @@ plays bytes.
       (`FUN_1000_606e`); res109's payload is one frame (res110) with initial
       sprite uid 0xFC17 -> handle 0x7148, which the live list shows at the
       card page (`+0x02 = 29000`).
-      **Next:** the port has no "sprite not loaded yet" state, so this needs
-      either a frame-availability condition on the resource seam (what `606e`
-      tests, attachable to `object_create_from_word`) or a scene-init phase
-      model -- then measure the corpus. If every port sprite resolves at
-      create time the gate is a no-op, which would prove the gap is load
-      *timing*, not a condition the port can express today.
+      **Probed and reverted (§11.2):** gating creation on the renderer's
+      `frame_sprite(handle, 0)` drops far too many objects (JUNGBUGD 22 -> 8,
+      JUNGPRTY 26 -> 1) because `5fdc` accepts frame types 1/0x10/10 after
+      resolving through the variable store, while the renderer only accepts
+      media uids. Even a faithful classification would **not** fail the card
+      (its frame is the literal uid 0x8B3D = res110 and resolves either way),
+      so the device's failure is the first frame's *sprite far pointer* not
+      resolving (`FUN_1000_606e`) -- a resource **load** state the port does
+      not model. **Next:** introduce that state on the resource seam (what a
+      scene's load scripts have made available) rather than a pure resolve
+      test, and measure the corpus; the object table reader
+      (`tools/oracle_objects.py`) is the oracle for both sides.
 - [ ] [L7] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
       `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
       byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which
