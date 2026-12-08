@@ -355,9 +355,17 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
 #define BEH_CHAIN_LIMIT 4096u   /* pathological loop guard */
 
 static uint16_t beh_record_size(const jg_object *o, uint16_t off) {
+    /* FUN_1000_4554 fills this table at DS:0x0BCE with
+       {1:10, 2:14, 3:2, 4:2, 5:30, 6:8, 7:10, 8:2, 9:22, 10:8, 11:6, 12:8,
+        13:4, 14:4, 15:8, 16:6, 17:4, 18:4, 19:2, 20:4, 21:14, 22:12}
+       (kind 20's word is only a fallback: its size is the u16 at +2). The port
+       used to leave 3/4/18/19/20/21 at 0, which is only harmless while no
+       shipped block contains them -- builtin 91 appends a kind-21 record, so
+       its 14-byte framing is load-bearing now (findings/behaviour_records.md
+       section 1). */
     static const uint8_t sizes[23] = {
-        0, 10, 14, 0, 0, 30, 8, 10, 2, 22, 8, 6, 8,
-        4, 4, 8, 6, 4, 0, 0, 0, 0, 12
+        0, 10, 14, 2, 2, 30, 8, 10, 2, 22, 8, 6, 8,
+        4, 4, 8, 6, 4, 4, 2, 4, 14, 12
     };
     if (off + 2 > o->beh_size) return 0;
     uint16_t kind = rd16(o->beh_data, off);
@@ -519,6 +527,64 @@ static uint16_t beh_frame_window(jg_runtime *rt, jg_object *o,
     return (uint16_t)(first - last + 1);
 }
 
+/* FUN_1000_44e8(record): kind 5/9's step count from the distance and a speed.
+   `record+0x14` is the speed word (0 counts as 1) and is overwritten with
+   ceil(max(|dx|, |dy|) / speed). Script 113's card passes speed 32 and has to
+   travel 394 rows, i.e. 13 steps, which is the slide the device shows. */
+static void beh_steps_from_speed(jg_object *o, uint16_t off) {
+    int32_t dx = (int32_t)beh_geti16(o, off + 0x0A) - beh_geti16(o, off + 0x0E);
+    int32_t dy = (int32_t)beh_geti16(o, off + 0x0C) - beh_geti16(o, off + 0x10);
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    int32_t dist = dx > dy ? dx : dy;
+    int32_t speed = beh_get16(o, off + 0x14);
+    if (speed == 0) speed = 1;
+    beh_put16(o, off + 0x14,
+              (uint16_t)(dist / speed + (dist % speed != 0 ? 1 : 0)));
+}
+
+/* The uid encoding every 21-case constructor applies to a value: `word -
+   0x7531`, which is the same wrap as `+0x8ACF` (the two bases are equal modulo
+   65536). FUN_1000_45b2's remap-table lookup resolves it back. */
+static uint16_t beh_enc(int32_t v) { return (uint16_t)((uint32_t)v - 0x7531u); }
+
+/* FUN_1000_5324: builtin 90's constructors rewind the block before appending
+   (end = base, current = base), so FUN_1000_5d06 then writes at the base and
+   the object's behaviour array ends up holding just the new record. Builtin
+   91 (S_069) appends without the rewind. The port drops the contents and
+   leaves the block un-entered; the caller either makes the record current
+   (beh_start_at_record_and_tick) or enters it (beh_enter_chain). */
+static void beh_rewind(jg_object *o) {
+    o->beh_size = 0;
+    o->beh_cursor = 0;
+    o->beh_kind = 0;
+    o->beh_loop_break = false;          /* +0x5A, cleared by 5324 */
+    /* +0x54 is also cleared; the port has no field for it (43be sets it as a
+       "re-enter on the way out" latch, which the walker does not model). */
+}
+
+/* FUN_1000_52c6 -> FUN_1000_5d06: append one record to the object's behaviour
+   block, preserving the walk position. An object can therefore hold several
+   records at once (the walker runs them in order); only tag 0x05's S_039
+   *replaces* the block. */
+static bool beh_append(jg_object *o, const uint8_t *rec, uint16_t len) {
+    if (len < 2 || len > JG_BEHAVIOUR_MAX) return false;
+    uint32_t size = (uint32_t)o->beh_size + len;
+    if (size > JG_BEHAVIOUR_MAX) return false;
+    uint8_t *p = realloc(o->beh_data, size);
+    if (!p) return false;
+    memcpy(p + o->beh_size, rec, len);
+    o->beh_data = p;
+    o->beh_size = (uint16_t)size;
+    o->beh_owned = true;
+    if (getenv("JG_TRACE_BEH"))
+        fprintf(stderr, "beh append obj=%#06x kind=%u off=%u size=%u "
+                "cursor=%u\n", (unsigned)o->handle,
+                (unsigned)rd16(rec, 0), (unsigned)(size - len), (unsigned)size,
+                (unsigned)o->beh_cursor);
+    return true;
+}
+
 /* FUN_1000_45b2: advance one record and apply it. Returns non-zero when the
    caller should apply the following record immediately (the recursion in the
    original). */
@@ -595,7 +661,12 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
         beh_put16(o, off + 0x10, (uint16_t)ty);
         beh_put16(o, off + 0x12, 0);                        /* t */
         beh_put16(o, off + 0x14, beh_resolve(rt, o, off + 2)); /* steps */
-        o->beh_animated = true;
+        /* 45b2's case 9 ends with `if (rec+4) 44e8(rec)`: the record stores a
+           SPEED when this byte is set, and 44e8 turns it into a step count
+           from the distance. It does not touch obj+0x55 (the original's case
+           body only sets it via 6364), so the port must not set
+           beh_animated here. */
+        if (beh_get8(o, off + 4) != 0) beh_steps_from_speed(o, off);
         return 0;
     }
     case 11:                                 /* disarm the one-shot delay */
@@ -637,14 +708,21 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
         return 1;
     }
     case 16: {                               /* S_041 interval (+ S_036) */
+        /* 45b2 case 0x10: S_041(resolve(+2)) arms TIMER B (+0x1C interval,
+           +0x14 deadline) and rebases due_a; only when +4 is non-zero does it
+           also call S_036(resolve(+4)), which arms TIMER A (+0x20/+0x18). The
+           port had the two swapped, which made a kind-16 record gate a
+           following kind 9 on the wrong clock (kind 9's body 3f34 reads
+           due_b/interval_b). */
         uint16_t ms = beh_resolve(rt, o, off + 2);
-        o->interval_a = ms;
-        o->due_a = rt->now + ms;
-        /* The original tests the record word (R+4), not the resolved value. */
+        o->interval_b = ms;
+        o->due_b = rt->now + ms;
+        o->due_a = rt->now + o->interval_a;      /* S_041's other write */
         if (beh_get16(o, off + 4) != 0) {
             uint16_t ms2 = beh_resolve(rt, o, off + 4);
-            o->interval_b = ms2;
-            o->due_b = rt->now + ms2;
+            o->interval_a = ms2;
+            o->due_a = rt->now + ms2;
+            o->due_b = rt->now + o->interval_b;  /* S_036's other write */
         }
         return 1;
     }
@@ -654,6 +732,11 @@ static int beh_enter(jg_runtime *rt, jg_object *o) {
            host-sprite bind). Staying is the enter pass's "nothing to do
            yet"; counting it inert would blame the enter pass for a body the
            tick does have. */
+        return 0;
+    case 19: case 21:
+        /* Same shape for the host callbacks: 45b2's switch stops at 0x10, so
+           the record is not applied at enter time and stays current; the tick
+           (43be -> c59e) owns it. */
         return 0;
     default:
         rt->behaviour_inert++;               /* kind > 16 / unknown */
@@ -775,12 +858,14 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
     case 4:                                  /* draw + destroy: inert */
         rt->behaviour_inert++;
         return 1;
-    case 5: {                                /* timed curve step */
+    case 5: {                                /* timed curve step (FUN_1000_1868) */
+        /* Timer B, like kind 9: 1868 re-arms due_b by interval_b and steps
+           the frame counter when it comes due. */
         uint16_t steps = beh_get16(o, off + 0x1C);
         if (steps == 0) return 1;
-        if (!due) return 0;
-        if (o->interval_a) o->due_a = rt->now + o->interval_a;
-        else               o->due_a = 0;
+        if ((int32_t)(rt->now - o->due_b) < 0) return 0;
+        if (o->interval_b) o->due_b = rt->now + o->interval_b;
+        else               o->due_b = 0;
         uint16_t t = beh_get16(o, off + 0x1A);
         if (t < steps) t++;
         beh_put16(o, off + 0x1A, t);
@@ -801,12 +886,23 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         o->visible = false;
         o->visual_dirty = true;
         return 1;
-    case 9: {                                /* timed linear step */
+    case 9: {                                /* timed linear step (FUN_1000_3f34) */
+        /* 3f34 is **timer B** driven: it compares now against the deadline at
+           obj+0x14/+0x16 (due_b) and rebases by interval_b at +0x1C. Timer A
+           (+0x18/+0x20) is only a secondary repaint gated by obj+0x55 and
+           never advances the step. The port used timer A, which is what
+           S_036/kind 14 arms -- so a kind-14 record used to gate a following
+           kind 9. That is backwards: script 113's card pairs kind 16 (S_041,
+           timer B, 41 ms) with kind 9, and on the device the 13 steps take
+           ~0.53 s. */
         uint16_t steps = beh_get16(o, off + 0x14);
         if (steps == 0) return 1;
-        if (!due) return 0;
-        if (o->interval_a) o->due_a = rt->now + o->interval_a;
-        else               o->due_a = 0;
+        if ((int32_t)(rt->now - o->due_b) < 0) return 0;
+        /* The engine re-arms one step per call (no catch-up), and a zero
+           interval means every frame -- the same convention as the other
+           timed kinds. */
+        if (o->interval_b) o->due_b = rt->now + o->interval_b;
+        else               o->due_b = 0;
         uint16_t t = beh_get16(o, off + 0x12);
         if (t < steps) t++;
         beh_put16(o, off + 0x12, t);
@@ -902,21 +998,58 @@ static int beh_tick(jg_runtime *rt, jg_object *o) {
         rt->behaviour_inert++;
         return 0;
     }
-    case 19: case 21:                        /* host script callback */
+    case 19:                                 /* host script callback */
         /* FUN_1000_43be stages the record at ctx+0xA84 and calls the ctx+0x0C
-           callback with obj+0x3C; the kind table's bodies then set the return
-           to 0, so these stay on the record and fire every frame (that is why
-           kind 21 works that way). Stored kind-19 records: none in any shipped
-           container (census 2026-12-07: 18/19/21 = 0, 20 = 2339, 22 = 1), so
-           the inert path is only reachable from content that does not exist;
-           kind 21's real records are appended at runtime by builtin 90/91 and
-           run by the per-frame behaviour==21 path above. */
+           callback with obj+0x3C. No shipped container holds a kind-19 record
+           (census 2026-12-07: 18/19/21 = 0, 20 = 2339, 22 = 1), and the
+           JUNGLE-side body for the staged 0x13 word is unidentified, so the
+           port counts the record inert and advances rather than stalling on
+           it. Kind 21 is ported (case 21 below). */
         rt->behaviour_inert++;
         return 1;                            /* skip rather than stall */
+    case 21: {                               /* host script callback (43be/c4a6) */
+        /* FUN_1000_4b16 cases 0x13/0x15 -> FUN_1000_43be(table[0x15] = 14,
+           obj) when the ctx+0xA7F latch is clear: the record is staged and
+           the host (JUNGLE 1008:c4a6) builds {uid = rec+2, count = rec+4,
+           args = rec+6..} and runs that script through the tag-0x01 path,
+           which resolves every argument word first. So param 0 is the script
+           uid and param 1 the value the callee reads in slot 0. Returning 0
+           keeps the walker on the record: it fires once per frame. */
+        uint16_t fn_uid = beh_get16(o, off + 2);
+        uint16_t count = beh_get16(o, off + 4);
+        if (count > 4) count = 4;            /* 14-byte record: 4 params max */
+        int32_t cargs[4];
+        for (uint16_t k = 0; k < count; k++)
+            cargs[k] = jg_runtime_var_get(
+                rt, beh_get16(o, off + 6 + (uint16_t)(k * 2)));
+        int32_t script = jg_runtime_var_get(rt, fn_uid);
+        if (getenv("JG_TRACE_BEH"))
+            fprintf(stderr, "beh kind21 obj=%#06x script=%d count=%u busy=%d\n",
+                    (unsigned)o->handle, (int)script, (unsigned)count,
+                    (int)rt->kind21_busy);
+        if (!rt->kind21_busy && script != 0 && rt->ops.call_script) {
+            rt->kind21_busy = true;
+            if (count) jg_runtime_var_set(rt, LOCAL_BASE, cargs[0]);
+            rt->ops.call_script(rt->ops.ctx, (uint16_t)script, cargs, count);
+            rt->kind21_busy = false;
+        }
+        return 0;
+    }
     default:
         rt->behaviour_inert++;
         return 1;                            /* kind > 22: advance */
     }
+}
+
+/* FUN_1000_5c90(record, obj): make the just-built record current and tick it
+   once; a finished record unbinds the block (S_010). Builtin 90's relative
+   constructors call this because they fill the record's runtime fields (start,
+   target, t, steps) themselves instead of relying on the enter body. */
+static void beh_start_at_record_and_tick(jg_runtime *rt, jg_object *o,
+                                         uint16_t off) {
+    if (!o->beh_data) return;
+    o->beh_cursor = (uint16_t)(off + 1);
+    if (beh_tick(rt, o)) beh_unbind(o);
 }
 
 /* Apply records until one stops chaining. Kinds 7 and 12 end in the
@@ -989,34 +1122,13 @@ size_t jg_runtime_behaviour_tick(jg_runtime *rt, uint32_t now_ms) {
     size_t moved = 0;
     for (size_t i = 0; i < rt->object_count; i++) {
         jg_object *o = &rt->objects[i];
-        if ((!o->beh_data && o->behavior != 21) || !o->alive || o->hidden)
-            continue;
+        /* S_001 (JUNGS01 1000:0024) walks every object and skips it when
+           obj+0x34 (the current record) is 0, obj+0x5B is clear, or obj+0x5C
+           (hidden) is set. A block whose walk has not started therefore does
+           nothing until a constructor enters it, and a hidden object does not
+           animate. */
+        if (!o->beh_data || !o->beh_cursor || !o->alive || o->hidden) continue;
         int16_t ox = o->x, oy = o->y;
-        if (o->behavior == 21) {
-            /* Kind 21: FUN_1000_4b16 cases 0x13/0x15 -> FUN_1000_43be stage
-               the behaviour record at ctx+0xA84 and invoke the host callback,
-               which runs the script named by param 0 with param 1 in frame
-               slot 0. The ctx+0xA7F latch makes nested kind-21 callbacks
-               no-ops. */
-            if (!rt->kind21_busy && o->bparam_count >= 2 && o->bparam[0] &&
-                rt->ops.call_script) {
-                int32_t args[1] = { (int32_t)(int16_t)o->bparam[1] };
-                rt->kind21_busy = true;
-                jg_runtime_var_set(rt, LOCAL_BASE, args[0]);
-                rt->ops.call_script(rt->ops.ctx, (uint16_t)o->bparam[0], args, 1);
-                rt->kind21_busy = false;
-            }
-            /* Builtin 90/91 *appends* its record to the object's behaviour
-               array (FUN_1000_52c6/FUN_1000_5d06 append; only tag 0x05's
-               S_039 replaces), so an object can hold pose records and the
-               kind-21 record at once. The walker applies the pose records and
-               then sits on the kind-21 record, firing it once per frame --
-               which is why the 0x14-span/pose records still tick alongside
-               the callback. A tag-0x18 re-bind installs pose records
-               (res557 -> res588), so the engine must tick whatever
-               behaviour data the object holds even when behavior == 21. */
-            if (!o->beh_data) continue;
-        }
         if (beh_tick(rt, o)) beh_enter_chain(rt, o, 0);
         if (o->x != ox || o->y != oy) moved++;
     }
@@ -1491,6 +1603,12 @@ static void input_timer_group(jg_runtime *rt, uint8_t action) {
 
 void jg_runtime_input_bind(jg_runtime *rt, uint8_t handler, uint8_t action) {
     if (!rt) return;
+    /* The engine's chord table holds the two shipped player slots (builtin
+       107 rejects anything else). A script whose device base is still 0
+       (137 before any device open -- every shipped site) dispatches with
+       action = base - 1 = 0xFF, which the original reads out of its DS table
+       and the port must not index here. */
+    if (action >= JG_CHORD_SLOTS) return;
     for (unsigned vk = 0; vk < JG_INPUT_ACTIONS; vk++)
         if (rt->keyact[vk].action == action) {
             rt->keyact[vk].latch = 0;
@@ -2063,12 +2181,178 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         jg_runtime_set_paused(rt, argc >= 1 && args[0] != 0);
         return 0;
     case 90:
-    case 91: {                       /* S_067/S_069: create a type-15 behavior
-                                         object from a variadic param block. */
+    case 91: {                       /* S_067/S_069: build a behaviour record.
+                                        The DLL's constructors (FUN_1000_57d6's
+                                        21-case table) each append one record
+                                        to the object's behaviour array via
+                                        FUN_1000_52c6 -> FUN_1000_5d06.
+                                        Builtin 90 (S_067, flag=1) first calls
+                                        FUN_1000_5324 to rewind the array, so
+                                        it REPLACES the block; builtin 91
+                                        (S_069, flag=0) appends. Kinds 1, 9,
+                                        16 and 21 are ported as records here;
+                                        the remaining constructors still feed
+                                        the port's decoded field model.
+                                        findings/bugdrop_intro_timeline.md
+                                        section 10 has the traced sequence. */
         if (argc < 2) return 0;
         jg_object *o = object_find_or_create_behavior(rt, (uint16_t)args[0]);
         if (!o) return 0;
         uint16_t type = (uint16_t)args[1];
+        /* The constructors encode every absolute argument with the same wrap
+           (builtin 91's `word - 0x7531`, builtin 90's `word + 0x8ACF`; the
+           two are the same modulo 65536). The record interpreter resolves it
+           back with FUN_1000_45b2's remap-table lookup. */
+        uint8_t rec[30];      /* the largest record any constructor builds */
+        uint16_t len = 0;
+
+        if (type == 1) {                 /* FUN_1000_5344, 10-byte record */
+            len = 10;
+            memset(rec, 0, len);
+            rec[0] = 1;
+            if (fn == 90) {
+                /* Relative: raw frame numbers, no remap. 5344 runs 6364 with
+                   the record's own words, then FUN_1000_5c90 ticks it once. */
+                beh_rewind(o);
+                uint16_t first = (uint16_t)(argc > 2 ? args[2] : 0);
+                uint16_t last  = (uint16_t)(argc > 3 ? args[3] : 0);
+                uint16_t iv    = (uint16_t)(argc > 4 ? args[4] : 0);
+                rec[2] = (uint8_t)first;  rec[3] = (uint8_t)(first >> 8);
+                rec[4] = (uint8_t)last;   rec[5] = (uint8_t)(last >> 8);
+                rec[8] = (uint8_t)iv;     rec[9] = (uint8_t)(iv >> 8);
+                if (!beh_append(o, rec, len)) return 0;
+                uint16_t count = beh_frame_window(rt, o, first, last, first);
+                beh_put16(o, 6, count);
+                beh_start_at_record_and_tick(rt, o, 0);
+            } else {
+                /* Absolute: the words are uid references; the enter body
+                   (45b2 case 1) resolves them and computes the count. */
+                uint16_t w2 = beh_enc(argc > 2 ? args[2] : 0);
+                uint16_t w4 = beh_enc(argc > 3 ? args[3] : 0);
+                uint16_t w8 = beh_enc(argc > 4 ? args[4] : 0);
+                rec[2] = (uint8_t)w2; rec[3] = (uint8_t)(w2 >> 8);
+                rec[4] = (uint8_t)w4; rec[5] = (uint8_t)(w4 >> 8);
+                rec[8] = (uint8_t)w8; rec[9] = (uint8_t)(w8 >> 8);
+                if (!beh_append(o, rec, len)) return 0;
+                if (!o->beh_cursor) beh_enter_chain(rt, o, 0);
+            }
+            o->beh_owned = true;
+            return 0;
+        }
+
+        if (type == 9) {                 /* FUN_1000_56c8, 22-byte record */
+            len = 22;
+            memset(rec, 0, len);
+            rec[0] = 9;
+            int32_t p0 = argc > 2 ? args[2] : 0;   /* target x   */
+            int32_t p1 = argc > 3 ? args[3] : 0;   /* target y   */
+            int32_t p2 = argc > 4 ? args[4] : 0;   /* speed/steps */
+            if (fn == 91) {
+                /* Absolute: {9, steps, arms44e8, rel, tx, ty}. arg 6 is the
+                   relative flag (record +5); arg 5 arms FUN_1000_44e8, which
+                   turns the speed in +0x14 into a step count from the
+                   distance (script 113 passes 32 for a 394-row slide). */
+                uint16_t v2 = beh_enc(p2), v6 = beh_enc(p0), v8 = beh_enc(p1);
+                rec[2] = (uint8_t)v2; rec[3] = (uint8_t)(v2 >> 8);
+                /* `1 - (param == 0)`, i.e. the flag itself. +4 arms 44e8
+                   (the speed -> step count); +5 means the target is
+                   relative to the object's position. */
+                rec[4] = (uint8_t)((argc > 5 && args[5] != 0) ? 1 : 0);
+                rec[5] = (uint8_t)((argc > 6 && args[6] != 0) ? 1 : 0);
+                rec[6] = (uint8_t)v6; rec[7] = (uint8_t)(v6 >> 8);
+                rec[8] = (uint8_t)v8; rec[9] = (uint8_t)(v8 >> 8);
+                if (!beh_append(o, rec, len)) return 0;
+                if (!o->beh_cursor) beh_enter_chain(rt, o, 0);
+            } else {
+                /* Relative: the constructor fills the runtime fields itself
+                   (+0x0A/+0x0C start, +0x0E/+0x10 target, +0x12 t = 0,
+                   +0x14 speed), applies the arg-6 offset and ticks once.
+                   +4/+5 stay 0, so the enter body would treat the stored
+                   target as absolute -- which it already is. */
+                beh_rewind(o);
+                int16_t tx = (int16_t)p0, ty = (int16_t)p1;
+                if (argc > 6 && args[6] != 0) { tx += o->x; ty += o->y; }
+                rec[2] = (uint8_t)p2; rec[3] = (uint8_t)((uint32_t)p2 >> 8);
+                rec[10] = (uint8_t)o->x; rec[11] = (uint8_t)((uint16_t)o->x >> 8);
+                rec[12] = (uint8_t)o->y; rec[13] = (uint8_t)((uint16_t)o->y >> 8);
+                rec[14] = (uint8_t)tx; rec[15] = (uint8_t)((uint16_t)tx >> 8);
+                rec[16] = (uint8_t)ty; rec[17] = (uint8_t)((uint16_t)ty >> 8);
+                rec[18] = 0; rec[19] = 0;
+                rec[20] = (uint8_t)p2; rec[21] = (uint8_t)((uint32_t)p2 >> 8);
+                if (!beh_append(o, rec, len)) return 0;
+                if (argc > 5 && args[5] != 0) beh_steps_from_speed(o, 0);
+                beh_start_at_record_and_tick(rt, o, 0);
+            }
+            o->beh_owned = true;
+            return 0;
+        }
+
+        if (type == 16) {                /* FUN_1000_5bec */
+            if (fn == 91) {
+                /* Absolute: a 6-byte {16, interval, optional interval2}
+                   record. 5bec never starts the walk, so the record is only
+                   reached when a later constructor enters the block. */
+                len = 6;
+                memset(rec, 0, len);
+                rec[0] = 16;
+                uint16_t v2 = beh_enc(argc > 2 ? args[2] : 0);
+                uint16_t v4 = beh_enc(argc > 3 ? args[3] : 0);
+                rec[2] = (uint8_t)v2; rec[3] = (uint8_t)(v2 >> 8);
+                rec[4] = (uint8_t)v4; rec[5] = (uint8_t)(v4 >> 8);
+                if (!beh_append(o, rec, len)) return 0;
+            } else {
+                /* Relative: no record at all -- 5bec rewinds the block and
+                   arms the timers directly (S_041 for timer B, S_036 through
+                   5b78 for an optional second interval). */
+                beh_rewind(o);
+                uint16_t ms = (uint16_t)(argc > 2 ? args[2] : 0);
+                if (!o->beh_data) {                  /* obj+0x32 == 0 */
+                    o->interval_b = ms;
+                    o->due_b = rt->now + ms;
+                    o->due_a = rt->now + o->interval_a;
+                } else {
+                    o->due_b = (uint32_t)((int32_t)o->due_b
+                                          - (int32_t)o->interval_b
+                                          + (int32_t)ms);
+                    o->interval_b = ms;
+                }
+                if (argc > 3) {
+                    uint16_t ms2 = (uint16_t)args[3];
+                    o->interval_a = ms2;
+                    o->due_b = rt->now + o->interval_b;
+                    o->due_a = rt->now + ms2;
+                }
+            }
+            o->beh_owned = true;
+            return 0;
+        }
+
+        if (type == 21) {                /* FUN_1000_592e, 14-byte record */
+            /* {21, script uid, argc, params...}. 592e subtracts 0x7531 from
+               the script word and from every parameter, and the host path
+               (1008:c4a6 -> c63e) resolves each one, so the callee reads the
+               parameter's VALUE in slot 0. */
+            if (fn == 90) beh_rewind(o);
+            uint16_t count = (uint16_t)(argc > 3 ? argc - 3 : 0);
+            if (count > 4) count = 4;
+            len = 14;
+            memset(rec, 0, len);
+            rec[0] = 21;
+            uint16_t uidw = beh_enc(argc > 2 ? args[2] : 0);
+            rec[2] = (uint8_t)uidw; rec[3] = (uint8_t)(uidw >> 8);
+            rec[4] = (uint8_t)count; rec[5] = (uint8_t)(count >> 8);
+            for (uint16_t k = 0; k < count; k++) {
+                uint16_t w = beh_enc(args[3 + k]);
+                rec[6 + k * 2] = (uint8_t)w;
+                rec[7 + k * 2] = (uint8_t)(w >> 8);
+            }
+            if (!beh_append(o, rec, len)) return 0;
+            if (!o->beh_cursor) beh_enter_chain(rt, o, 0);
+            o->beh_owned = true;
+            return 0;
+        }
+        /* Types whose constructors are not ported yet keep the decoded param
+           block so the field model in scene.c can drive them. */
         o->behavior = type;
         if (type == 5) {
             /* Param block: {type, ctrl_x, ctrl_y, end_x, end_y, max, rel}.
@@ -2099,30 +2383,6 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
                 o->max_uid = (uint16_t)(argc > 6 ? (int32_t)args[6] - 0x7531 : 0);
                 o->path_rel = (argc > 7 && args[7] >= 1) ? 1 : 0;
             }
-        } else if (type == 1) {
-            /* Type 1: timed frame animation from a to b. Relative (90) runs
-               |b-a|+1 frames; absolute (91) leaves the frame count 0 (done),
-               matching FUN_1000_54b8/0x35cc. Interval is var[bparam[2]]. */
-            o->behavior_frames = 0;
-            o->frame = 0;
-            if (fn == 90 && argc > 3) {
-                int32_t a = args[2], b = args[3];
-                int32_t span = (a > b) ? (a - b) : (b - a);
-                o->behavior_frames = (uint16_t)(span + 1);
-            }
-            store_bparams(o, fn, args, argc);
-        } else if (type == 21) {
-            /* Type 21 (the animation timeline): the record is handed to the
-               host callback verbatim, so both params are stored raw -- no
-               0x7531 subtraction. Param 0 is a *handle*: builtin 91's object
-               arg uses the same handle convention, and the menu's binding
-               (res556: 91 579 21 559 v13fe) passes the literal 559, which no
-               shipped script ever uses as a variable address. Param 1 is the
-               step value (res556 pushes var 0x13FE). See
-               findings/animation_timeline.md. */
-            o->bparam_count = (uint8_t)((argc > 4) ? 2 : (argc > 2 ? argc - 2 : 0));
-            if (o->bparam_count > 0) o->bparam[0] = (int16_t)args[2];
-            if (o->bparam_count > 1) o->bparam[1] = (int16_t)args[3];
         } else if (type == 8) {
             /* S_025 stop/hide: set the status byte (visible) off. */
             o->visible = false;

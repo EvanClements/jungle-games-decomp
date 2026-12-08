@@ -549,3 +549,95 @@ records do not say. Settling which state the reference holds needs the live
 oracle — and on the current engine build the guest's memory is not readable
 while the game runs (see `findings/oracle.md`), so that measurement is blocked
 behind the display driver item (B6), not behind more script analysis.
+
+## 15. The 90/91 constructors: record layouts, append vs replace (2026-12-08)
+
+Ported to the engine the same day (`runtime.c` cases 90/91, kinds 1/9/16/21).
+Every decompilation below is JUNGS01 `1000:` unless marked JUNGLE. The chain is
+
+```
+builtin 90 (JUNGLE 1008:0f68, S_067) / 91 (1008:0fbc, S_069)
+  -> FUN_1000_57d6(flag, argc, params_after_type, obj)      21-case table
+       case 1  -> FUN_1000_5344    case 9  -> FUN_1000_56c8
+       case 0x10 -> FUN_1000_5bec  case 0x15 -> FUN_1000_592e
+  -> FUN_1000_52c6(kind, obj)   new block (kind word written) or FUN_1000_5d06
+  -> builder writes the payload words
+  -> enter/step: FUN_1000_45b2 (first record) or FUN_1000_5c90 (tick once)
+```
+
+`flag` is 1 for builtin 90 (S_067) and 0 for builtin 91 (S_069); `params` is the
+argument list **after** the type word, so `params[0]` is the type's first
+parameter (for kind 9: `target_x`).
+
+### 15.1 Append vs replace
+
+* `FUN_1000_52c6(kind, obj)`: if `obj+0x32` (base) is 0, `LOCALALLOC`s
+  `table[kind]` bytes (rounded to 64), sets base = ptr, **current = 0**, end =
+  base + size, writes the kind word. Otherwise it calls `FUN_1000_5d06`, which
+  re-allocs and **appends** at `end`, preserving `current - base`.
+* `FUN_1000_5324(obj)` (called by **every** builder when `flag != 0`, i.e.
+  builtin 90, before `52c6`): `end = base`, `current = base`, and clears
+  `obj+0x54` / `obj+0x5A`. The next `5d06` therefore finds `end - base == 0`
+  and overwrites from the base: **builtin 90 replaces the whole block, builtin
+  91 appends to it.**
+* Because `5324` leaves `current` non-zero, a builtin-90 builder's
+  `if (obj+0x34 == 0) 45b2(obj)` test fails: relative builders never enter the
+  record, they fill its runtime fields themselves (and often call
+  `FUN_1000_5c90`, which sets `current = record` and ticks it once).
+
+### 15.2 Record layouts (kind word first, then the bytes the builder writes)
+
+| kind | size | relative builder (90) | absolute builder (91) |
+|---|---|---|---|
+| 1 | 10 | `+2 first, +4 last, +8 interval` raw; then `6364(last, first, first)` -> `+6`; `5c90` tick | `+2/+4/+8 = enc(param0/1/2)`; enter body resolves them and computes `+6` |
+| 9 | 22 | `+2 speed, +6 unused, +8 unused, +0xA obj.x, +0xC obj.y, +0xE tx, +0x10 ty, +0x12 0, +0x14 speed`; optional `44e8`; `5c90` tick | `+2 = enc(speed), +4 = (param3 != 0), +5 = (param4 != 0), +6 = enc(tx), +8 = enc(ty)`; enter body fills `+0xA..+0x14` and runs `44e8` when `+4` |
+| 16 | 6 | **no record**: `5324`, then `S_041(param0)` (timer B) and `5b78` -> `S_036(param1)` (timer A) for a second word | `+2 = enc(interval), +4 = enc(interval2)`; never enters the block |
+| 21 | 14 | same record as 91 (after `5324`) | `+2 = enc(script), +4 = argc-3, +6+2k = enc(param_k)`, max 4 params (the record is 14 bytes; the original would write past it for argc >= 8) |
+
+`enc(v) = v - 0x7531`, which is the same wrap as `v + 0x8ACF` (the two bases are
+equal modulo 65536). `FUN_1000_45b2`/`3e82` resolve a record word by
+`word >= 0x159F ? word + 0x7531 : var[word]`, i.e. a literal value round-trips.
+
+### 15.3 The enter bodies (`FUN_1000_45b2`, cases 1/9/0x10)
+
+* **case 1**: `local_6 = resolve(+2)`, `local_a = resolve(+2)`,
+  `local_8 = resolve(+4)`, `+6 = 6364(local_8, local_a, local_6, obj)`, then
+  `obj+0x4F = 0` and return **false** (the walk stops on the record).
+* **case 9**: `+0xA/+0xC = obj.x/obj.y`, `+0xE/+0x10 = resolve(+6)/resolve(+8)`,
+  `if (rec+5) { +0xE/+0x10 += obj.x/obj.y }`, `+0x12 = 0`,
+  `+0x14 = resolve(+2)`, and **`if (rec+4) FUN_1000_44e8(rec)`**. It does *not*
+  set `obj+0x55`.
+* **case 0x10**: `S_041(resolve(+2), 0, obj)` -- **timer B** -- and only when
+  `rec+4 != 0` also `S_036(resolve(+4), 0, obj)` -- timer A. Then it falls
+  through to `45b2(obj)` (the record chains). The engine had these two swapped
+  until 2026-12-08, which made a kind-16 record gate a following kind 9 on the
+  wrong clock.
+
+### 15.4 `FUN_1000_44e8(record)`
+
+```
+speed = rec+0x14 ?: 1
+dist  = max(|rec+0xA - rec+0xE|, |rec+0xC - rec+0x10|)
+rec+0x14 = dist/speed + (dist % speed != 0)          ; ceil = the step count
+```
+
+Script 113's card passes speed 32 and moves 394 rows, so 13 steps. With the
+kind-16 record arming 41 ms, the slide takes ~0.53 s -- the device's "well under
+half a second" (§4 of `bugdrop_intro_timeline.md`).
+
+### 15.5 Per-frame clocks (the correction)
+
+`FUN_1000_3f34` (kind 9) and `FUN_1000_1868` (kind 5) both read **timer B**:
+`now >= due_b (+0x14)` re-arms by `interval_b (+0x1C)`. Timer A
+(`+0x18`/`+0x20`, S_036) is a secondary repaint in 3f34, gated by `obj+0x55`.
+The engine's record tick used timer A for kinds 5 and 9, which only *appeared*
+to work because 45b2's kind-16 arming was inverted too. Both are now on timer B.
+
+### 15.6 What is still field-modelled
+
+Kinds 5, 7, 8, 10, 11, 12, 13, 15, 17, 18, 19, 20 and 22 still fall through to
+`o->behavior` / `bparam[]` and the `jg_scene_animate` skeleton (5 is the
+path-follower, 8 the hide). Kind 19 has no shipped record; 22 is a verified
+no-op. Moving 5 onto the record path needs `FUN_1000_1868`'s timer-B frame
+counter and would retire the `path_dynamic` resolution (the original resolves
+`+6/+8/+0xA/+0xC` once per enter, not per frame).

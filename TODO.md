@@ -765,18 +765,24 @@ plays bytes.
       failure is the frame-array build (`1008:5fdc` -> `S_003` ->
       `1000:1278`), not `S_009`. Replacing the `+0x0C` gate with that
       condition is the follow-up.
-- [ ] [L7] **Builtin 90/91 appends behaviour records; the engine keeps one.**
+- [x] **Builtin 90/91 builds behaviour RECORDS (done 2026-12-08).**
       `FUN_1000_5d80`/`5da8` (S_069/S_067) -> `FUN_1000_57d6` -> per-type
-      builders that call `FUN_1000_52c6(kind, obj)` / `FUN_1000_5d06`, so an
-      object can hold several records at once (the engine's own comment in
-      `jg_runtime_behaviour_tick` already assumes this) and `FUN_1000_45b2`/
-      `4b16` walk them in order. `runtime.c`'s `case 90/91` instead writes the
-      single `o->behavior`, so only the last call survives -- JUNGBUGD's card
-      page (`91(109,1,...)`, `91(109,16,...)`, `91(109,9,...)`,
-      `91(109,21,...)`) ends as a type-21 callback with no move. Port the
-      append plus the kind-9 linear interpolate (`FUN_1000_3ee2`,
-      `FUN_1000_3e82`) to close Bug Drop's card reveal; `--script 113` on
-      JUNGBUGD is the reproduction (`findings/bugdrop_intro_timeline.md` §10).
+      builders calling `FUN_1000_52c6(kind, obj)` / `FUN_1000_5d06`, so an
+      object holds several records at once and `FUN_1000_45b2`/`4b16` walk
+      them in order. Ported for kinds **1, 9, 16 and 21** (the four the card
+      page uses) with the exact constructor layouts, the append/replace split
+      (builtin 90 calls `FUN_1000_5324` first, so it REPLACES; builtin 91
+      appends), `FUN_1000_44e8` (speed -> step count) and kind 9's
+      `FUN_1000_3ee2`/`3e82` absolute interpolate. Two timing corrections came
+      with it: 45b2 case 0x10 calls **S_041 (timer B)** and only S_036 (timer A)
+      for the second word -- the port had them swapped -- and kind 9/kind 5
+      tick on **timer B** (+0x14/+0x1C), not timer A. The record frame-size
+      table was also incomplete (kinds 3/4/18/19/20/21 were 0; 21 is 14 and is
+      load-bearing now). `test_bugdrop_card_records` reproduces script 113's
+      four calls: the paper travels y = -437 -> -43 in ceil(394/32) = 13 steps
+      at the kind-16 interval and then sits on the kind-21 callback. Detail:
+      `findings/behaviour_records.md` §9. The card still does not *paint* --
+      that is the load-order item (§10.3), not this one.
 - [ ] [note] Then: 125 (composite overlap blit, dead in shipped content), 107 (P3
       input).
 

@@ -785,112 +785,21 @@ static int test_behavior_noop(const char *dir) {
     CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
 
     jg_object *o = jg_runtime_objects_mut(rt);
-    CHECK(o[0].behavior == 16);
+    /* FUN_1000_5bec's relative flavour creates no record: it arms TIMER B
+       (S_041, +2 = 30 ms) and TIMER A through 5b78's S_036 (+4 = 70 ms). */
+    CHECK(o[0].behavior == 0 && o[0].beh_owned);
+    CHECK(o[0].interval_b == 30 && o[0].due_b == 30);
+    CHECK(o[0].interval_a == 70 && o[0].due_a == 70);
     o[0].due_a = 100; o[0].due_b = 100;
     o[0].interval_a = 50; o[0].interval_b = 50;
     CHECK(jg_scene_animate(s, 200) == 0);   /* no re-arm, no frame */
+    CHECK(o[0].due_a == 100 && o[0].due_b == 100);
     CHECK(o[0].frame == 0);
 
     jg_scene_close(s);
     return 0;
 }
 
-/* Type 1 per-frame: timer-A driven frame animation with a variable interval. */
-static int test_type1_animate(const char *dir) {
-    char path[1024];
-    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
-
-    jg_error e;
-    jg_scene *s = jg_scene_open(path, &e);
-    CHECK(s != NULL);
-    jg_runtime *rt = jg_scene_runtime(s);
-    jg_runtime_var_set(rt, 0x100, 50);      /* interval source uid */
-
-    /* builtin 90(handle 0x8B9F, type 1, a=0, b=2, c=0x100). */
-    uint8_t b[128]; size_t n = 0;
-    put16(b, &n, 0x4C); put16(b, &n, 0);
-    size_t stmt = n - 4;
-    b[n++] = 0x01; put16(b, &n, 90);
-    b[n++] = 0x01; put16(b, &n, 0x8B9F);
-    b[n++] = 0x01; put16(b, &n, 1);
-    b[n++] = 0x01; put16(b, &n, 0);
-    b[n++] = 0x01; put16(b, &n, 2);
-    b[n++] = 0x01; put16(b, &n, 0x100);
-    b[n++] = 0x0C; put16(b, &n, 0); put16(b, &n, 5);
-    b[n++] = 0x00;
-    b[stmt + 2] = (uint8_t)((n - stmt) & 0xFF);
-    b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
-    put16(b, &n, 0x2C);
-    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
-
-    jg_object *o = jg_runtime_objects_mut(rt);
-    CHECK(o[0].behavior == 1 && o[0].behavior_frames == 3);  /* |2-0|+1 */
-    o[0].due_a = 1000;
-
-    CHECK(jg_scene_animate(s, 999) == 0);      /* not due */
-    CHECK(jg_scene_animate(s, 1000) == 1);     /* frame 1 */
-    CHECK(o[0].frame == 1);
-    CHECK(o[0].due_a == 1050);                 /* + var[0x100] */
-    CHECK(o[0].visible == true);
-
-    CHECK(jg_scene_animate(s, 1050) == 1);     /* frame 2 */
-    CHECK(o[0].frame == 2);
-    CHECK(jg_scene_animate(s, 1100) == 1);     /* frame 3 (last) */
-    CHECK(o[0].frame == 3);
-    CHECK(jg_scene_animate(s, 1150) == 0);     /* done: no more fires */
-    CHECK(o[0].frame == 3);
-
-    jg_scene_close(s);
-    return 0;
-}
-
-/* Type 9 per-frame: dual-timer sprite update (FUN_1000_3f34). */
-static int test_type9_animate(const char *dir) {
-    char path[1024];
-    snprintf(path, sizeof path, "%s/JUNGBUGD.BIN", dir);
-
-    jg_error e;
-    jg_scene *s = jg_scene_open(path, &e);
-    CHECK(s != NULL);
-    jg_runtime *rt = jg_scene_runtime(s);
-
-    /* builtin 90(handle 0x8B9F, type 9, p0..p4 = 0,0,0,0,0). */
-    uint8_t b[128]; size_t n = 0;
-    put16(b, &n, 0x4C); put16(b, &n, 0);
-    size_t stmt = n - 4;
-    b[n++] = 0x01; put16(b, &n, 90);
-    b[n++] = 0x01; put16(b, &n, 0x8B9F);
-    b[n++] = 0x01; put16(b, &n, 9);
-    b[n++] = 0x01; put16(b, &n, 0);
-    b[n++] = 0x01; put16(b, &n, 0);
-    b[n++] = 0x01; put16(b, &n, 0);
-    b[n++] = 0x01; put16(b, &n, 0);
-    b[n++] = 0x01; put16(b, &n, 0);
-    b[n++] = 0x0C; put16(b, &n, 0); put16(b, &n, 7);
-    b[n++] = 0x00;
-    b[stmt + 2] = (uint8_t)((n - stmt) & 0xFF);
-    b[stmt + 3] = (uint8_t)((n - stmt) >> 8);
-    put16(b, &n, 0x2C);
-    CHECK(jg_script_exec(rt, b, n, NULL, &e) == JG_OK);
-
-    jg_object *o = jg_runtime_objects_mut(rt);
-    CHECK(o[0].behavior == 9);
-
-    /* RT_035 arms timer A (50 ms) then timer B (100 ms) at now=0. */
-    CHECK(jg_runtime_arm_timers(rt, 0x166E, 50, 100, 0) == &o[0]);
-    CHECK(o[0].interval_a == 50 && o[0].interval_b == 100);
-    CHECK(o[0].due_a == 50 && o[0].due_b == 100);
-
-    CHECK(jg_scene_animate(s, 49) == 0);       /* neither due */
-    CHECK(jg_scene_animate(s, 50) == 1);       /* timer A only */
-    CHECK(o[0].due_a == 100 && o[0].frame == 0);
-    CHECK(jg_scene_animate(s, 100) == 2);      /* both timers */
-    CHECK(o[0].due_a == 150 && o[0].due_b == 200);
-    CHECK(o[0].frame == 1);                    /* timer B advanced one frame */
-
-    jg_scene_close(s);
-    return 0;
-}
 
 /* Type-15 frame resolution: each frame selects a different sprite uid. */
 static int test_type15_frames(const char *dir) {
@@ -1982,8 +1891,14 @@ static int test_all_scenes(const char *dir) {
            because a finished kind-1 window now advances to the record behind
            it, and 44 -> 51 objects because the initial-sprite gate now only
            rejects the 0xFFFF sentinel (7 more type-15s whose +0x0C resolves
-           out of range: the frog res1924, ...). */
-        { "JUNGMAIN.BIN",  42, 51, 0 },
+           out of range: the frog res1924, ...).
+           Scripts 42 -> 39 (2026-12-08): the menu's timeline callback
+           (res556's `91 579 21 559 v13fe`) is now a kind-21 RECORD appended
+           behind res581's {20, 12, 1} block, so 559 runs only once the
+           5-frame/83 ms pose window has finished -- 415 ms, i.e. past this
+           test's three 20 ms ticks. The old single-record field model fired
+           it on every tick (3 extra calls) regardless of the walker. */
+        { "JUNGMAIN.BIN",  39, 51, 0 },
         /* 13 -> 14 (a kind-0x14 wrapper creates one), then 14 -> 21 with the
            initial-sprite gate relaxed to the 0xFFFF sentinel only.
            80/21 -> 86/22 because tag 0x4E now runs as the switch it is: BUGD
@@ -2009,8 +1924,16 @@ static int test_all_scenes(const char *dir) {
            150/18 -> 397/34: tag 0x4E switches now run. HIPP has 58
            of them and its load-time scene graph is built by two of them, so
            most of the object table (and the script chains that pose it)
-           existed only after this landed. */
-        { "JUNGHIPP.BIN", 397, 34, 0 },
+           existed only after this landed.
+           397/34 -> 372/29 (2026-12-08): the kind-21 timeline callbacks are
+           now RECORDS appended behind each step's pose block (43be only runs
+           the record the walker is on, and that walk stops on the kind-1
+           pose window until it finishes), so within this harness's three
+           20 ms ticks HIPP's intro has not stepped yet. The realistic boot
+           path -- main.c and jg_dump_frame call jg_scene_focus, this harness
+           does not -- still renders a byte-identical frame to the old build
+           at the same tick, with the same 34 objects. */
+        { "JUNGHIPP.BIN", 372, 29, 0 },
         /* 71/4 -> 77/73: tag 0x4E switches now run (PINB has 95 of them; its
            scene builds almost the whole object table through them). */
         { "JUNGPINB.BIN",  77, 73, 0 },
@@ -2343,11 +2266,9 @@ int main(void) {
     if (test_animate(dir)) return 1;
     if (test_arm_and_animate(dir)) return 1;
     if (test_behavior_noop(dir)) return 1;
-    if (test_type1_animate(dir)) return 1;
-    if (test_type9_animate(dir)) return 1;
     if (test_type15_frames(dir)) return 1;
     if (test_rect_tracking(dir)) return 1;
     if (test_dirty_render(dir)) return 1;
-    printf("scene: main script + slot-3 inits + viewport + backdrop + gate + type10 + rebind + render + dispatch + audio + animate + arm + noop + type1 + type9 + t15 + rect + dirty + type13 ok\n");
+    printf("scene: main script + slot-3 inits + viewport + backdrop + gate + type10 + rebind + render + dispatch + audio + animate + arm + noop + t15 + rect + dirty + type13 ok\n");
     return 0;
 }

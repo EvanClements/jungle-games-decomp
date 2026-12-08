@@ -330,26 +330,26 @@ engine v1 leaves it unanimated. **1** (`0x35cc`) is timer-A driven: when
 re-arms `due_b += interval_b` and conditionally sets `obj+0x51` when
 `obj+0x55` and timer A is also due.
 
-**Type 1 ported (2026-12-02, timer structure):** the constructor stores
-`behavior+2/+4/+8 = a/b/c` and, for relative mode, `behavior+6 =
-helper(obj,a,a,b) = |b-a|+1` (the frame count; absolute leaves it 0 = done).
-Per-frame `0x35cc` resolves `behavior+8` as a uid through the remap table
-(i.e. `var_get(c)`) into `interval_a`, re-arms `due_a += interval_a`, sets the
-status/active flags, decrements `behavior+6`, and returns done when it hits 0.
-The engine models this as `behavior_frames` + `frame`, interval =
-`var_get(bparam[2])`, and `visible=true` each fire; the actual sprite-frame
-redraw (helper `0x36a2`/`0x370e` dirty-rect pipeline) is still TODO. Types
-9/21 remain TODO for a faithful per-frame port; type 9 is now ported as a
-dual-timer loop (see below) and type 21 is left unanimated.
+**Type 1 (updated 2026-12-08):** the constructor `FUN_1000_5344` now runs as
+a **record** (`FUN_1000_52c6(1, obj)`, 10 bytes, appended; builtin 90 rewinds
+the block first), and `FUN_1000_45b2` case 1 computes `behavior+6` with
+`6364(last, first, first)`. The per-frame `0x35cc` resolves `behavior+8`, steps
+the window (`obj+0x46`, wrapping at `obj+0x48/+0x4a`) and decrements the count;
+the record advances when it hits 0. The engine's field-model copy
+(`o->behavior == 1` in `jg_scene_animate`) was retired with the record port;
+the shared sprite redraw (`0x36a2`/`0x370e` dirty-rect pipeline) is still the
+one thing approximated by marking the object dirty.
 
-**Type 9 ported (2026-12-02, timer structure):** the constructor
-(`0x56c8`) stores the target/delta + speed in the behavior array; the
-per-frame body `0x3f34` is a **dual-timer sprite update**: timer B (primary)
-re-arms `due_b += interval_b` and redraws; timer A (secondary, gated by
-`obj+0x55`) re-arms `due_a += interval_a` and redraws. The engine models this
-in `jg_scene_animate` as two independent re-arm/advance branches (timer B
-advances `frame`; both mark `visible=true`); the `+0x55` gate is approximated
-by `due_a != 0`, and the shared dirty-rect redraw helpers remain TODO.
+**Type 9 (updated 2026-12-08):** the constructor `FUN_1000_56c8` builds a
+22-byte record (`+2` speed or step count, `+4` arms `FUN_1000_44e8`, `+5`
+relative target, `+6/+8` or `+0xA..+0x10` the endpoints, `+0x12` t, `+0x14`
+steps). The per-frame body `0x3f34` is **timer B** driven: when
+`now >= due_b (+0x14)` it re-arms by `interval_b (+0x1C)` and runs
+`FUN_1000_3ee2` -> `3e82`, an absolute linear interpolate written through
+`FUN_1000_37ca`. Timer A (`+0x18`/`+0x20`, armed by S_036/kind 14) is only a
+secondary repaint gated by `obj+0x55`; it never advances the step. The engine
+port (`beh_tick` case 9) follows this; the earlier field-model dual-timer loop
+is gone, and kind 5 (`FUN_1000_1868`) moved onto timer B for the same reason.
 
 ## Event table (tag 0x0C) = key -> handler dispatch
 

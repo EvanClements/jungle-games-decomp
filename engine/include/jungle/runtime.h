@@ -59,8 +59,12 @@ typedef struct {
     uint32_t due_a, due_b;   /* ms deadlines (0 = not armed) */
     uint16_t interval_a, interval_b;
     uint16_t frame;          /* current animation frame */
-    /* type-5 path-follow behavior (S_067/S_069 -> FUN_1000_54b8) */
-    uint16_t behavior;       /* behavior type (0 = none, 5 = path) */
+    /* type-5 path-follow behavior (S_067/S_069 -> FUN_1000_54b8). Builtin
+       90/91's constructors write one record into the behaviour block below
+       (FUN_1000_52c6 -> FUN_1000_5d06); kinds 1/9/16/21 are ported that way,
+       so this field now only holds the types whose constructor body is not
+       (5, 8 and the decoded bparam[] cases). */
+    uint16_t behavior;       /* field-model behavior type (0 = none, 5 = path) */
     int16_t  px0, py0;       /* path start (P0) */
     int16_t  px1, py1;       /* path control (P1) */
     int16_t  px2, py2;       /* path end (P2) */
@@ -120,6 +124,12 @@ typedef struct {
     bool     beh_loop_break;/* +0x5A: kind-6 loop control break */
     uint16_t beh_frame_first, beh_frame_last; /* kind 1/15 frame window */
     bool     beh_frame_ascending;             /* obj+0x53: first <= last */
+    /* Builtin 90/91 appended a record (FUN_1000_52c6/5d06), so the record
+       walker owns this object's animation and its timers. The scene's
+       field-model loop (jg_scene_animate) must not tick it as well: a kind-16
+       record arms due_a/due_b, which the generic re-arm skeleton would
+       otherwise consume and advance the frame with. */
+    bool     beh_owned;
     bool     hidden;        /* +0x5C: 1 = hidden */
     bool     hit_when_hidden; /* +0x5D: hit-test even when status is 0 */
     bool     hit_rect_only;   /* +0x5E: always hit inside the rect */
@@ -268,9 +278,12 @@ const jg_object *jg_runtime_objects(const jg_runtime *rt);
 jg_object      *jg_runtime_objects_mut(jg_runtime *rt);
 
 /* Per-frame type-13 behaviour pass (JUNGS01 S_001 / FUN_1000_4b16 +
-   FUN_1000_45b2). Advances the current record of every object tag 0x05 bound
-   a block to, using `now_ms` as the engine clock, and returns the number of
-   objects whose anchor moved during the pass. Unknown record kinds are inert:
+   FUN_1000_45b2). Advances the current record of every object that holds a
+   behaviour block -- tag 0x05's bind, or the records builtin 90/91 appends --
+   using `now_ms` as the engine clock, and returns the number of objects whose
+   anchor moved during the pass. Matching S_001, it skips objects whose walk
+   has not started (beh_cursor == 0), whose +0x5B is clear (not modelled) and
+   hidden ones (+0x5C). Unknown record kinds are inert:
    they are counted (jg_runtime_behaviour_inert) and skipped, never executed. */
 size_t jg_runtime_behaviour_tick(jg_runtime *rt, uint32_t now_ms);
 

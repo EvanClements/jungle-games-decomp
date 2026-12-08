@@ -21,6 +21,11 @@ static void tag(buf_t *b, uint16_t t)  { put16(b, t); }
    /W4 /WX (C4310). */
 static int16_t h16(uint16_t word) { return (int16_t)word; }
 
+/* The uid encoding builtin 90/91's constructors apply to a value; the record
+   interpreter (FUN_1000_45b2) resolves it back, so a record word is the value
+   wrapped by -0x7531 (the same wrap as +0x8ACF). */
+static uint16_t ENCW(uint32_t v) { return (uint16_t)(v - 0x7531u); }
+
 /* RPN expression helpers. Immediates are one word wide and may be negative,
    so take int32 and keep the low 16 bits. */
 static void e_imm(buf_t *b, int32_t v)  { put8(b, 0x01); put16(b, (uint16_t)((uint32_t)v & 0xFFFFu)); }
@@ -819,7 +824,11 @@ static int test_pause_does_not_stop_objects(void) {
     e_imm(&q, 91); e_imm(&q, 0x6d); e_imm(&q, 21); e_imm(&q, 96); e_imm(&q, 0);
     e_call(&q, 4); e_end(&q);
     CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
-    CHECK(o->behavior == 21);
+    /* The record is appended to the object's behaviour array and is current;
+       the callback body lives in beh_tick case 21 (43be/c4a6), not in a
+       single-record field. */
+    CHECK(o->behavior == 0);
+    CHECK(o->beh_data != NULL && o->beh_kind == 21 && o->beh_cursor == 1);
 
     memset(&q, 0, sizeof q);                          /* 109(1): pause */
     e_imm(&q, 109); e_imm(&q, 1); e_call(&q, 1); e_end(&q);
@@ -1364,9 +1373,11 @@ static int test_behaviour_large_steps(void) {
     return 0;
 }
 
-/* kind 14 (S_036 interval) must arm the deadline the tick gates on, so a
-   following kind 9 steps at that interval -- the pair used to be swapped, so
-   the first step happened a full interval late and then every frame. */
+/* Kind 14 is S_036, i.e. TIMER A; a kind-9 body (3f34) reads TIMER B
+   (+0x14/+0x1C). A kind-14 record therefore does NOT gate a following kind 9:
+   the step runs on every frame until timer B is armed. (The port used to run
+   kind 9 on timer A, which made this pair look like one clock; kind 16 is the
+   record that arms timer B -- see test_behaviour_timed_curve.) */
 static int test_behaviour_interval_kind14(void) {
     buf_t blk; memset(&blk, 0, sizeof blk);
     tag(&blk, 14); put16(&blk, 0x20);            /* 4-byte record: {kind, ms} */
@@ -1396,14 +1407,15 @@ static int test_behaviour_interval_kind14(void) {
     CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
     jg_object *o = jg_runtime_objects_mut(rt);
     CHECK(o[0].beh_kind == 9);
+    CHECK(o[0].interval_a == 25);                    /* kind 14 -> timer A */
+    CHECK(o[0].due_b == 0);                          /* timer B unarmed */
 
-    CHECK(jg_runtime_behaviour_tick(rt, 24) == 0);   /* not due */
-    CHECK(o[0].x == 0);
-    CHECK(jg_runtime_behaviour_tick(rt, 25) == 1);   /* first step */
+    CHECK(jg_runtime_behaviour_tick(rt, 24) == 1);   /* steps without timer B */
     CHECK(o[0].x == 10);                             /* 100 * 1/10 */
-    CHECK(jg_runtime_behaviour_tick(rt, 49) == 0);   /* next step at 50 */
-    CHECK(jg_runtime_behaviour_tick(rt, 50) == 1);
-    CHECK(o[0].x == 20);
+    CHECK(jg_runtime_behaviour_tick(rt, 25) == 1);
+    CHECK(o[0].x == 20);                             /* second step */
+    CHECK(jg_runtime_behaviour_tick(rt, 26) == 1);
+    CHECK(o[0].x == 30);
 
     jg_runtime_destroy(rt);
     return 0;
@@ -1442,7 +1454,13 @@ static int test_behaviour_kind7_tail(void) {
     jg_object *o = jg_runtime_objects_mut(rt);
     CHECK(o[0].beh_kind == 9);
 
-    /* No tick yet: the bind's chain already stepped once through the tail. */
+    /* 45b2's kind-7/12 tail clears TIMER A (+0x18/+0x1A) and ticks the
+       current record once, but a kind-9 body (3f34) runs on TIMER B: the tail
+       therefore does not make it step early. Nothing moves until timer B's
+       deadline, which the kind-16 record armed at +25 ms. */
+    CHECK(o[0].x == 0);
+    CHECK(jg_runtime_behaviour_tick(rt, 24) == 0);
+    CHECK(jg_runtime_behaviour_tick(rt, 25) == 1);
     CHECK(o[0].x == 10);
     jg_runtime_destroy(rt);
     return 0;
@@ -1554,7 +1572,10 @@ static int test_behaviour_timed_curve(void) {
 
     jg_object *o = jg_runtime_objects_mut(rt);
     CHECK(o[0].beh_kind == 5);               /* kind 16 chained into kind 5 */
-    CHECK(o[0].interval_a == 25);
+    /* 45b2 case 0x10 calls S_041, i.e. TIMER B (+0x1C/+0x14), and both kind 5
+       (1868) and kind 9 (3f34) run on timer B. The pair used to be inverted
+       here, which only worked while kind 9 read timer A. */
+    CHECK(o[0].interval_b == 25);
     CHECK(o[0].x == 0 && o[0].y == 0);
 
     CHECK(jg_runtime_behaviour_tick(rt, 24) == 0);
@@ -2571,37 +2592,47 @@ static int test_object_timers(void) {
     return 0;
 }
 
-/* 21-case behavior constructors: type 8 (stop/hide) + generic param block. */
+/* Builtin 90/91's record constructors. Kinds 1/9/16/21 are built as records in
+   the object's behaviour array (FUN_1000_52c6 -> 5d06); builtin 90 rewinds the
+   array first (FUN_1000_5324), so it replaces. Types whose constructor is not
+   ported yet (5, 8, ...) still feed the decoded field model. */
 static int test_builtin_behavior_types(void) {
     jg_runtime *rt = jg_runtime_create(NULL);
     CHECK(rt != NULL);
     int32_t out = 0;
     buf_t b;
+    jg_object *o;
 
-    /* type 8 (S_025 stop/hide): builtin 90(handle, 8) hides the object. */
+    /* type 8 (S_025 stop/hide) is still field-modelled: 90(handle, 8) hides. */
     memset(&b, 0, sizeof b);
     e_imm(&b, 90); e_imm(&b, h16(0x8B9F)); e_imm(&b, 8);
     e_call(&b, 2); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     CHECK(jg_runtime_object_count(rt) == 1);
-    jg_object *o = jg_runtime_objects_mut(rt);
+    o = jg_runtime_objects_mut(rt);
     CHECK(o[0].behavior == 8);
     CHECK(o[0].visible == false);
 
-    /* type 9 relative/raw: builtin 90(handle, 9, a, b, c). */
+    /* type 9 relative (90): the constructor writes the runtime fields itself
+       (+0x0A start, +0x0E target, +0x14 speed) and FUN_1000_5c90 ticks it
+       once, so t is already 1. Without arg5 the +4 byte is 0: no 44e8. */
     memset(&b, 0, sizeof b);
     e_imm(&b, 90); e_imm(&b, h16(0x8C00)); e_imm(&b, 9);
     e_imm(&b, 10); e_imm(&b, 20); e_imm(&b, 30);
     e_call(&b, 5); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     jg_object *p = jg_runtime_objects_mut(rt);
-    CHECK(p[1].behavior == 9 && p[1].bparam_count == 3);
-    CHECK(p[1].bparam[0] == 10 && p[1].bparam[1] == 20 && p[1].bparam[2] == 30);
+    CHECK(p[1].behavior == 0);                  /* the record owns it */
+    CHECK(p[1].beh_owned && p[1].beh_data != NULL);
+    CHECK(p[1].beh_kind == 9 && p[1].beh_cursor == 1);
+    CHECK(rd16_at(p[1].beh_data, 0x0A) == 0 && rd16_at(p[1].beh_data, 0x0C) == 0);
+    CHECK(rd16_at(p[1].beh_data, 0x0E) == 10 && rd16_at(p[1].beh_data, 0x10) == 20);
+    CHECK(rd16_at(p[1].beh_data, 0x12) == 1);   /* 5c90 ticked once */
+    CHECK(rd16_at(p[1].beh_data, 0x14) == 30);  /* steps (= speed here) */
 
-    /* type 21 (timeline): both params are stored RAW. Param 0 is a script
-       *handle* -- the menu's res556 binds `91 579 21 559 v13fe`, and no
-       shipped script ever uses 0x022F as a variable address, so a uid
-       subtraction would make the binding dead. Param 1 is the step value. */
+    /* type 21 (91): a 14-byte record {21, script uid, argc, params}, each word
+       encoded with -0x7531 so the host path resolves the *value*. Args are
+       (handle, 21, 559, 7) -> one parameter, value 7. */
     memset(&b, 0, sizeof b);
     e_imm(&b, 91); e_imm(&b, h16(0x8D00)); e_imm(&b, 21);
     e_imm(&b, 0x22F);                     /* 559 */
@@ -2609,21 +2640,38 @@ static int test_builtin_behavior_types(void) {
     e_call(&b, 4); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     jg_object *q = jg_runtime_objects_mut(rt);
-    CHECK(q[2].behavior == 21 && q[2].bparam_count == 2);
-    CHECK(q[2].bparam[0] == 0x22F && q[2].bparam[1] == 7);
+    CHECK(q[2].behavior == 0 && q[2].beh_kind == 21);
+    CHECK(q[2].beh_size == 14);
+    CHECK(rd16_at(q[2].beh_data, 2) == ENCW(0x22F));
+    CHECK(rd16_at(q[2].beh_data, 4) == 1);          /* one parameter */
+    CHECK(rd16_at(q[2].beh_data, 6) == ENCW(7));
 
-    /* type 1 (timed frame animation): relative -> |b-a|+1 frames. */
+    /* type 1 relative (90): raw endpoints + 6364's |last-first|+1 in +6, then
+       one 5c90 tick (which decrements the count to 3 and parks frame at 2). */
     memset(&b, 0, sizeof b);
     e_imm(&b, 90); e_imm(&b, h16(0x8E00)); e_imm(&b, 1);
     e_imm(&b, 2); e_imm(&b, 5); e_imm(&b, 0x100);
     e_call(&b, 5); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     jg_object *r = jg_runtime_objects_mut(rt);
-    CHECK(r[3].behavior == 1);
-    CHECK(r[3].behavior_frames == 4);            /* |5-2|+1 */
-    CHECK(r[3].bparam[0] == 2 && r[3].bparam[1] == 5 && r[3].bparam[2] == 0x100);
+    CHECK(r[3].behavior == 0 && r[3].beh_kind == 1);
+    CHECK(rd16_at(r[3].beh_data, 2) == 2 && rd16_at(r[3].beh_data, 4) == 5);
+    CHECK(rd16_at(r[3].beh_data, 8) == 0x100);
+    CHECK(rd16_at(r[3].beh_data, 6) == 3);          /* 4 - the 5c90 tick */
+    CHECK(r[3].frame == 3);                         /* 6364 parks on `first`, then the tick steps */
 
-    /* type 1 absolute -> frame count 0 (done). */
+    /* 35cc: the interval is resolved from +8 on every fire, the count
+       decrements and the window steps (wrapping at `last`). */
+    jg_runtime_var_set(rt, 0x100, 50);
+    (void)jg_runtime_behaviour_tick(rt, 50);   /* the return counts anchor
+                                                  moves, and this object holds
+                                                  a kind-9 record too */
+    CHECK(rd16_at(r[3].beh_data, 6) == 2);
+    CHECK(r[3].frame == 4);
+    CHECK(r[3].due_a == 100);                       /* now + interval */
+
+    /* type 1 absolute (91): the words are uid references and the enter body
+       resolves them; with no variables set the window is [0,0], count 1. */
     memset(&b, 0, sizeof b);
     e_imm(&b, 91); e_imm(&b, h16(0x8F00)); e_imm(&b, 1);
     e_imm(&b, (int16_t)(0x102 + 0x7531));
@@ -2632,10 +2680,76 @@ static int test_builtin_behavior_types(void) {
     e_call(&b, 5); e_end(&b);
     CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
     jg_object *s_ = jg_runtime_objects_mut(rt);
-    CHECK(s_[4].behavior == 1);
-    CHECK(s_[4].behavior_frames == 0);
-    CHECK(s_[4].bparam[0] == 0x102 && s_[4].bparam[2] == 0x100);
+    CHECK(s_[4].behavior == 0 && s_[4].beh_kind == 1);
+    CHECK(rd16_at(s_[4].beh_data, 6) == 1);         /* the enter body's 6364 */
 
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
+/* Script 113's card page on JUNGBUGD (findings/bugdrop_intro_timeline.md
+   section 10): four builtin-91 calls append records for ONE object, so the
+   pose records and the host callback coexist:
+
+     91(109, 1, 0, 0, 0)         frame window [0,0], done at once
+     91(109, 16, 41)             S_041 -> timer B = 41 ms per step
+     91(109, 9, 0, -43, 32, 1, 0) linear move, speed 32 -> 13 steps
+     91(109, 21, 96, 0)          callback into script 96, param 0
+
+   The paper starts rolled up at y = -437 and must reach y = -43, then the
+   callback fires every frame. Before the append model only the last record
+   survived and the paper stayed at -437. */
+static int test_bugdrop_card_records(void) {
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.call_script = record_script_calls;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    g_call_n = 0;
+    int32_t out = 0;
+    jg_object *o = jg_runtime_object_create(rt, 0x6D, 0x6D, 15);  /* handle 109 */
+    CHECK(o != NULL);
+    o->x = 0;
+    o->y = -437;                     /* the rolled-up paper */
+    buf_t b;
+
+    memset(&b, 0, sizeof b);         /* 91(109, 1, 0, 0, 0) */
+    e_imm(&b, 91); e_imm(&b, 0x6D); e_imm(&b, 1);
+    e_imm(&b, 0); e_imm(&b, 0); e_imm(&b, 0);
+    e_call(&b, 5); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+
+    memset(&b, 0, sizeof b);         /* 91(109, 16, 41) */
+    e_imm(&b, 91); e_imm(&b, 0x6D); e_imm(&b, 16); e_imm(&b, 41);
+    e_call(&b, 3); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+
+    memset(&b, 0, sizeof b);         /* 91(109, 9, 0, -43, 32, 1, 0) */
+    e_imm(&b, 91); e_imm(&b, 0x6D); e_imm(&b, 9);
+    e_imm(&b, 0); e_imm(&b, -43); e_imm(&b, 32); e_imm(&b, 1); e_imm(&b, 0);
+    e_call(&b, 7); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+
+    memset(&b, 0, sizeof b);         /* 91(109, 21, 96, 0) */
+    e_imm(&b, 91); e_imm(&b, 0x6D); e_imm(&b, 21); e_imm(&b, 96); e_imm(&b, 0);
+    e_call(&b, 4); e_end(&b);
+    CHECK(expr_eval(rt, b.b, b.n, &out) == 0);
+
+    /* All four records coexist: 10 + 6 + 22 + 14 bytes. */
+    CHECK(o->beh_size == 52);
+    CHECK(o->beh_kind == 1);         /* the walk stopped on the first record */
+    CHECK(o->beh_cursor == 1);
+    CHECK(o->y == -437);
+
+    uint32_t now = 0;
+    for (int i = 0; i < 400 && o->beh_data; i++) {
+        jg_runtime_behaviour_tick(rt, now);
+        now += 20;
+    }
+    /* ceil(394/32) = 13 steps -> exactly on the target, then kind 21. */
+    CHECK(o->y == -43);
+    CHECK(o->beh_kind == 21);
+    CHECK(g_call_n >= 1 && g_calls[0] == 96);
+    CHECK(o->beh_data != NULL);      /* kind 21 stays on the record */
     jg_runtime_destroy(rt);
     return 0;
 }
@@ -3889,6 +4003,7 @@ int main(void) {
     if (test_builtin_90_91()) return 1;
     if (test_object_timers()) return 1;
     if (test_builtin_behavior_types()) return 1;
+    if (test_bugdrop_card_records()) return 1;
     if (test_builtin_type15_lifecycle()) return 1;
     if (test_builtin_math()) return 1;
     if (test_builtin_fixed_point()) return 1;

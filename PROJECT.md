@@ -447,6 +447,20 @@ step-id *value*. `v0022` (uid 0x22) is a host-set **phase selector** that the
 menu scripts dispatch on (1403..1406 create the warthog object `res1447`); it
 is the remaining blocker for the menu pose.
 
+**Builtin 90/91 build records (2026-12-08)** — `findings/behaviour_records.md`
+§15. The 21-case dispatcher's builders call `FUN_1000_52c6(kind, obj)` →
+`FUN_1000_5d06`, so an object can hold several records at once. Builtin 90
+(S_067) first calls `FUN_1000_5324`, which rewinds the array, so **90 replaces
+the block and 91 appends**. Kinds 1, 9, 16 and 21 are ported that way
+(`runtime.c` cases 90/91) with their exact layouts; kinds 5/7/8/10..22 still
+feed the field model. Two timing corrections came with the port: 45b2 case
+0x10 arms **timer B** with S_041 (the port had S_041/S_036 swapped), and kinds
+5/9 tick on timer B (`due_b`/`interval_b`, `+0x14`/`+0x1C`), not timer A. The
+record-size table also gained kinds 3/4/18/19/20/21 (21 = 14, which is now
+load-bearing). Bug Drop's card page is the test case: four `91(109, …)` calls,
+`y = -437 → -43` in 13 steps at 41 ms, then a kind-21 callback
+(`test_bugdrop_card_records`).
+
 **Frame windows (2026-12-07)** — kinds 1 and 15 share `FUN_1000_6364`
 (`findings/descriptor_bank.md` §8): `6364(last, first, current, obj)` writes
 `obj+0x48/+0x4A` (window), `obj+0x53` (direction), `obj+0x55` (`last !=

@@ -804,6 +804,12 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
     for (size_t i = 0; i < n; i++) {
         jg_object *o = &objs[i];
         if (!o->visible || o->hidden) continue;
+        /* Builtin 90/91 appended records (beh_owned): the behaviour walker
+           (jg_runtime_behaviour_tick) owns that object's animation and its
+           due_a/due_b timers. Ticking it here as well would let the generic
+           re-arm skeleton below consume those deadlines and advance the
+           frame, which the original (S_001 -> 4b16/35cc/3f34) does not do. */
+        if (o->beh_owned) continue;
 
         /* Type-5 path follow (JUNGS01 FUN_1000_1868 + FUN_1000_1810).
            Timer B (due_b / interval_b) advances one frame per fire. */
@@ -838,45 +844,10 @@ size_t jg_scene_animate(jg_scene *s, uint32_t now_ms) {
             continue;
         }
 
-        /* Type 1 (FUN_1000_35cc): timer-A driven frame animation. The
-           interval is resolved each fire from the uid in bparam[2]; the
-           total frame count is |b-a|+1 (0 for absolute = already done). */
-        if (o->behavior == 1) {
-            if (o->behavior_frames == 0 || o->frame >= o->behavior_frames)
-                continue;
-            if (o->due_a && (int32_t)(now_ms - o->due_a) >= 0) {
-                o->interval_a = (uint16_t)jg_runtime_var_get(
-                    rt, (uint16_t)o->bparam[2]);
-                o->due_a += o->interval_a;
-                o->frame++;
-                o->visible = true;
-                o->visual_dirty = true;
-                fired++;
-            }
-            continue;
-        }
-
-        /* Type 9 (FUN_1000_3f34): dual-timer sprite update. Timer B is the
-           primary animation clock; timer A is a secondary (gated by +0x55 in
-           the original; v1 arms it whenever due_a is set). Both re-arm and
-           mark the object visible (the redraw helpers are the shared dirty-
-           rect pipeline, still TODO). */
-        if (o->behavior == 9) {
-            if (o->due_b && (int32_t)(now_ms - o->due_b) >= 0) {
-                o->due_b += o->interval_b;
-                o->frame++;
-                o->visible = true;
-                o->visual_dirty = true;
-                fired++;
-            }
-            if (o->due_a && (int32_t)(now_ms - o->due_a) >= 0) {
-                o->due_a += o->interval_a;
-                o->visible = true;
-                o->visual_dirty = true;
-                fired++;
-            }
-            continue;
-        }
+        /* Kinds 1, 9, 16 and 21 are no longer field-modelled: builtin 90/91
+           appends them as records (beh_owned) and the behaviour walker owns
+           them. What is left here are the constructors that still feed the
+           decoded field model (5, 7, 8, 10, 11, 12, 15, 17, ...). */
 
         /* 16 (and 13/14/15/18) have no per-frame body; 21 is a
            callback/emit operation, not an animation. */

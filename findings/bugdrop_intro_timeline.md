@@ -370,13 +370,24 @@ is exactly what `--script 113 --ticks 300` shows:
 
 -- the text and buttons are created (as on the device) but the paper stays at
 the rolled-up `y = -437` because the type-9 record never runs. The type-9 body
-is also still unported: `FUN_1000_3f34` → `FUN_1000_3ee2` steps a counter at
+was also unported then: `FUN_1000_3f34` → `FUN_1000_3ee2` steps a counter at
 record `+0x12` up to `+0x14` and sets the object to
 `x0 + (x1-x0)*t/steps, y0 + (y1-y0)*t/steps` via `FUN_1000_37ca(1,0,…)` --
-i.e. an absolute linear interpolate, not the frame counter the engine advances
-today.
+i.e. an absolute linear interpolate, not the frame counter the engine advanced
+then.
 
-So the remaining work on the card is, in order: (1) the 90/91 append model
-(`FUN_1000_52c6`/`5d06` + the 22-kind walker), (2) behaviour type 9's linear
-move, (3) the load-order question (why the port's script 93 runs at load and
-the device's does not). Only (3) needs the oracle.
+**Resolved the same day (2026-12-08):** (1) and (2) are ported -- the four
+`91(109, …)` calls now append four records to the card's block (`runtime.c`
+cases 90/91; layouts and the append-vs-replace split in
+`findings/behaviour_records.md` §15). `test_bugdrop_card_records` drives the
+exact sequence: the paper travels `y = -437 → -43` in 13 steps
+(`ceil(394/32)` from `FUN_1000_44e8`) at the kind-16 interval (41 ms, S_041 =
+timer B) and then sits on the kind-21 callback (script 96, param 0).
+`--script 113` on JUNGBUGD now logs `beh append obj=0x006d kind=1/16/9/21
+size=52`.
+
+What is left on the card is (3), the load-order question: the port's script 93
+creates the card at load, so `108(0,1)` hides it and `101(109)` is a no-op. A
+hidden object does not tick (S_001 gates on `obj+0x5C`), so the record block is
+inert in the port until the card is created after the hide-all. Only (3) needs
+the oracle.
