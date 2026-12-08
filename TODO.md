@@ -663,6 +663,16 @@ plays bytes.
 - [ ] [L2] Verify against DOSBox audio captures (the capture hooks exist in this
       environment) rather than by decode + unit tests alone; all 628 shipped
       streams are 16-bit, so the 8-bit source path has no corpus witness.
+      **Blocked 2026-12-07: the oracle is digitally silent.** The ZMBV AVI
+      capture *does* carry a 48 kHz stereo PCM track, and the instance's mixer
+      is up (SB16 `A220 I7 D1 H5 T6`), but two captures spanning the menu, the
+      Bug Drop intro and the logo screen (12.7 s / 5.9 s) decode to all-zero
+      samples. `SYSTEM.INI` has `sound.drv=mmsound.drv` with no
+      `[sndblst.drv]` Port/IRQ/DMA section, so Windows' waveOut never
+      initialises (JUNGA01.DLL is a `waveOut*` client). First step is
+      therefore a guest audio setup (Control Panel -> Drivers -> MMSound with
+      the SB16 settings) or a DOS-side player to prove the mixer path; see
+      `findings/bugdrop_intro_timeline.md` §8.
 
 ### P2 — Sprite object model + composite objects
 - [x] Descriptor bank / object field model decoded (2026-12-03) —

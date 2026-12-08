@@ -220,3 +220,27 @@ and one button's frame index is off. Neither is the card-object model.
 4. Re-run the tick sweep against the five timeline frames instead of the
    single final-card capture; the pre-roll frames are the more valuable gate
    because they are 11 of the intro's 12 seconds.
+
+## 8. The rules card waits for input, and the oracle is silent
+
+Two side results from driving the same session further.
+
+**The card is an input-waiting screen.** The "static from t=11.8 s" above is not
+the intro finishing: clicking the card's `OK` button (screen ~320,329) advances
+the device to a **"PLAYER CHOOSE YOUR LOGO"** screen, so the intro's last phase
+blocks on a click. Captured frame of that screen is in the session log; the
+port ignores the same click entirely (`jg_dump_frame JUNGBUGD.BIN --ticks 900
+--mouse 320,329 --click 320,329:800` versus no click: **0 differing bytes**,
+script calls unchanged at 91), because the card assembly and its click regions
+come from the path the port does not run (script 113 -> 95 -> 114).
+
+**The oracle produces no audio at all.** `capture/video/start` writes a ZMBV
+AVI that does carry a `pcm_s16le 48000 Hz stereo` track, and the instance's
+mixer is up (`MMSYSTEM`/waveOut is what JUNGA01.DLL uses; SB16 configured as
+`A220 I7 D1 H5 T6`). Two captures of the menu -> Bug Drop intro -> logo screen
+(12.7 s and 5.9 s) decode to **digital silence** (peak sample 0), so the guest
+never emits a wave. `SYSTEM.INI` has `sound.drv=mmsound.drv` but no
+`[sndblst.drv]` Port/IRQ/DMA section, which is the likely reason waveOut never
+initialises for Windows apps. Until the guest's wave driver is configured (or
+a DOS-side player proves the mixer path), the L2 item "verify against DOSBox
+audio captures" cannot be started: there is nothing to capture.
