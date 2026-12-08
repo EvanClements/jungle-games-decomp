@@ -157,7 +157,34 @@ res72 (the waterfall), where the uids *are* bank frames of the object — so the
 handler has to tell them apart (a uid whose target resource is type 15 with its
 own bank vs a type-1 sprite uid).
 
-## 6. Next steps
+## 6. The rest state reproduces: 96.4 %
+
+Forcing the two things this note concludes -- run script 113 after `run_main`,
+then unhide object 0 and put it at **y = -43** -- and comparing against the
+device's t11b frame:
+
+| state | exact match vs t11b | vs the pre-roll (t+1 s) |
+|---|---|---|
+| port as shipped (card at y 0, no text) | 73.1 % | 64.9 % |
+| + script 113 | (card hidden) | 92.3 % |
+| + 113 and the rest state | **96.4 %** | -- |
+
+The remaining 10.3 k px are three clusters, all real and all content the port
+still does not create (see the render at
+`$ORACLE_DIR/refs/JUNGBUGD_intro_t11b.raw.bin`):
+
+| cluster | what it is |
+|---|---|
+| (148,0)-(298,68) 6.5 k | **Timon's head** hanging over the card's top edge |
+| (361,2)-(455,69) 2.3 k | **Pumbaa's head**, same |
+| (224,317)-(269,339) 824 | the third toolbar button is drawn with the wrong glyph (object 22, index 120) |
+
+So the card's paper, banner, text, buttons, rods and position are all correct;
+the two heads are separate objects created by a path that is still missing
+(not script 116 -- calling it too changes nothing), and one button's frame
+index is off. Neither is the card-object model.
+
+## 7. Next steps
 
 1. Teach kind 2 (or a new behaviour kind) to draw an *object list*, so object
    20's table can drive the intro; check it against the t00/t04 captures.
@@ -166,6 +193,7 @@ own bank vs a type-1 sprite uid).
    reach `571(0)` on its own).
 3. Then the reveal: object 0 from y = -437 to -43 over ~0.4 s, then the text
    and buttons.
-4. Re-run the tick sweep against the five timeline frames instead of the single
-   final-card capture; the pre-roll frames are now the more valuable gate
-   because they are 11 of the intro's 12 seconds.
+4. Find the creator of the two heads over the card's top edge.
+5. Re-run the tick sweep against the five timeline frames instead of the
+   single final-card capture; the pre-roll frames are now the more valuable
+   gate because they are 11 of the intro's 12 seconds.
