@@ -1091,10 +1091,12 @@ must not be built on.
       card over several seconds. Scores: **64.9 %** against the +1 s pre-roll
       capture, **73.6 %** against the fully-unrolled card.
       Two concrete gaps:
-      (a) the card's **text and buttons are missing** in the port (blank paper):
-      the table shows objects with a valid anchor but an empty box
-      (`1 8ca9 x=246 y=45 (0,0,0,0)`), i.e. `resolve_sprite` failing on an empty
-      or out-of-range type-15 bank -- the same class as the menu's creation gate;
+      (a) the card's **text and buttons are missing** in the port (blank paper).
+      The empty boxes in the object table are a red herring: object 1 renders
+      when drawn alone (`--only 1` -> (558,4)-(573,26), a score digit, its
+      type-10 frame resolving to sprite 975), so the text simply is not part of
+      any object the port creates -- find who creates it (the original's card
+      text is one large sprite block);
       (b) **nothing animates**: objects 18/19 carry behaviour blocks (495/496)
       and frame 28, but no tick, timer or script advances after ~0.5 s.
       Next: trace the behaviour tick (`JG_TRACE_BEH=1`) and the empty-box

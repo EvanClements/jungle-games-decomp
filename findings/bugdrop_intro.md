@@ -59,9 +59,13 @@ several objects have a *valid anchor but an empty box*:
  18 938a    8bb  494   15     0     0   1   0  495 -         28 (313,228,380,287)
 ```
 
-An empty box with a non-zero anchor means `resolve_sprite` failed — the
-type-15 bank gave no drawable sprite for the object's frame (empty bank, or a
-frame index past the end). That is where the text sprites most likely live.
+The first reading of these empty boxes was "`resolve_sprite` failed", but that
+is **not** what they are: rendering object 1 alone (`--only 1`) gives it a small
+box, (558,4)-(573,26) — a score digit, and one of its type-15 frames names a
+type-10 hot-spot override (res 475 -> sprite 975, hot (0,-270)), which resolves
+fine. Why the same object reports an empty box in the full render is unexplained
+(possibly the dirty-rect pass' per-object rect) and is **not** where the card's
+text is. The text is simply not part of any object the port creates.
 
 **(b) Nothing animates.** Object 18/19 carry behaviour blocks (`beh 495/496`)
 and frame 28, yet the rendered frame never changes and no script runs after
