@@ -796,6 +796,19 @@ plays bytes.
       cold-boot, click the sign, read the byte after the pre-roll. Meanwhile
       the port's pre-roll is **20** objects (not 21) against the device's
       counter 22, and the card is object 0.
+      **Measured 2026-12-08 (`findings/bugdrop_intro_timeline.md` §12):
+      that one create is the entire gap.** Pointing script 93's create word at
+      an unused variable (`0x0688` -> `0x0000`, a 2-byte patch to a copy of the
+      container) makes the load-time create fail the way the device's does and
+      moves the port from **59.0 / 58.6 %** (`t00` / `t04`) to **93.0 /
+      92.6 %** for the pre-roll, and from **67.3 %** to **94.8 %** against the
+      device's settled card (`t11b`). So the reveal chain, the slide and the
+      card's text/buttons are all correct; nothing else needs fixing. **Open
+      decision:** express the missing object either as a *documented
+      divergence* (deny the load-time create for this object) or as a 16-bit
+      **heap model** for the resource cache -- the real mechanism is a failed
+      `RESLOADRESOURCE`, so only a heap model can be faithful. Gate whichever
+      one on 93.0 % / 94.8 %.
 - [ ] [L7] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
       `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
       byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which

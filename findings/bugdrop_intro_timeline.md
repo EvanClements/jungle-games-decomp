@@ -547,3 +547,57 @@ therefore be about the *sprite data* being unavailable at that moment --
 `FUN_1000_1278`'s `FUN_1000_606e` resolving the first frame's **far pointer**
 -- i.e. a resource-*load* state, not a classification the port can express
 today. That is the real remaining work for this item.
+
+## 12. The reveal path is correct: 94.8 % once the card is not created at load
+
+2026-12-08, after the record port. §10 predicted "if the card object does not
+exist before 113 runs, the reveal works"; §11 confirmed the card is absent on
+the device and `findings/create_gate.md` showed the cause cannot be derived from
+the content. This section measures the port's reveal path directly, by taking
+the load-time create out of the *content* instead of the engine.
+
+**The experiment needs no code change.** Script 93's last record is a 4-byte
+`tag 0x0002, word 0x0688` (the variable that holds handle 109). Pointing it at
+an unused variable (`0x0688` -> `0x0000`) makes the load-time create resolve to
+handle 0, fail `RESGETTYPE`, and create nothing — exactly the state the device
+shows — while leaving every other script and the reveal untouched:
+
+```
+$ cp "$JUNGLE_DATA/JUNGBUGD.BIN" /tmp/BUGD_nocreate.BIN
+   # res93 is 77 bytes at file offset 0x4D6AB5; patch its last word
+   # (0x4D6AFE) from 88 06 to 00 00
+```
+
+Measured with `tools/compare_frames.py --allow-unexplained` (the refs carry the
+guest's white pointer arrow, 73 pixels, which is not a container colour):
+
+| engine frame | reference | coverage | exact match |
+|---|---|---|---|
+| pre-roll, card created at load (shipped) | `t00` / `t04` | 100.8 / 101.0 % | **59.0 / 58.6 %** |
+| pre-roll, `0x0688` -> `0x0000` | `t00` / `t04` | 100.7 / 100.9 % | **93.0 / 92.6 %** |
+| `--script 113 --ticks 300`, shipped | `t11b` (settled card) | 100.5 % | **67.3 %** |
+| `--script 113 --ticks 300`, `0x0688` -> `0x0000` | `t11b` / `t25` | 100.6 % | **94.8 %** |
+| as above | `t11a` (card mid-slide) | 100.3 % | 60.0 % |
+
+Three things fall out.
+
+* **The card page is right.** With no load-time card, `108(0,1)` hides the
+  intro's objects, `101(109)` creates the card *after* the hide, the four
+  `91(109, …)` records append and the paper slides from `y = -437` to `-43`
+  (box `(93,0,547,393)`, 27 objects, 8 drawn) — 94.8 % against the device's
+  settled card, which is the same number as the pre-roll and leaves nothing
+  card-specific to fix.
+* **The shipped-content score is lower for a *structural* reason, not a
+  rendering one.** Comparing the shipped scene against `t11b` (67.3 %) compares
+  "card still hidden from the load-time create" with "card visible": the object
+  exists, so 101 is a no-op and the record block is inert. `t11a` (mid-slide)
+  scores 60.0 % for the same reason.
+* **The whole Bug Drop gap is that one create.** Nothing else moves when it is
+  patched out: the pre-roll, the reveal and the settled card all land in the
+  93-95 % band the menu already reaches.
+
+**What the port still needs** is a way to *not* create that object at load. The
+mechanism is a failed `RESLOADRESOURCE` (I/O or 16-bit heap) and nothing in the
+content selects it (`findings/create_gate.md` §3-§5), so it is a documented
+divergence or a heap model — not a resolve test. The two frames above are the
+number to gate either one on: **93.0 % pre-roll, 94.8 % settled card.**

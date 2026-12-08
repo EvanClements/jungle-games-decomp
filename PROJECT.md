@@ -2303,7 +2303,12 @@ container→sprite→LZW/scatter→palette pipeline, clean under ASan+UBSan.
       this seam is a no-op; what is left is the *cause* of the card's
       load-time absence (failed create vs created-then-destroyed), which needs
       a marker patch in the guest, not a breakpoint -- the oracle's API has
-      none.
+      none. **Measured the same day: that one object is the whole gap** -- with
+      script 93's create word patched to an unused variable the port goes from
+      59.0/58.6 % to **93.0/92.6 %** on the intro's pre-roll and from 67.3 % to
+      **94.8 %** against the device's settled card, so the reveal chain, the
+      slide and the card's text/buttons are already right
+      (`findings/bugdrop_intro_timeline.md` §12).
 
 ### Phase 4 — Game correctness
 
