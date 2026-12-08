@@ -1749,9 +1749,17 @@ static void hot_apply(jg_runtime *rt, const uint8_t *rec, uint16_t len) {
     }
 
     if (uid_a == 0) {                /* register/refresh a rectangle */
+        /* The record's coordinates are *world* coordinates (res129's
+           full-screen region is (-400,-300)-(400,300)); shift them into the
+           screen space the mouse point and the object rects use. */
+        int16_t ox = 0, oy = 0;
+        if (rt->ops.view_origin)
+            rt->ops.view_origin(rt->ops.ctx, &ox, &oy);
         int16_t rect[4];
-        for (int i = 0; i < 4; i++)
-            rect[i] = (int16_t)resolve_word(rt, rd16(rec, 6 + 2 * i));
+        for (int i = 0; i < 4; i++) {
+            int16_t v = (int16_t)resolve_word(rt, rd16(rec, 6 + 2 * i));
+            rect[i] = (int16_t)(v + ((i & 1) ? oy : ox));
+        }
         jg_hot_group *g = NULL;
         for (size_t i = 0; i < rt->hot_count; i++)
             if (memcmp(rt->hot_groups[i].rect, rect, sizeof rect) == 0) {

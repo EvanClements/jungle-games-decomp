@@ -3438,6 +3438,57 @@ static size_t click_region(buf_t *b, uint16_t uid_a, uint16_t uid_b,
     return b->n;
 }
 
+/* Tag-0x04 region rects are recorded in the *world* space of the centred 7L
+   view (JUNGMAIN's res129 registers (-400,-300)-(400,300), the whole 800x600
+   world), while the mouse dispatch tests screen coordinates. The port shifts
+   them once at registration through `view_origin`; with the 640x480 viewport's
+   (319,239) a world rect (-33,52)-(-5,78) becomes (286,291)-(314,317). */
+static void click_view_origin_640(void *ctx, int16_t *x, int16_t *y) {
+    (void)ctx;
+    *x = 319;
+    *y = 239;
+}
+
+static int test_tag4_region_world(void) {
+    click_log c;
+    memset(&c, 0, sizeof c);
+    c.ev.repost_at = -1;
+    c.hit = 0;                       /* nothing under the pointer */
+
+    jg_runtime_ops ops;
+    memset(&ops, 0, sizeof ops);
+    ops.res_type    = click_res_type;
+    ops.hit_test    = click_hit_test;
+    ops.call_script = event_script;
+    ops.view_origin = click_view_origin_640;
+    ops.ctx = &c;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    c.ev.rt = rt;
+
+    jg_error e;
+    buf_t b;
+    memset(&b, 0, sizeof b);
+    click_region(&b, 0, 0x8E26, -33, 52, -5, 78, 0, 0, 0);   /* res852's rect */
+    end(&b);
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+
+    size_t n_hot = 0;
+    const jg_hot_group *g = jg_runtime_hot_groups(rt, &n_hot);
+    CHECK(n_hot == 1);
+    CHECK(g[0].rect[0] == 286 && g[0].rect[1] == 291);
+    CHECK(g[0].rect[2] == 314 && g[0].rect[3] == 317);
+
+    /* The unshifted world point no longer hits; the screen point does. */
+    CHECK(jg_runtime_mouse_button(rt, 0, 60, JG_MOUSE_LEFT, true) == 0);
+    CHECK(jg_runtime_mouse_button(rt, 300, 300, JG_MOUSE_LEFT, true) == 1);
+    CHECK(jg_runtime_event_dispatch(rt) == 1);
+    CHECK(c.ev.fn[0] == (uint16_t)(0x8E26 + 0x7531));
+
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 static int test_tag4_click(void) {
     click_log c;
     memset(&c, 0, sizeof c);
@@ -3660,6 +3711,7 @@ int main(void) {
     if (test_builtin_120()) return 1;
     if (test_tag1e_queue()) return 1;
     if (test_tag4_click()) return 1;
+    if (test_tag4_region_world()) return 1;
     if (test_builtin_strcmp()) return 1;
     if (test_strcmp_pool_bounds()) return 1;
     if (test_effect_forwarding()) return 1;

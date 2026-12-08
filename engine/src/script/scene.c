@@ -396,6 +396,14 @@ static bool scene_res_data(void *ctx, uint16_t word, const uint8_t **data,
     return b.size != 0;
 }
 
+/* World->screen origin for tag-0x04 region registration: the records carry
+   world coordinates, everything else works in screen coordinates. */
+static void scene_view_origin(void *ctx, int16_t *x, int16_t *y) {
+    jg_scene *s = ctx;
+    *x = (int16_t)s->vp_x;
+    *y = (int16_t)s->vp_y;
+}
+
 /* The pixel hit/collision tests (builtins 134/138) live further down, after
    the object-rect helpers they share; forward-declare the dispatcher and the
    scene hit test builtin 111's hover tracking calls back into. */
@@ -509,6 +517,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.res_data = scene_res_data;
     ops.frame_sprite = scene_frame_sprite;
     ops.frame_count = scene_frame_count;
+    ops.view_origin = scene_view_origin;
     ops.hit_test = scene_hit_test;
     ops.string_get = scene_string_get;
     ops.ctx = s;

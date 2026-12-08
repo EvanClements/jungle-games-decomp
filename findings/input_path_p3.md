@@ -226,6 +226,54 @@ Documented divergences: the `payload+0x11` / `payload+6` path is not modelled
 disable is a flag plus a stamp on registered slots instead of a write to every
 loaded payload; a full table drops the record (the original grows it).
 
+### 6.2 The region records, from the corpus (2026-12-07)
+
+A full walk of the type-14 streams finds **58** tag-0x04 records in JUNGMAIN,
+18 bytes each, so the field list above is really **nine words**
+`{tag, uid_a, uid_b, w0, w1, w2, w3, f0, f1}`. The earlier "f0, f1, f2, pad"
+list guessed one word too many: the `f1`/`f2` pair must share a word, and no
+shipped record sets either (all ten control-branch candidates are zero), so
+the exact split stays unread.
+
+Two populations, and the corpus uses both:
+
+- **`uid_a != 0`** (48 records): per-object scripts. res533 is the menu wiring:
+  the eight items get `uid_b` = `0x8D05..0x8D0E` (resources 566..575), e.g.
+  `04 00 4a 8b 0e 8d 00 ...` is the SLINGSHOOTER object `0x8B4A` -> script
+  `0x8D0E` = res575 -> res576. This is what makes the *sprite* the click
+  target: `FUN_1008_2b04` runs `payload[0]` for the hit object, so a click
+  anywhere on the sign's pixels activates the item and the region table is
+  only the fallback for objects that have no script.
+- **`uid_a == 0`** (10 records): rectangle registrations. Their coordinates
+  are **centred world coordinates, not screen coordinates**:
+
+  | resource | world rect | + (320,240) |
+  |---|---|---|
+  | res129 | (-400,-300)-(400,300) | the whole 800x600 world -- a full-screen region |
+  | res852 | (-33,52)-(-5,78) | (287,292)-(315,318) |
+  | res936 | (72,132)-(100,157) | (392,372)-(420,397) |
+  | res1557 | (215,-37)-(236,23) | (535,203)-(556,263) |
+  | res1557 | (203,52)-(304,109) | (523,292)-(624,349) |
+  | res1557 | (237,133)-(314,178) | (557,373)-(634,418) |
+  | res1743 | (-399,-58)-(-189,188) | (-79,182)-(131,428) |
+  | res2429 | (83,-302)-(200,-252) | (403,-62)-(520,-12) |
+  | res2429 | (149,-271)-(288,-207) | (469,-31)-(608,33) |
+  | res2429 | (160,-209)-(255,-158) | (480,31)-(575,82) |
+
+  res129's `(-400,-300)-(400,300)` is the tell: the rect space is the
+  800x600 *world* centred on (0,0), and `FUN_1008_26e2` maps a client point
+  into it (`world = client - (320,240)` for the 640x480 view). None of the ten
+  rects sits on a sign's face -- they are the small strips near the poles and
+  the water, and three are above the visible area at 640x480.
+
+**Engine divergence:** `jg_scene`'s region table stores these rects as-is and
+tests screen coordinates against them, i.e. every registered region is offset
+by (320,240) and the fallback path cannot fire correctly. It is invisible in
+the menu today only because the object scripts win first (`payload[0] != 0`);
+a screen-correct port has to subtract the view origin when registering. The
+right fix is at the `ksy`/scene layer: convert `w0..w3` with
+`world -> client` once, at registration, not per hit test.
+
 ## 7. The action layer, fully decoded and ported (2026-12-04)
 
 Three image-data constants settle the semantics:

@@ -1030,32 +1030,31 @@ must not be built on.
       painted pixels; ~19 s, ctest `pack_gate`). Not converted: the bytecode
       itself -- the VM still interprets the shipped command streams; an IR would
       replace the pack's slot 5, which is why the pack is the seam.
-- [ ] [B1] Menu hover **works**; the click handler still fires nothing.
-      Ground truth as of 2026-12-07 (`findings/oracle.md`, "B1: the menu's
-      pointer"): `tools/oracle_mouse.py` puts the guest's pointer on a screen
-      point (pin + learned ~2.0x scale, or `--blind` once the guest stops
-      drawing the cursor), and re-measured *immediately* after the move the
-      original **does** flash the SLINGSHOOTER sign orange -- 937 px inside
-      (441,99)-(525,160), from ~0.47 s to ~0.69 s after the pointer lands, then
-      blue again. Same size, same box as the engine's frame-1 variant, so the
-      earlier "the engine paints a state the original never shows" was a
-      capture-timing artifact and the hover half of B1 is closed.
-      What is left:
-      (1) **the click**. A blind press-release on the sign (the same placement
-      that produces the orange) still leaves the menu up for 6 s. The hover
-      proves `S_029` finds the object, so it is not a hit-test miss: check
-      `FUN_1008_2b04`'s gates (`DS:0x5A54/0x5A44/0x5A5D/0x5A66`), the
-      `payload+0x11`/`+0x0E`/`+0` script selection, and whether the sign relies
-      on the tag-0x04 region table instead of the object script;
-      (2) **the engine's hover schedule**: one burst per hover is faithful, the
-      port bursts twice (ticks ~1-21 and 50-60) and starts earlier than the
-      original (~16-340 ms vs ~470-690 ms) -- find what re-runs the enter and
-      where the event drain sits relative to the animate pass.
-      Decoded on the way: the hover chain is JUNGMAIN `res62` -> `111(64)`
-      (register `res64`) -> `res64` runs the hovered object's own script with
-      arg1 = enter flag -> tag 0x05 rebinds the sign to `res105` = kind 1
-      `[0,1]` interval 333 ms on the 2-frame bank `res123`; `S_039`'s frame
-      rule (`FUN_1000_6364`) is ported and tested and is *not* the cause.
+- [ ] [B1] The menu's hover **and** click both work; what is left is the port's
+      fidelity. Ground truth as of 2026-12-07 (`findings/oracle.md`, "B1: the
+      menu's pointer"; `findings/input_path_p3.md` §6.2):
+      - `tools/oracle_mouse.py probe X Y --box L,T,R,B` measures transients (pin
+        away, settle, baseline, move, sample raws with no gap). On a painted
+        menu the original flashes the SLINGSHOOTER sign **orange, 937 px in
+        (441,99)-(525,160), from ~0.47 s to ~0.69 s** after the pointer lands,
+        then blue again -- the *same* frame the engine paints. The earlier
+        "the original never highlights" was a capture-timing artifact.
+      - **The click works on the second press-release**: the first one turns
+        the sign orange *persistently* (the "selected" state) and does nothing
+        else for 60 s; a second one at the same point changes 307k pixels after
+        ~4.8 s and lands in the Slingshooter jungle scene. The earlier "a click
+        starts nothing" was one click short.
+      - The chain: `FUN_1008_2b04` -> the hit object's `payload[0]` script
+        (JUNGMAIN `res533` assigns the eight items theirs; the sign's is
+        `0x8D0E` = res575 -> res576, whose `if (v1389 == 2)` arm differs
+        between the two clicks). The **region table is only the fallback**, and
+        its rects are **centred world coordinates** (res129 registers
+        `(-400,-300)-(400,300)`), so the engine's screen-coordinate region
+        table is offset by (320,240) -- fix that at registration.
+      Next: reproduce the two-click activate in the engine end-to-end (add a
+      `--click X,Y` to `jg_dump_frame` and assert the Slingshooter scene
+      appears), and reconcile the hover *schedule* (the port bursts twice and
+      starts ~0.4 s early -- the event drain vs the animate pass).
 - [ ] [L7] Then per-minigame: Bug Drop (closest), Hippo Hop, Burper, Jungle
       Pinball, Slingshooter; then intro/credits/options/score screens.
 

@@ -446,13 +446,18 @@ What still differs is the *schedule*, and the click:
   earlier and the gap is shorter -- the engine's event drain and animate pass
   are ordered differently from the original's main loop. Worth reconciling,
   but it is a timing divergence, not a content one.
-- The click half is unchanged: a blind press-release with the pointer verified
-  on the sign (same placement that produces the orange) still leaves the menu
-  up for 6 s. Since the hover path proves `S_029` finds this object, the click
-  failure is *not* a hit-test miss -- look at the button path itself
-  (`FUN_1008_2b04`'s gates `DS:0x5A54/0x5A44/0x5A5D/0x5A66`, the
-  `payload+0x11`/`+0x0E`/`+0` script selection, and whether the tag-0x04
-  region table is what the sign relies on).
+- The click half **works, on the second click** (measured 2026-12-07 on a
+  fresh boot). One press-release with the pointer verified on the sign leaves
+  the menu up but turns the sign **orange and keeps it there** (the persistent
+  "selected" state, distinct from the ~0.2 s hover flash); a second
+  press-release 60 s later -- same point, no other input in between -- changes
+  307k pixels after ~4.8 s and lands in the **Slingshooter jungle scene**. So
+  the earlier "a click starts nothing" was a one-click-only measurement: the
+  first click selects, the second activates. The port has to reproduce that
+  two-click sequence (`FUN_1008_2b04` -> `payload[0]` script; JUNGMAIN
+  `res533` assigns the eight menu objects their scripts, the sign's is
+  `0x8D0E` = res575 -> res576, whose `if (v1389 == 2)` arm is the one that
+  differs between the two clicks).
 
 The sprite path `FUN_1008_23c8` also *drags* the hit object by the pointer
 delta (`S_051` -> `FUN_1000_37ca` relative, last-hit point in

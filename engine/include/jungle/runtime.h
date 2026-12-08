@@ -199,6 +199,16 @@ typedef struct {
        pre-2026-12-07 port always did). May be NULL. */
     int32_t (*frame_count)(void *ctx, uint16_t handle);
 
+    /* World->screen origin for the scene's centred 7L coordinates, in pixels
+       (the viewport's (w-1)/2, (h-1)/2). The tag-0x04 region records store
+       their rectangles in WORLD coordinates -- JUNGMAIN's res129 registers
+       (-400,-300)-(400,300), the whole 800x600 world, as its full-screen
+       region -- while object rects, the hit test and the mouse dispatch all
+       work in screen coordinates, so a registered rect has to be shifted by
+       this at registration. NULL means (0,0): synthetic tests stay in plain
+       screen space. */
+    void (*view_origin)(void *ctx, int16_t *x, int16_t *y);
+
     /* Scene hit test for builtin 111's hover tracking (JUNGS01 S_029): the
        handle of the topmost object under the point, or 0. The runtime calls
        it on every mouse move while a mouse-over handler is registered. NULL
