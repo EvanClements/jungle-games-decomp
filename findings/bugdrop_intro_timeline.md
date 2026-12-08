@@ -450,3 +450,52 @@ the type-15 uid and the `+0x0C` sentinel).
   the menu), but +0/+2 read as 0 and +4 as 0x0101 on every entry, so either
   the list holds descriptors or some fields moved. The count and the offsets
   are trustworthy; treat the field columns as exploratory.
+
+### 11.1 Why the load-time create fails: the chain, and what is missing
+
+The create path is `FUN_1008_5e9a` (JUNGLE, the tag-0x02 handler) →
+`S_009` (JUNGS01 `1000:15b0`) → `FUN_1008_5fdc` → `S_003` (`1000:141e`) →
+`FUN_1000_1278`, with `FUN_1008_56c2` as the teardown when a step returns 0:
+
+* `5e9a` resolves the record's word through the uid store (`v0688` = 109) to a
+  handle, looks up the descriptor, and — when it has no object yet — calls
+  `S_009(0, 0, type15_payload, ctx)`.
+* `S_009` only skips the frame work when *both* sprite args are 0 (they are):
+  it allocates a 0x5F-byte object (`FUN_1000_10c8`, inserted into the list
+  **sorted by `obj+0x38`**, count at `ctx+0x87C`) and returns it.
+* `5e9a` then calls `FUN_1008_5fdc(payload+0x10, payload+4, payload+0x14,
+  ...)`: `payload+4` is the **frame count** and `payload+0x14` the frame word
+  list. Each word is resolved **through the script variables** (`uid < 0x159F
+  -> DS:0x151E + 2*uid`, i.e. `jg_runtime_var_get`), then classified with
+  `RESGETTYPE`: types 1/0x10/10 are sprite frames appended to a local batch,
+  8 counts, 7/4 cache; anything else is resolved with `FUN_1008_669c(type,
+  uid)` and a 0 there **breaks out** (failure). Each batch is handed to
+  `S_003`, which builds the object's 4-byte far-pointer frame array; the
+  first batch triggers `FUN_1000_1278`, which resolves the first frame's
+  sprite far pointer (`FUN_1000_606e`) and builds the object's box from the
+  sprite header. A 0 from either aborts the create and `5e9a` tears the
+  object down with `FUN_1008_56c2`.
+* The reachable failure is therefore **the first frame's sprite not being
+  resolvable at that moment**, not the uid or the handler.
+
+The card's type-15 payload (`JUNGBUGD` res109, 30 bytes) is
+
+```
++0x00 0, +0x02 1 (frames), +0x04 1, +0x0C 0xFC17 (initial sprite uid),
++0x10 0 (the 5fdc "strict" flag), +0x14 0x8B3D (frame uid = res110)
+```
+
+so one frame, resource 110. `0xFC17` resolves to handle `0x7148` (29000) — and
+in the live object list at the card page the records carry `+0x02 = 29000`,
+i.e. the object's initial-sprite handle, which confirms the card's object is
+in the table once the reveal has run (and absent before it, section 11).
+
+**Port consequence.** The port has no notion of "this sprite is not loaded
+yet": `object_create_from_word` only checks the type-15 uid and the `+0x0C`
+sentinel, and its frame resolution is synchronous. Reproducing the device
+therefore needs either a *frame-sprite availability* state on the resource
+seam (what `606e` tests) or a scene-init phase model. The grounded next step
+is to attach the per-frame-resolvability check from `5fdc`/`606e` to creation
+and measure the corpus: if the port's sprites are always resolvable the gate
+is a no-op there, which would prove the difference is load *timing* rather
+than a condition the port can currently express.

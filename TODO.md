@@ -765,8 +765,18 @@ plays bytes.
       which is why its card exists at load and its 113 adds only five
       objects. Measurement and tooling: `findings/bugdrop_intro_timeline.md`
       §11, `tools/oracle_objects.py`.
-      **Next:** model the frame-array-build condition as the creation gate
-      (below), then the card appears only at the reveal.
+      **Mechanism (11.1):** the create chain is `1008:5e9a` -> `S_009` ->
+      `FUN_1008_5fdc` -> `S_003` -> `FUN_1000_1278`, and its only reachable
+      failure is the first frame's *sprite far pointer* not resolving
+      (`FUN_1000_606e`); res109's payload is one frame (res110) with initial
+      sprite uid 0xFC17 -> handle 0x7148, which the live list shows at the
+      card page (`+0x02 = 29000`).
+      **Next:** the port has no "sprite not loaded yet" state, so this needs
+      either a frame-availability condition on the resource seam (what `606e`
+      tests, attachable to `object_create_from_word`) or a scene-init phase
+      model -- then measure the corpus. If every port sprite resolves at
+      create time the gate is a no-op, which would prove the gap is load
+      *timing*, not a condition the port can express today.
 - [ ] [L7] **The draw gate `obj+0x4E` and the creation default (found 2026-12-08).**
       `FUN_1000_36a2` (`1000:36a2`) paints nothing while `+0x4E` is 0; the
       byte is set by `S_043` (`1000:3a9e`, `= 1 - (frame count == 0)`) which

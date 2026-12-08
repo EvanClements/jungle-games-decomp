@@ -470,7 +470,8 @@ reveal (28, +6 = card + 4 buttons + text, and −6 on Esc). Since `res988` runs
 `559 -> 62 -> 93` unconditionally at load and no record can destroy the card,
 the original's load-time *creation* must fail — the `S_009` -> frame-array
 build (`S_003` -> `FUN_1000_1278`) gate, not a script-order difference. Detail:
-`findings/bugdrop_intro_timeline.md` §11.
+`findings/bugdrop_intro_timeline.md` §11 (the create chain and why its only
+reachable failure is the first frame's sprite pointer: §11.1).
 
 **Frame windows (2026-12-07)** — kinds 1 and 15 share `FUN_1000_6364`
 (`findings/descriptor_bank.md` §8): `6364(last, first, current, obj)` writes
