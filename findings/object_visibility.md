@@ -193,26 +193,28 @@ Landed-and-reverted experiment (both directions measured, 2026-12-08):
 
 Both experiments were reverted; `ctest` is 20/20 on the committed tree.
 
-## 7. What this leaves open
+## 7. What this leaves open (F1 probe run: 113 is the reveal)
 
-The card is the *only* content that needs "created but not drawn", and no
-shipped record hides or moves it, so exactly one of these is true — the
-distinguishing experiment is still missing:
+F1 during the pre-roll makes the **full RULES/KEYBOARD card appear at once**
+(frames in `$ORACLE_DIR/refs/JUNGBUGD_f1_before.png` / `_f1_card.png`, detail
+in `bugdrop_intro_timeline.md` §9). So:
 
-* the device reaches script 93 **later than the port does** (the port's chain
-  is `988 → 559(2,…) → 111 → 561 → 62 → 93`; if the device only calls
-  `559(2,…)` at reveal time, the card is simply not created during the
-  pre-roll and `+0x4E` never enters into it);
-* or `S_043` is *not* the only creation-time setter of `+0x4E` and the device
-  paints the card only after the reveal's first tick for some other reason
-  (e.g. the card object is created at y = −437 and moved at 11 s by a path
-  we have not found — but no record carries its handle, so this needs a
-  computed handle).
+* `res63`'s `VK_F1 -> uid 0x8B40` slot is the card's **reveal builder**
+  (script 113 -> `95(4,114,0,0,1,7,6)`), not a hide;
+* the pre-roll really has **no card at all**, so the port is wrong in a
+  different place than §3 alone suggests: the port's own run of script 113
+  lands at `y = -437, hid = 1` (the 2026-12-07 boot-call experiment), while
+  the device lands at the card at rest. **The port's 113 -> 95 -> 114 chain
+  diverges**, and that is the next concrete thing to fix -- it is testable
+  without the oracle by diffing against `JUNGBUGD_f1_card.png`;
+* the F1 card sits ~16 px lower than the intro's own 11 s reveal (paper rows
+  85..355 vs 69..345 in `JUNGBUGD_intro_t11b.raw.bin`), so the help path and
+  the intro path are not quite the same placement.
 
-Cheapest next probe: on the live oracle, press **F1** during the pre-roll.
-`res63` registers `VK_F1 → uid 0x8B40` = script 113, the script that rolls
-the card to `y = -437`, hides it and creates the text/buttons. If the device
-*shows* the card when F1 is pressed, 113 is the reveal builder and the
-pre-roll's state comes from the reveal being scheduled later — i.e. the first
-explanation. If nothing changes, the card is already in 113's state and the
-mechanism is the second.
+What is *not* settled is how the device's 11 s reveal is scheduled: the card
+must be created by something the port also runs (script 93 at load, or 113 at
+reveal), and the 11-second gap still has no identified trigger. Recorded
+options, in order of cheapness to test: dump the port's 113 chain with
+`JG_TRACE_TAGS=1` and compare its moves with the device's rest position;
+then look for a tag-0x13 timer that calls 113 (none of the 83 shipped timer
+records names `0x8B40`, but a computed uid would not show up in that census).

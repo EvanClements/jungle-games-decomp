@@ -1171,11 +1171,20 @@ must not be built on.
       `+0x0C` is the object's **group id** (`obj+0x38`), not an initial
       sprite, and `S_009` cannot fail on a bogus handle -- the real creation
       failure is the frame-array build (`1008:5fdc` -> `S_003` ->
-      `1000:1278`). Next probe: press **F1** during the pre-roll on the live
-      oracle (`res63` maps VK_F1 -> `uid 0x8B40` = script 113, the roll/hide
-      builder) -- a visible card means 113 is the reveal and the port merely
-      creates it too early; nothing means the card already sits in 113's
-      state.
+      `1000:1278`).
+      **F1 probe run (2026-12-08): script 113 is the card's reveal builder.**
+      Pressing F1 at t+8 s of the pre-roll on the live oracle makes the full
+      RULES/KEYBOARD card -- paper, banner, key tables, buttons -- appear
+      within 0.45 s and then stay byte-identical (frames kept in
+      `$ORACLE_DIR/refs/JUNGBUGD_f1_before.png` / `_f1_card.png`). So the
+      pre-roll truly has *no* card, and the port's own run of 113 (which
+      lands at `y=-437, hid=1`) is where it diverges: **fix the port's
+      113 -> 95 -> 114 chain to end at the rest state**, testable by diffing
+      `JUNGBUGD_f1_card.png`. Note the F1 card sits ~16 px lower than the
+      intro's own 11 s reveal (paper 85..355 vs 69..345 in
+      `JUNGBUGD_intro_t11b.raw.bin`), so it is the help path, not proof of
+      the intro's placement. Still unidentified: what schedules the intro's
+      11 s reveal (`bugdrop_intro_timeline.md` §9).
 
 - [x] **Expression VM array stride — fixed 2026-12-04.** `0x06`/`0x03` now
       step one uid word (`+idx` global, `-idx` local, `+idx` for a handle

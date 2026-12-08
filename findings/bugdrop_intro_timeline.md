@@ -254,7 +254,49 @@ initialises for Windows apps. Until the guest's wave driver is configured (or
 a DOS-side player proves the mixer path), the L2 item "verify against DOSBox
 audio captures" cannot be started: there is nothing to capture.
 
-## 9. The card is the whole pre-roll gap, and nothing in the content can move it
+## 9. F1 during the pre-roll builds the card (device measurement, 2026-12-08)
+
+The probe `object_visibility.md` §7 asked for was run on the live oracle: cold
+boot -> menu -> click BUG DROP -> at **t+8 s** (well inside the 11-second
+pre-roll) press `KBD_f1`.
+
+Result: **the RULES/KEYBOARD card appears at once** -- paper, banner, both key
+tables and the four buttons -- within the next 0.45 s sample, and the three
+frames after that are byte-identical. No slide, no roll.
+
+```
+$ORACLE_DIR/refs/JUNGBUGD_f1_before.png   t+8.07 s   curtains, no card
+$ORACLE_DIR/refs/JUNGBUGD_f1_card.png     t+8.68 s   full card, at rest
+```
+
+That resolves what `res63`'s `VK_F1 -> uid 0x8B40` slot is: script 113 is the
+card's **reveal builder**, not a hide. Its whole body is
+
+```
+res0113:
+  +0x0000 IF   expr[v068b 0 != ;] else goto end     ; script 111 set v068b
+  +0x000e STMT 95 4 114 0 0 1 7 6 callscript(argc=7); the sprite-list builder
+```
+
+and the device therefore ends in the *rest* state (unhidden, text and buttons
+created), which is the state `object_visibility.md` §4 measured at 96.4 %
+agreement. Two consequences:
+
+* the pre-roll really is "no card at all" -- a card that merely sat hidden at
+  `y = -437` would have shown up the moment the object was revealed, and the
+  port's own run of 113 (the 2026-12-07 boot-call experiment) does land in
+  `y=-437, hid=1`, i.e. **the port's 113 -> 95 -> 114 chain diverges from the
+  device's**;
+* the reveal the port needs is exactly "run 113's chain and end at rest",
+  which is testable without the oracle: the device frame is in
+  `$ORACLE_DIR/refs`, and `tools/compare_frames.py` can diff it.
+
+Note the F1 card sits ~16 px lower than the intro's own 11 s reveal
+(paper rows 85..355 here vs 69..345 in `JUNGBUGD_intro_t11b.raw.bin`), so the
+help path and the intro path are not quite the same placement -- worth knowing
+before treating one as the other.
+
+## 10. The card is the whole pre-roll gap, and nothing in the content can move it
 
 2026-12-08. Follow-up measurements for §7's first item, in
 `findings/object_visibility.md`:
