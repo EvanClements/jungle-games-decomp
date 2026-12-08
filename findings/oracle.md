@@ -664,6 +664,58 @@ figure, the BURPER lettering). `findings/scene_viewport.md` has the model,
 the evidence and the per-stage numbers; a gated corpus test is still deferred
 until the animation clocks are pinned.
 
+## The player under Xvfb (2026-12-08)
+
+Everything above measures `jg_dump_frame`, which renders the engine with no
+window. The *shipped* path is `build/jungle <scene>` (`engine/src/main.c`):
+SDL3 window + texture, `jg_palette_build`'s LUT, the audio pump, and scene
+switching. None of that was tested, and a broken LUT or present path would be
+invisible to the oracle gate.
+
+`tools/player_shot.py` closes that: it starts a private **Xvfb** display sized
+exactly 640x480x24 at 96 dpi, runs the player on it, grabs the window with
+ImageMagick's `import`, and inverts the RGB back to palette indices -- the same
+W*H byte layout `jg_scene_render` writes, so the result goes straight into
+`compare_frames.py --engine-frame`.
+
+```
+python3 tools/player_shot.py --scene JUNGMAIN.BIN --ms 1200 --compare
+python3 tools/compare_frames.py --container JUNGMAIN.BIN \
+    --reference ~/.cache/jungle-oracle/refs/JUNGMAIN_menu_000.raw.bin \
+    --engine-frame /tmp/player.raw
+```
+
+Two things to know:
+
+* **The palette inversion is the raw one, not the DAC's.** `jg_palette_build`
+  maps index i to container entry i-10 verbatim (8-bit) and 0..9 to
+  transparent black. The device's capture is `expand6(v >> 2)`, so
+  `compare_frames.py`'s model applies to *device* frames; a player screenshot
+  must be inverted with the container palette as-is. The tool does exactly
+  that and reports any colour it cannot place (JUNGMAIN: 0 unexplained).
+* **The player's tick is wall-clock**, so the grabbable frame is at an unknown
+  tick. `--compare` searches a +-window for the best `jg_dump_frame` tick; the
+  agreement is what is asserted, not the tick.
+
+Measured 2026-12-08 (JUNGMAIN, 1200 ms, SDL3 on Xvfb, audio driver dummy):
+
+| comparison | result |
+|---|---|
+| best `jg_dump_frame` tick in +-250 ms | **98.43 %** exact at tick 79 (302,362/307,200) |
+| device `JUNGMAIN_menu_000` (no phase search) | **96.0 %** of reference paint |
+| device `JUNGMAIN_menu_001` / `_002` | 95.7 % / 95.5 % |
+
+The ~1.6% against the headless renderer is animation phase (the capture lands
+between ticks); the rest against the device is the same residual the oracle
+gate measures. `ctest player_gate` runs the first row and requires >= 95%;
+it exits 77 when Xvfb, `import`, Pillow, the SDL player or `JUNGLE_DATA` are
+missing, like the other corpus gates.
+
+Window scaling is part of the test: on a display that is not 640x480 SDL3
+scales the 640x480 window up (the first Xvfb grab, 800x600, came back at 1.25x
+with thousands of interpolated colours), which is why the tool pins the
+display size and rejects a screenshot that is not 640x480.
+
 ## Reproducing
 
 ```

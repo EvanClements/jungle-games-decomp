@@ -149,3 +149,18 @@ if(SDL3_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.c" AND EXISTS "${
 else()
   message(STATUS "SDL3 not found (or player sources not yet added) - skipping the jungle player executable")
 endif()
+
+# --- player gate: the SDL window presents what the headless renderer draws ---
+# Runs build/jungle on a private 640x480 Xvfb display, grabs the window
+# (ImageMagick `import`), inverts it back to palette indices and requires the
+# best jg_dump_frame tick in a 1 s window to agree on >= 95% of pixels
+# (tools/player_shot.py --compare). This is the only test of the present path:
+# palette LUT, texture upload, window size and the audio pump. Exits 77 when
+# Xvfb/import/Pillow/the SDL player are missing or JUNGLE_DATA is unset.
+if(Python3_FOUND AND TARGET jungle_player)
+  add_test(NAME player_gate
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../tools/player_shot.py
+            --scene JUNGMAIN.BIN --ms 1200 --compare --window-ms 500
+            --out ${CMAKE_CURRENT_BINARY_DIR}/player_gate.png)
+  set_tests_properties(player_gate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()

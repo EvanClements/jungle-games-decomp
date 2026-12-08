@@ -998,11 +998,13 @@ must not be built on.
       (res1); res1 runs the screen script (JUNGMAIN res57), which runs res543,
       which calls res551(step) at scene load. `jg_script_exec` now implements
       tag 0x15 (`{tag, u16 uid}`, argc 0) instead of forwarding it to the
-      effect hook. Verified: res1 -> 57 -> 543 -> 551 -> 556 at load, and
-      **res559 runs once per frame** through the ported kind-21 callback
-      (100 calls / 100 ticks). Oracle unchanged at 94.2% (the first step only
-      re-binds the pose; the step cycle itself is res559's own frame table).
-      Analysis and the full call graph: `findings/timeline_start.md`.
+      effect hook. Verified: res1 -> 57 -> 543 -> 551 -> 556 at load.
+      Correction (2026-12-08): 559 does **not** run every frame. Its kind-21
+      record is appended *behind* res581's `{20, 12, 1}` block, so it fires
+      only once that block's 5-frame/83 ms pose window has finished and the
+      walker reaches it (`runtime.c` beh_tick case 21); the old single-record
+      model fired it from the field model on every frame. Analysis and the
+      full call graph: `findings/timeline_start.md`.
 - [x] **Harness gated as a corpus test (2026-12-04).** `oracle_menu`
       (`engine/tests/oracle_gate.py`) runs `jg_dump_frame` through
       `tools/compare_frames.py` and fails below the floors, for tick 0
@@ -1014,7 +1016,9 @@ must not be built on.
       present, because the reference frame is copyrighted content. The floors
       are a ratchet: raise with an improvement, never lower. **Live on this
       machine as of 2026-12-07** (B6 closed): 17/17 ctest pass, measured
-      95.53% / 95.73% / 96.60%.
+      95.53% / 95.73% / 96.60%. Re-measured 2026-12-08 after the 90/91
+      record port: 95.58% / 96.10% / **97.01%** (best phase tick 15), and
+      the floors were raised to 95.3% / 95.8% / 96.8%.
 - [x] **`--clusters N` in `compare_frames.py` (2026-12-04).** Connected
       regions of wrong-index pixels, largest first, with each region's box and
       dominant reference palette entries; also in the `--json` report. This is
@@ -1031,6 +1035,20 @@ must not be built on.
       `doctor` prints the checklist. Measured here: install ~60 s, and with no
       S3 driver the game reproduces the "requires 256 colors" refusal. Recipe
       and API gotchas: `findings/oracle.md`; README shows the commands.
+- [x] **The player path is gated (2026-12-08).** `tools/player_shot.py` runs
+      `build/jungle <scene>` on a private 640x480 Xvfb display, grabs the
+      window with ImageMagick's `import` and inverts it back to palette
+      indices (the container palette verbatim, not the DAC's `expand6`), so a
+      player frame drops into `compare_frames.py --engine-frame` like an
+      engine dump. `ctest player_gate` requires the best `jg_dump_frame` tick
+      in a 1 s window to agree on >= 95% of pixels; measured 98.43%
+      (302,362/307,200). Against the device capture with no phase search:
+      96.0% of reference paint. This is the only test of the palette LUT,
+      texture upload, window size and audio pump. Skips (77) without
+      Xvfb/import/Pillow/the SDL player/`JUNGLE_DATA`. Detail:
+      `findings/oracle.md` "The player under Xvfb". Also note: SDL3 scales
+      the window when the display is not 640x480 (an 800x600 Xvfb produced a
+      1.25x, 23,969-colour grab), which is why the tool pins the size.
 - [ ] [L6] Keep the documented-divergence list current (mesh with `findings/`), so
       drift stays visible now that the comparison is index-for-index.
 

@@ -31,6 +31,9 @@ legitimate one-pixel change elsewhere does not turn CI red for nothing.
 Re-measured 2026-12-07 against the first capture that is not black (the
 generic SVGA256 driver on an emulated ET4000, findings/oracle.md "B6 closed"):
 95.53% / 95.73% / 96.60%, all three cases green with no floor change.
+Re-measured 2026-12-08 after the 90/91 record port: 95.58% / 96.10% / 97.01%
+(best phase tick 15 instead of 95), and the floors were raised to
+95.3% / 95.8% / 96.8%.
 """
 import os
 import subprocess
@@ -54,8 +57,12 @@ CASES = [
     # sentinel, which brings JUNGMAIN's frog (res1924, ~1.6k px) into
     # existence. Measured against the fresh-boot capture: 0.953 / 0.960 /
     # 0.973 (best phase 120).
-    ("menu at load",        0, 0.990, 0.948),
-    ("menu after 352 ms",  22, 0.990, 0.950),
+    # 2026-12-08: the 90/91 record port (behaviour_records.md §15) makes the
+    # menu's kind-21 callbacks fire when the walker reaches them instead of
+    # every frame. Measured 0.9558 / 0.9610 / 0.9701 (best phase now tick 15),
+    # so the ratchet moves up again: 0.953 / 0.958 / 0.968.
+    ("menu at load",        0, 0.990, 0.953),
+    ("menu after 352 ms",  22, 0.990, 0.958),
     # The capture is one moment of a *running* animation (the menu's warthog
     # walks, its windows step, and the live instance had been idling for
     # hours), so a fixed tick measures both the engine's shape and an
@@ -64,7 +71,7 @@ CASES = [
     # reproduced", while the fixed-tick cases keep pinning the load state.
     # Measured 2026-12-04: 96.58 % at tick 90 against the neutral-mouse
     # capture.
-    ("menu animation (best phase)", tuple(range(0, 121, 5)), 0.990, 0.965),
+    ("menu animation (best phase)", tuple(range(0, 121, 5)), 0.990, 0.968),
 ]
 
 
