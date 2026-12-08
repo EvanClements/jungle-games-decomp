@@ -26,6 +26,7 @@ add_library(jungle STATIC
   src/res/png.c
   src/res/assets.c
   src/res/res.c
+  src/res/residency.c
   src/script/stream.c
   src/script/expr.c
   src/script/runtime.c
@@ -80,6 +81,7 @@ jg_add_test(test_assets)
 set_tests_properties(test_assets PROPERTIES SKIP_RETURN_CODE 77)
 jg_add_test(test_sprite)
 jg_add_test(test_res)
+jg_add_test(test_residency)
 jg_add_test(test_corpus)
 set_tests_properties(test_corpus PROPERTIES SKIP_RETURN_CODE 77)
 jg_add_test(test_stream)

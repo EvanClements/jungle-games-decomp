@@ -29,6 +29,14 @@ typedef struct jg_runtime jg_runtime;
    entries (type-13 kind 2). */
 #define JG_MAX_PARTS 4
 
+/* The object's sprite cache (JUNGS01 1000:5f14 / 5ea2 / 6054): up to 20
+   {far pointer, uid} entries at obj+0x2C with the count at obj+0x42, MRU first,
+   the tail evicted (and released through the app's load hook) when a 21st uid
+   arrives. The port keeps the uid and lets the scene's load hook decide what
+   is actually resident (jungle/residency.h), so an entry here is a reference
+   held for as long as the entry lives. */
+#define JG_FRAME_CACHE 20u
+
 /* String pool (JUNGLE.EXE 1008:e9c2, the handle resolver behind builtins
    57/58/99/100/116/117/118). Slot i (0-based) is addressed by handle i+1,
    and each slot holds 128 bytes: the setchar builtin's bound is 0x7F, i.e.
@@ -133,6 +141,12 @@ typedef struct {
     bool     hidden;        /* +0x5C: 1 = hidden */
     bool     hit_when_hidden; /* +0x5D: hit-test even when status is 0 */
     bool     hit_rect_only;   /* +0x5E: always hit inside the rect */
+    /* The object's frame cache (1000:5f14/5ea2/6054), MRU first. Every uid a
+       draw, rect or behaviour resolves for this object goes through it, so the
+       scene's residency ledger sees the same load/release pattern the original's
+       load hook does. Entry 0 is the most recently used. */
+    uint16_t frame_cache[JG_FRAME_CACHE];
+    uint8_t  frame_cache_n;
 } jg_object;
 
 typedef struct {
@@ -219,6 +233,15 @@ typedef struct {
        screen space. */
     void (*view_origin)(void *ctx, int16_t *x, int16_t *y);
 
+    /* Sprite load/release hook: ctx+0x14, i.e. FUN_1008_69e4 (installed once
+       by S_059 from the sprite init). acquire(uid) loads the frame's sprite or
+       takes another reference and returns false when the arena refuses it
+       (1000:1278 then fails the create); release(uid) drops one reference and
+       frees at zero. The scene implements both over jungle/residency.h. May be
+       NULL: then nothing is tracked and nothing can be refused. */
+    bool (*sprite_acquire)(void *ctx, uint16_t uid);
+    void (*sprite_release)(void *ctx, uint16_t uid);
+
     /* Scene hit test for builtin 111's hover tracking (JUNGS01 S_029): the
        handle of the topmost object under the point, or 0. The runtime calls
        it on every mouse move while a mouse-over handler is registered. NULL
@@ -292,6 +315,18 @@ size_t jg_runtime_behaviour_bound(const jg_runtime *rt);
 
 /* Number of dispatch calls that hit a record kind with no engine body. */
 size_t jg_runtime_behaviour_inert(const jg_runtime *rt);
+
+/* JUNGS01 1000:606e -- resolve frame uid `uid` for object `o` through its own
+   20-entry MRU cache (1000:5f14 promotes a hit, 5ea2 inserts at the front and
+   evicts the tail through 6054's release): a hit costs nothing, a miss goes
+   through ops.sprite_acquire. Returns false when the load hook refused the
+   load -- the caller then treats the frame as unresolvable, and a create that
+   cannot resolve its first frame fails exactly like 1000:1278. */
+bool jg_runtime_frame_acquire(jg_runtime *rt, jg_object *o, uint16_t uid);
+
+/* Drop every reference the object's frame cache holds (called when the object
+   is destroyed: the original frees its frame array and releases the entries). */
+void jg_runtime_frame_release_all(jg_runtime *rt, jg_object *o);
 
 /* Object animation timers (JUNGS01 S_036/S_041/S_040/S_059). The original
    stores 32-bit (lo,hi) intervals; the engine models intervals as 16-bit ms

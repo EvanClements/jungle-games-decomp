@@ -1,4 +1,5 @@
 #include "jungle/scene.h"
+#include "jungle/residency.h"
 #include "jungle/audio.h"
 #include "jungle/blit.h"
 #include "jungle/sprite.h"
@@ -95,6 +96,12 @@ struct jg_scene {
        comes from the container, which is why this is a seam and not a
        replacement. NULL = the container is the only source (default). */
     jg_assets      *assets;
+    /* The sprite-residency ledger (jungle/residency.h): one entry per loaded
+       resource with the two sizes the original allocates, plus the arena.
+       Stage 1 runs it with an unlimited arena, so it only measures; stage 2
+       sets a budget and the load hook starts refusing, which is the only way
+       the original's create fails (findings/create_gate.md). */
+    jg_residency    residency;
     bool            bd_bound;
     uint16_t        bd_uid[2];
     uint8_t        *bd_px;
@@ -389,6 +396,64 @@ static int frame_sprite_resolve(const jg_scene *s, uint16_t uid, size_t *sprite,
     return 0;
 }
 
+static bool scene_sprite_header(const jg_scene *s, size_t index,
+                                jg_sprite_hdr *hdr);
+
+/* The two allocations RESLOADRESOURCE (JUNGR01 1000:10e6) makes for a type-1
+   sprite: the container bytes it reads first (`raw`, freed once the row
+   decoder has run) and the expanded bitmap (`stride * rows`) that stays
+   resident. A sprite the arena cannot hold would fail the way WINMALLOC
+   returning 0 does; stage 1 only measures (`jungle/residency.h`). */
+static bool scene_sprite_bytes(const jg_scene *s, size_t index,
+                               uint32_t *raw, uint32_t *px) {
+    jg_sprite_hdr h;
+    if (!scene_sprite_header(s, index, &h)) return false;
+    *px = (uint32_t)h.stride * (uint32_t)jg_sprite_rows(&h);
+    *raw = 0;
+    /* With a converted asset set the pixels come from a PNG, so the shipped
+       RLE size is not what the port would read; the expanded size is the same
+       and is what stays resident. */
+    if (!(s->assets && jg_assets_has_sprite(s->assets, index)) &&
+        index < s->container.index_count)
+        *raw = s->container.index[index].size;
+    return true;
+}
+
+/* The app's load hook, ctx+0x14 = FUN_1008_69e4(0, uid): load the frame's
+   sprite (or take another reference) and say whether it fits. A uid that does
+   not name a drawable sprite is not an error here -- the original's hook
+   returns 0 for it too, and the port has always treated those frames as
+   "nothing to draw" rather than failing the create (findings/bugdrop_intro_
+   timeline.md section 11.2). */
+static bool scene_sprite_acquire(void *ctx, uint16_t uid) {
+    jg_scene *s = ctx;
+    size_t index;
+    int16_t hx, hy;
+    if (frame_sprite_resolve(s, uid, &index, &hx, &hy) == 0) return true;
+    uint32_t raw = 0, px = 0;
+    if (!scene_sprite_bytes(s, index, &raw, &px)) return true;
+    /* JG_TRACE_RESIDENCY=1: every load with the running totals, which is what
+       turns "the arena must be smaller than this" into a number. */
+    static int trace = -1;
+    if (trace < 0) trace = getenv("JG_TRACE_RESIDENCY") != NULL;
+    uint64_t before = s->residency.live_px;
+    bool ok = jg_residency_acquire(&s->residency, (uint16_t)index, raw, px, NULL);
+    if (trace && jg_residency_refs(&s->residency, (uint16_t)index) == 1)
+        fprintf(stderr, "res: +res%u uid=%04x px=%u live=%llu -> %llu%s\n",
+                (unsigned)index, uid, px, (unsigned long long)before,
+                (unsigned long long)s->residency.live_px, ok ? "" : " REFUSED");
+    return ok;
+}
+
+/* FUN_1008_69e4(1, uid): drop the reference the object's cache held. */
+static void scene_sprite_release(void *ctx, uint16_t uid) {
+    jg_scene *s = ctx;
+    size_t index;
+    int16_t hx, hy;
+    if (frame_sprite_resolve(s, uid, &index, &hx, &hy) == 0) return;
+    jg_residency_release(&s->residency, (uint16_t)index);
+}
+
 /* obj+0x40 (JUNGS01): the frame count of the object's *current* sprite bank
    -- the type-15 header's count at +2, or 1 for a bare type-1 resource. The
    frame-window setter FUN_1000_6364 rejects a window whose endpoints are not
@@ -558,6 +623,11 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     /* Explicit, so the default policy is visible where it is chosen. */
     s->strings_from_names = false;
     jg_mixer_init(&s->mixer);
+    jg_residency_init(&s->residency);
+    /* Stage 1: no arena limit. Stage 2 calibrates this one number against the
+       device's Bug Drop pair (93.0 % pre-roll / 94.8 % settled card), which is
+       the only place the original's create visibly fails. */
+    jg_residency_set_budget(&s->residency, 0);
     /* Index the type-10 hot-spot overrides once. */
     for (size_t i = 0; i < s->container.index_count; i++) {
         if (s->container.index[i].type != 10) continue;
@@ -585,6 +655,8 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
     ops.res_payload = scene_res_payload;
     ops.res_data = scene_res_data;
     ops.frame_sprite = scene_frame_sprite;
+    ops.sprite_acquire = scene_sprite_acquire;
+    ops.sprite_release = scene_sprite_release;
     ops.frame_count = scene_frame_count;
     ops.view_origin = scene_view_origin;
     ops.hit_test = scene_hit_test;
@@ -610,6 +682,7 @@ jg_scene *jg_scene_open(const char *path, jg_error *e) {
 void jg_scene_close(jg_scene *s) {
     if (!s) return;
     free(s->t10);
+    if (s->bd_res != SIZE_MAX) jg_residency_release(&s->residency, (uint16_t)s->bd_res);
     free(s->bd_px);
     free(s->path);
     jg_runtime_destroy(s->runtime);
@@ -618,6 +691,9 @@ void jg_scene_close(jg_scene *s) {
 }
 
 jg_container *jg_scene_container(jg_scene *s) { return &s->container; }
+const jg_residency *jg_scene_residency(const jg_scene *s) {
+    return s ? &s->residency : NULL;
+}
 
 bool jg_scene_attach_assets(jg_scene *s, jg_assets *a, jg_error *e) {
     if (!s) { jg_error_set(e, "scene: no scene"); return false; }
@@ -967,7 +1043,7 @@ static bool render_sprite(jg_scene *s, size_t sprite_index,
 
 /* Resolve which type-1 sprite an object should draw, plus its header and
    pixel row count, without decoding pixels. */
-static bool resolve_sprite(const jg_scene *s, const jg_object *o,
+static bool resolve_sprite(jg_scene *s, jg_object *o,
                            size_t *sprite_index, jg_sprite_hdr *hdr,
                            int *rows) {
     bool hot_override = false;
@@ -984,6 +1060,10 @@ static bool resolve_sprite(const jg_scene *s, const jg_object *o,
         if (count == 0) return false;
         uint16_t f = (uint16_t)o->frame % count;
         uint16_t uid = rd16(t15.data + 0x14 + (size_t)f * 2);
+        /* 1000:606e: the object's own cache, else the load hook. A refusal
+           fails the resolution, exactly as 1278 does when the first frame
+           cannot be loaded. */
+        if (!jg_runtime_frame_acquire(s->runtime, o, uid)) return false;
         int mode = frame_sprite_resolve(s, uid, sprite_index, &hot_x, &hot_y);
         if (mode == 0) return false;
         hot_override = (mode == 2);
@@ -1114,7 +1194,7 @@ static bool hit_sprite_opaque(const hit_sprite *h, bool mirror, bool flip_v,
 
 /* The pieces a hit test walks: one per kind-2 part, or the object's single
    current sprite as one piece. Returns the piece count (0 = no sprite). */
-static uint8_t object_pieces(jg_scene *s, const jg_object *o,
+static uint8_t object_pieces(jg_scene *s, jg_object *o,
                              hit_piece pieces[JG_MAX_PARTS]) {
     if (o->part_count) {
         uint8_t n = 0;
@@ -1345,6 +1425,12 @@ static void backdrop_prepare(jg_scene *s, int w, int h) {
 
     if (cand[pick] == s->bd_res && s->bd_px) return;   /* already cached */
 
+    /* The backdrop is a real WINMALLOC of the *whole page* (up to 480,000 px
+       for an 800x600 intro page), so it belongs in the residency ledger: it is
+       the largest thing a scene holds and the arena model is meaningless
+       without it. Release the old page before taking the new one, as the
+       original frees the previous backdrop. */
+    if (s->bd_res != SIZE_MAX) jg_residency_release(&s->residency, (uint16_t)s->bd_res);
     free(s->bd_px);
     s->bd_px = NULL;
     s->bd_res = SIZE_MAX;
@@ -1361,6 +1447,10 @@ static void backdrop_prepare(jg_scene *s, int w, int h) {
     s->bd_px = px;
     s->bd_hdr = hh;
     s->bd_res = cand[pick];
+    /* Pin the page in the ledger for as long as the cache holds it. */
+    if (!jg_residency_acquire(&s->residency, (uint16_t)s->bd_res, 0,
+                              (uint32_t)want, NULL))
+        fprintf(stderr, "residency: backdrop %zu refused\n", cand[pick]);
 }
 
 size_t jg_scene_link_count(const jg_scene *s) {

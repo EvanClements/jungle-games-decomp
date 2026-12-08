@@ -305,6 +305,85 @@ static jg_object *object_by_arg(jg_runtime *rt, uint16_t word) {
     return object_by_handle(rt, resolve_word(rt, word));
 }
 
+static void beh_unbind(jg_object *o);   /* FUN_1000_56c2's record teardown */
+
+/* ---- the object's frame cache (JUNGS01 1000:5f14 / 5ea2 / 6054) --------
+
+   `1000:606e` resolves each frame through a 20-entry list on the object
+   (base obj+0x2C, count obj+0x42, 6-byte {ofs, seg, uid} entries). A hit is
+   moved to the front; a miss is loaded through the app's hook and inserted at
+   the front, and the 21st entry evicts the tail with a release. The port keeps
+   the uid and lets the scene's hook size and count the resource, so an entry
+   is a reference that lives exactly as long as the entry does.
+
+   Everything that needs a sprite for an object goes through this: the
+   create's first frame (1000:1278), the draw and rect paths, and the kind-2
+   part list. That is what makes the residency ledger see the same pattern the
+   original's WINMALLOC does. */
+
+static int cache_find(const jg_object *o, uint16_t uid) {
+    for (uint8_t i = 0; i < o->frame_cache_n; i++)
+        if (o->frame_cache[i] == uid) return (int)i;
+    return -1;
+}
+
+bool jg_runtime_frame_acquire(jg_runtime *rt, jg_object *o, uint16_t uid) {
+    if (!rt || !o) return true;
+    int at = cache_find(o, uid);
+    if (at == 0) return true;                    /* 5f14's fast path */
+    if (at > 0) {                                /* hit: promote to the front */
+        memmove(&o->frame_cache[1], &o->frame_cache[0],
+                (size_t)at * sizeof o->frame_cache[0]);
+        o->frame_cache[0] = uid;
+        return true;
+    }
+    if (rt->ops.sprite_acquire && !rt->ops.sprite_acquire(rt->ops.ctx, uid))
+        return false;                            /* WINMALLOC said no */
+    if (o->frame_cache_n == JG_FRAME_CACHE) {     /* 5ea2: evict the tail */
+        uint16_t victim = o->frame_cache[JG_FRAME_CACHE - 1];
+        if (rt->ops.sprite_release)
+            rt->ops.sprite_release(rt->ops.ctx, victim);
+        o->frame_cache_n--;
+    }
+    memmove(&o->frame_cache[1], &o->frame_cache[0],
+            (size_t)o->frame_cache_n * sizeof o->frame_cache[0]);
+    o->frame_cache[0] = uid;
+    o->frame_cache_n++;
+    return true;
+}
+
+void jg_runtime_frame_release_all(jg_runtime *rt, jg_object *o) {
+    if (!o) return;
+    if (rt && rt->ops.sprite_release)
+        for (uint8_t i = 0; i < o->frame_cache_n; i++)
+            rt->ops.sprite_release(rt->ops.ctx, o->frame_cache[i]);
+    o->frame_cache_n = 0;
+}
+
+/* 1000:1278 resolves the object's FIRST frame at creation, through
+   1000:606e, and the create fails when it cannot. Stage 1 loads it (so the
+   ledger's pattern matches the original's) but never fails on a frame that
+   does not resolve: that is the port's existing "no sprite" case, and §11.2 of
+   findings/bugdrop_intro_timeline.md measured that failing on those is far too
+   strict (JUNGBUGD 22 -> 8 objects). A load the ARENA refuses is a different
+   signal and does fail, exactly as WINMALLOC returning 0 does.
+
+   The frame count is payload+2; 5e9a copies it into +4 before the walk
+   (`*(u16*)(p+4) = *(u16*)(p+2)`), so the shipped payload's +4 is not the
+   count -- reading it there skips every object whose file copy is zero, which
+   is most of them. */
+static bool object_acquire_first_frame(jg_runtime *rt, jg_object *o,
+                                       uint16_t handle) {
+    if (!rt->ops.res_payload) return true;
+    const uint8_t *p = NULL;
+    size_t n = 0;
+    if (!rt->ops.res_payload(rt->ops.ctx, handle, &p, &n)) return true;
+    if (n < 0x16 || rd16(p, 2) == 0) return true;
+    uint16_t first = rd16(p, 0x14);
+    if (!first) return true;
+    return jg_runtime_frame_acquire(rt, o, first);
+}
+
 /* Tag 0x02 / 0x05 creation: resolve the word, ask the container for the
    resource type, and only type 15 has a real create case (the type-1 slot in
    the dispatcher is leftover DOS-stub code). The handle is the resource
@@ -332,7 +411,15 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
             if (init == 0xFFFF) return NULL;
         }
     }
-    return jg_runtime_object_create(rt, handle, handle, 15);
+    jg_object *o = jg_runtime_object_create(rt, handle, handle, 15);
+    if (o && !object_acquire_first_frame(rt, o, handle)) {
+        /* FUN_1008_56c2: tear the half-built object down again. */
+        o->alive = false;
+        o->visible = false;
+        beh_unbind(o);
+        return NULL;
+    }
+    return o;
 }
 
 /* ---- type-13 behaviour blocks (S_039 / FUN_1000_45b2 / FUN_1000_4b16) ----
@@ -2410,6 +2497,9 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         if (rt->ops.res_type && rt->ops.res_type(rt->ops.ctx, uid) != 15)
             return 0;
         jg_object *o = object_find_or_create_behavior(rt, handle);
+        /* 1278 again: a script-created object resolves its first frame now,
+           not on its first draw. */
+        if (o && !o->frame_cache_n) object_acquire_first_frame(rt, o, handle);
         return o ? (int16_t)handle : 0;
     }
     case 102: {                       /* destroy type-15 script object */
@@ -2421,6 +2511,7 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
             o->visible = false;
             o->visual_dirty = true;
             beh_unbind(o);
+            jg_runtime_frame_release_all(rt, o);
         }
         return o ? 1 : 0;
     }
@@ -2898,6 +2989,7 @@ jg_status jg_script_exec(jg_runtime *rt, const uint8_t *buf, size_t len,
                     o->visible = false;
                     o->visual_dirty = true;
                     beh_unbind(o);
+                    jg_runtime_frame_release_all(rt, o);
                 }
             }
             if (rt->ops.effect)

@@ -53,6 +53,7 @@ static void usage(const char *argv0) {
         "       [--assets DIR] [--mouse X,Y] [--click X,Y[:TICK]]... [--follow]\n"
         "       [--w W] [--h H] [--objects]\n"
         "       [--per-object] [--origin X,Y] [--only N] [--no-viewport]\n"
+        "       [--residency]   report the sprite-residency ledger\n"
         "       [--script N]...   run script N after the main stream + focus\n",
         argv0);
 }
@@ -80,6 +81,25 @@ static void dump_objects(jg_scene *s) {
                 o[i].behaviour_res, parts, o[i].frame,
                 o[i].r_left, o[i].r_top, o[i].r_right, o[i].r_bottom);
     }
+}
+
+/* The sprite-residency ledger (jungle/residency.h): what the scene is holding
+   and the high-water mark, i.e. the arena the original's WINMALLOC would have
+   had to find room in. Stage 1 is measurement only (budget 0 = unlimited), so
+   this line is the input to calibrating that budget, not a gate. */
+static void dump_residency(jg_scene *s) {
+    const jg_residency *r = jg_scene_residency(s);
+    if (!r) return;
+    fprintf(stderr,
+            "residency: live=%zu px=%llu raw=%llu peak_px=%llu peak_raw=%llu"
+            " loads=%llu hits=%llu releases=%llu evictions=%llu refused=%llu"
+            " budget=%llu\n",
+            jg_residency_live(r),
+            (unsigned long long)r->live_px, (unsigned long long)r->live_raw,
+            (unsigned long long)r->peak_px, (unsigned long long)r->peak_raw,
+            (unsigned long long)r->loads, (unsigned long long)r->hits,
+            (unsigned long long)r->releases, (unsigned long long)r->evictions,
+            (unsigned long long)r->refused, (unsigned long long)r->budget);
 }
 
 /* Render each object on its own into a scratch frame: which objects actually
@@ -148,6 +168,7 @@ int main(int argc, char **argv) {
     int mouse_set = 0, mouse_x = 0, mouse_y = 0, show_objects = 0;
     int follow = 0;
     int per_object = 0, origin_set = 0, origin_x = 0, origin_y = 0;
+    int show_residency = 0;
     int no_viewport = 0;
     long only = -1;
     const char *assets_dir = NULL;
@@ -227,6 +248,8 @@ int main(int argc, char **argv) {
             /* Perform the scripts' scene request during the run (the menu's
                exit names the minigame container), as the player does. */
             follow = 1;
+        } else if (!strcmp(a, "--residency")) {
+            show_residency = 1;
         } else if (!strcmp(a, "--objects")) {
             show_objects = 1;
         } else if (!strcmp(a, "--per-object")) {
@@ -350,6 +373,7 @@ int main(int argc, char **argv) {
     size_t drawn = jg_scene_render(s, frame, (int)w, (int)h, (int)w);
     if (per_object) dump_per_object(s, (int)w, (int)h);
     if (show_objects || per_object) dump_objects(s);
+    if (show_residency) dump_residency(s);
 
     size_t nonblack = 0;
     for (size_t i = 0; i < n; i++) if (frame[i]) nonblack++;

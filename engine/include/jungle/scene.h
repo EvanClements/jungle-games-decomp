@@ -7,6 +7,7 @@
 #include "jungle/audio.h"
 #include "jungle/container.h"
 #include "jungle/error.h"
+#include "jungle/residency.h"
 #include "jungle/runtime.h"
 
 /* A loaded scene: one 7L container plus the live script runtime that executes
@@ -54,6 +55,12 @@ bool         jg_scene_attach_assets(jg_scene *s, jg_assets *a, jg_error *e);
    The manifest's copy when assets are attached (it is the container's, taken at
    export time), else the container's slot 6. Never NULL for an open scene. */
 const jg_blob *jg_scene_palette(const jg_scene *s);
+
+/* The sprite-residency ledger: what the scene is holding, with the arena
+   budget (0 = unlimited, the shipped stage-1 default). Deliberately exposed so
+   the headless dump and the tests can report the peak the original's
+   WINMALLOC would have had to satisfy -- see jungle/residency.h. */
+const jg_residency *jg_scene_residency(const jg_scene *s);
 
 jg_container *jg_scene_container(jg_scene *s);
 jg_runtime  *jg_scene_runtime(jg_scene *s);
