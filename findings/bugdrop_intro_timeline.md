@@ -447,9 +447,15 @@ the type-15 uid and the `+0x0C` sentinel).
   card included in the port's 21), which is a separate, smaller question.
 * The object *field* offsets in `--fields` are not yet reliable: the u16 list
   entries are documented as object offsets and the count agrees exactly (51 at
-  the menu), but +0/+2 read as 0 and +4 as 0x0101 on every entry, so either
-  the list holds descriptors or some fields moved. The count and the offsets
-  are trustworthy; treat the field columns as exploratory.
+  the menu, with entries 116 bytes apart and the allocator's group sort
+  visible), but in some states the array holds **repeated offsets and zero
+  holes** -- 28 slots as 13 x `0x1ECC`, 3 x `0x159C`, 12 x 0 on the card page
+  -- while `S_001`/`S_072` would read a zero entry as a pointer. So the list
+  can be stale in a transitional state (the game looks mass-freed there), and
+  `+0/+2`/`+4` do not yet read as a sprite object. Treat the **count** and the
+  offsets as the solid part -- the +6/-6 transitions above were measured while
+  the scene was running -- and the field columns as exploratory. Decoding the
+  record layout is the open sub-question.
 
 ### 11.1 Why the load-time create fails: the chain, and what is missing
 

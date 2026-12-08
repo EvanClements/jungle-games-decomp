@@ -42,11 +42,14 @@ snapshot changes, which is how the Bug Drop card question was settled: the
 count is 51 at the menu, 22 for the whole pre-roll and 28 after the reveal
 (+6 = the card assembly; findings/bugdrop_intro_timeline.md section 11).
 
-Caveat: the u16 list entries are documented as object offsets, and the count
-is solid (51 at the menu matches the engine's 51), but the *field* offsets
-inside those records do not yet reproduce a sprite object reliably (+0/+2
-repeat as 0, +4 reads 0x0101). Treat `--fields` as exploratory and trust the
-count and the offsets.
+Caveat: the u16 list entries are documented as object offsets and the count is
+solid (51 at the menu matches the engine's 51, entries 116 bytes apart, group
+sort visible), but in some states the array holds repeated offsets and zero
+holes (28 slots as 13 x 0x1ECC, 3 x 0x159C, 12 x 0 on the card page) and the
+field offsets do not reproduce a sprite object (+0/+2 read 0, +4 reads
+0x0101). The list can therefore be stale in a transitional state: trust the
+count (which S_001/S_072 also use) and the offsets, treat `--fields` as
+exploratory, and prefer sampling while the scene is running.
 
 Environment: ORACLE_PORT (default 8387), ORACLE_DIR (default
 ~/.cache/jungle-oracle) for the API token.
