@@ -27,6 +27,11 @@ Usage:
   # decode a command's help from the build's own debugger
   tools/dbxy_debug.py --port 58991 -- BREAK "EXEC HELP" "EXEC RUN"
 
+  # an interactive session: commands are lines written to a FIFO, answers are
+  # appended to a log (this is how a breakpoint hunt is driven while the guest
+  # runs: echo 'EXEC CPU' > /tmp/dbg.fifo)
+  tools/dbxy_debug.py --port 58991 --fifo /tmp/dbg.fifo --log /tmp/dbg.log
+
 Gotchas that cost time, recorded so they do not again:
 
   * Without SDL2_net the control server is compiled to a stub and the port
@@ -41,8 +46,10 @@ Exit codes: 0 all commands accepted, 1 a command returned ERR, 2 usage/socket.
 """
 import argparse
 import itertools
+import os
 import socket
 import sys
+import time
 
 
 class DosboxYX:
@@ -101,6 +108,45 @@ def listen(port, timeout=300.0):
     return conn
 
 
+def serve_fifo(args):
+    """Interactive mode: one request per FIFO line, answers to --log."""
+    if os.path.exists(args.fifo):
+        os.unlink(args.fifo)
+    os.mkfifo(args.fifo, 0o600)
+    log = open(args.log, "a", buffering=1) if args.log else sys.stdout
+
+    def emit(s):
+        print(s, file=log, flush=True)
+
+    emit(f"[dbxy] fifo {args.fifo}")
+    try:
+        x = DosboxYX(listen(args.port), True)
+    except OSError as e:
+        emit(f"[dbxy] error: {e}")
+        return 2
+    emit("[dbxy] connected")
+    while True:
+        # Each open blocks until a writer appears; reopen after every batch so
+        # `echo cmd > fifo` works repeatedly.
+        with open(args.fifo, "r") as fifo:
+            for raw in fifo:
+                cmd = raw.strip()
+                if not cmd or cmd.startswith("#"):
+                    continue
+                if cmd.startswith("sleep "):
+                    time.sleep(float(cmd.split()[1]) / 1000.0)
+                    emit(f"-- slept {cmd.split()[1]} ms")
+                    continue
+                try:
+                    ok, out = x.req(cmd)
+                except Exception as e:                 # noqa: BLE001 - report, keep serving
+                    emit(f"== {cmd} -> EXC {e}")
+                    return 1
+                emit(f"== {cmd} -> {'OK' if ok else 'ERR'}")
+                for line in out:
+                    emit("   " + line)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
@@ -110,9 +156,17 @@ def main(argv=None):
     ap.add_argument("--script",
                     help="file with one debugger command per line ('#' comments)")
     ap.add_argument("--verbose", action="store_true", help="log unsolicited events")
+    ap.add_argument("--fifo",
+                    help="serve commands from this FIFO instead of the argument "
+                         "list (create it here; one command per line)")
+    ap.add_argument("--log",
+                    help="with --fifo, append every request/answer to this file")
     ap.add_argument("commands", nargs="*",
                     help="PING, BREAK, EXEC <debugger command>, RUN")
     args = ap.parse_args(argv)
+
+    if args.fifo:
+        return serve_fifo(args)
 
     cmds = list(args.commands)
     if args.script:

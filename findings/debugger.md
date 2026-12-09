@@ -84,10 +84,46 @@ is the host side; measured session against this build:
 `BPLIST`, `MEM`/`MEMREAD`/`MEMDUMPBIN`, `PAGING`, `CPU`, `VGA <cmd>`, `VRD`,
 `STATEREAD`/`STATEWRITE`, `LUA`/`LUAFILE` and `RUN`/`STEPIN`/`RUNANY`.
 
+### 3a. Finding the guest's code selector (measured 2026-12-08)
+
+A Win16 binary runs at selectors the loader assigns, so `BP 1008:5e9a` is
+meaningless until the selector is known. The workflow that works:
+
+1. `EXEC LDT` -- every selector with base/limit/type.
+2. Pick the code candidates (`type: 1B`) and match limits against the NE
+   segment sizes: JUNGLE's Code2 is 62,798 bytes (`1008:0000..f54d`).
+3. **Confirm by content, not by size.** `EXEC MEMDUMP <sel>:5e9a 18` and compare
+   with Ghidra's bytes at `1008:5e9a`
+   (`55 8b ec 83 ec 0c 57 56 8b 5e 04 81 fb 9e 15 76 07 8d bf 31 75 eb 23 90`).
+
+Measured this boot: selector **`14CC`**, base `0x807AD000`, limit `0x0000F55F`,
+and `14CC:5e9a` matched byte-for-byte. `EXEC BP 14CC:56c2` (the create teardown)
+was then accepted, `EXEC BPLIST` listed it, `EXEC RUN` resumed, and `EXEC CPU`
+returned `cr0/cr2/cr3/eflags/GDT/IDT/TR/LDT` with `cpl=3` -- i.e. the guest's
+protected-mode state, from the host.
+
+Two more traps found here:
+
+* **The debugger uppercases the whole command line**, filename included, so
+  `MEMDUMP <sel>:5e9a 18 /tmp/x.txt` silently writes `/TMP/X.TXT`. Use the
+  default filename (the emulator's working directory) or an upper-case path.
+* **`[cpu] core = dynamic` warns** that single-stepping may be unreliable; set
+  `core = normal` for stepping work.
+
+### 3b. One link still unverified
+
+The last session hit the classic order-of-operations trap: an early `BREAK` left
+the guest frozen on the title screen, so the XTest click landed in a stopped
+machine and the breakpoint could not fire. The instrument is fine; the session
+script needs `RUN` + a *confirmed* resume (two differing framebuffer captures)
+before the click, then the breakpoint event (which the FIFO client already logs
+as `BEGIN event ...`) is the answer to the card question.
+
 ## 4. What is settled, and what is not
 
-* **Settled:** the instrument runs this guest, and breakpoints/stops/registers/
-  memory are reachable from the host with `tools/dbxy_debug.py`.
+* **Settled:** the instrument runs this guest; breakpoints, stops, registers and
+  memory dumps are reachable from the host with `tools/dbxy_debug.py`; and the
+  guest's code selector can be found and confirmed against Ghidra (section 3a).
 * **Not settled: pixel compatibility.** An X11 capture is not comparable: the
   emulator opens a 640x400 window inside the 640x480 root (40 black rows) even
   with `[sdl] aspect=false` and `[render] aspect=false, doublescan=false,
