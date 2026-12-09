@@ -55,8 +55,9 @@ static void usage(const char *argv0) {
         "       [--per-object] [--origin X,Y] [--only N] [--no-viewport]\n"
         "       [--residency]   report the sprite-residency ledger\n"
         "       [--script N]...   run script N after the main stream + focus\n"
-       "       [--refuse-create UID]  model the device's one refused load\n"
-       "                          (findings/create_gate.md 5; used for BUGD 109)\n",
+       "       [--refuse-create N]  model the device's one refused load of\n"
+       "                          type-15 resource N (create_gate.md 7; 109 =\n"
+       "                          the BUGD card paper)\n",
         argv0);
 }
 
