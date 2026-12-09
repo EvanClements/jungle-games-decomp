@@ -233,6 +233,17 @@ session that stops and resumes the guest is not trustworthy for timing-dependent
 behaviour. The clean run remains the one with **only `14CC:5FB6` armed**: the
 game booted, played the cinematic, reached the pre-roll, and `5FB6` never fired.
 
+**`MEMDUMP` takes a SELECTOR, not a paragraph.** Dumping the first megabyte as
+sixteen `seg:0 0x10000` paragraph ranges returned **sixteen byte-identical
+files** (same md5, starting at the interrupt vector table), i.e. an invalid
+segment silently falls back to the same window. `14CC:5e9a` worked precisely
+because `14CC` is a real LDT entry. So "read `ctx+0x87C` by dumping the first
+MB" does not work as written: the read has to go through a selector that covers
+the context -- the `LDT` command lists every selector *with its base*, so the
+next attempt is to dump through the candidate selectors (JUNGS01's data segment
+is a 64 KB block whose base contains the palette) instead of guessing
+paragraphs.
+
 **Next runs, in order:** (1) patch the *click chain* entry instead
 (`res551`/`res575` with the BUG DROP object) so the step machine runs; (2) set
 breakpoints to separate the two failure modes -- `14CC:56C2` *entry* (both paths)
