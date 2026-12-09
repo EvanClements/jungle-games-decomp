@@ -740,3 +740,54 @@ earlier blanket and first-word-only variants broke. It changes nothing in Bug
 Drop (still 27 objects, card frame 96.4 %, pre-roll 92.6 %), so the four `0xFFEC`
 objects are still unexplained -- but the loader's contract is now modeled instead
 of guessed.
+
+### Both set mismatches traced to scripts (2026-12-08)
+
+**(1) The four `0xFFEC` objects are created and then destroyed by two scripts.**
+`res2753` creates them with tag-0x05 sprite records:
+
+```
++0x0013  sprite  7c 93 00 00 01 00     ; uid 0x937C -> handle 2221
++0x001b  sprite  91 93 00 00 01 00     ; 0x9391 -> 2242
++0x0023  sprite  82 93 00 00 01 00     ; 0x9382 -> 2227
++0x002b  sprite  97 93 00 00 01 00     ; 0x9397 -> 2248
+```
+
+and `res2745` destroys exactly those four:
+
+```
++0x00f7  DESTROY-obj 82 93   ; 2227
++0x00fb  DESTROY-obj 97 93   ; 2248
++0x00ff  DESTROY-obj 7c 93   ; 2221
++0x0103  DESTROY-obj 91 93   ; 2242
+```
+
+So they are a show/hide pair (a "player logos" style overlay). **The port runs the
+creating script but never the destroying one**, which is why its card state keeps
+four objects at key 0xFFEC. Nothing in `5fdc`/`669c`/`S_003` rejects them -- all
+three were excluded by reading them (669c loads type 0xD, `S_003` fails only on a
+failed allocation, `5fdc`'s loop consumes every frame).
+
+**(2) The 28000 family is per-player.** Four type-15 resources carry the key
+(466/469/471/474), but the device lists eight objects: `res453` destroys
+`0x8CA1`/`0x8CA4` (= 466/469), `res454` destroys `0x8CA6` (471) and then loops
+over **two players** calling builtin `102` on `&v070b v13fe arr[]` /
+`&v070d v13fe arr[]`, and `res455` is the matching per-player *create* loop:
+
+```
++0x0048  sprite   02 14 04 14 01 14    ; tag 0x05 on a *variable* uid (array element)
++0x0050  456 v13fe 0 v13ff 56 + v1401 callscript(4)
+```
+
+i.e. the same four resources are instantiated once per player, giving 4 x 2 = 8
+live slots. The port collapses them to one object per handle because
+`object_find_or_create_behavior` returns the existing object for a known handle,
+whereas the device's tag-0x05 path reaches the raw create routine
+(`1000:110c8`, and the re-add variant at `1000:11514` which pushes the *existing*
+object's `[di+0x38]`), which appends a new slot for the same handle.
+
+**Consequences for the port (next work):** model the per-player duplication of
+tag-0x05 creates, and make sure the show/hide script pairs both run (2745 after
+2753) so overlays do not leak. Both are visible in the object count alone, which
+is now cheap to check: `jg_dump_frame --objects` prints keys, and the device
+reference for a state is `tools/dbxy_ctx.py --objects`.

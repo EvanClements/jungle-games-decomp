@@ -442,9 +442,20 @@ end of this file.
       the type-13 frame is **not** the cause. The loader's contract is now
       modeled in `object_acquire_frames` (fail only outside that type set), which
       passes all 22 gates including `test_scene`/`oracle_menu` (the earlier
-      blanket and first-word-only variants broke them). The four `0xFFEC` objects
-      remain unexplained; census table in `findings/sprite_object_struct.md`
-      "The key census".
+      blanket and first-word-only variants broke them).
+      **Both mismatches traced to scripts (2026-12-08):** the four `0xFFEC`
+      objects are created by `res2753`'s tag-0x05 sprite records and destroyed by
+      `res2745`'s four `DESTROY-obj` records -- a show/hide pair, and the port
+      runs the create but never the destroy. The `28000` family is **per player**:
+      4 resources x 2 players = the device's 8 slots, created in `res455`'s
+      two-player loop (`sprite` on a variable uid + `callscript 456`), destroyed
+      by `res453`/`res454` (direct `DESTROY-obj` plus a `102` loop). The port
+      collapses them because `object_find_or_create_behavior` returns the existing
+      object for a known handle while the device's tag-0x05 path reaches the raw
+      create routine (`1000:110c8`, re-add at `1000:11514`).
+      **Next:** (a) model the per-player tag-0x05 duplication, (b) ensure the
+      show/hide pairs both run. Details and record addresses in
+      `findings/sprite_object_struct.md` "Both set mismatches traced to scripts".
       Also: the create compare is *signed* (`1000:11124 jle`), which the port
       must keep so negative keys sort first.
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
