@@ -491,18 +491,24 @@ end of this file.
       stream to call `res551(<uid>)` fails -- the uid-to-sign mapping and the
       step machine's state are both missing. So `F1` is the mouse-free route to
       the card. **The card build, measured by object set (2026-12-08):** the
-      device creates **6** objects and removes **2** when the card opens
-      (`+4` net: paper, banner, 3 buttons, banner strip in; a full-width intro
-      object and a small bottom-right object out -- offsets and rects in
-      `findings/bugdrop_intro_timeline.md` 13), while the port's
-      `113 -> 95 -> 114` adds **5** and removes nothing. So the port creates one
-      object fewer than the device, with no teardown -- that is the gap.
-      Decoding that set needed `S_001`'s walk re-read (`findings/
-      sprite_object_struct.md` "the ctx walk"): the list entries are DGROUP
-      offsets, not ctx-relative, and the old "degenerate list" was an off-by-0x4A
-      read in both tools. `tools/dbxy_ctx.py --objects --diff` now prints and
-      diffs those sets. Remaining: (b) only if needed, a `56C2` BP armed after
-      the cinematic.
+      device creates **6** objects (paper, banner, 3 buttons, banner strip;
+      offsets and rects in `findings/bugdrop_intro_timeline.md` 13) while the
+      port's `113 -> 95 -> 114` created **5** -- one short, the paper. The two
+      objects that looked like a teardown are **not** part of the build (the
+      chain has no create/destroy record and no builtin 102, the group keys
+      differ, and the port's 113 run removes nothing while matching the device
+      frame); they were intro progression between two boots. Decoding the set
+      needed `S_001`'s walk re-read (`findings/sprite_object_struct.md` "the ctx
+      walk"): the list entries are DGROUP offsets, not ctx-relative, and the old
+      "degenerate list" was an off-by-0x4A read in both tools.
+      `tools/dbxy_ctx.py --objects --diff` prints and diffs those sets.
+      **FIXED 2026-12-08:** `jg_runtime_refuse_create_once` models the device's
+      one lost load (`findings/create_gate.md` 7), so `--refuse-create 109
+      --script 113` draws all six with the paper at rest `(93,0,547,393)`;
+      against `refs/JUNGBUGD_f1_card.png` the frame goes **67.5 % -> 95.8 %**
+      exact with coverage unchanged. Off by default, unit-tested
+      (`test_refuse_create_once`). Remaining: (b) only if needed, a `56C2` BP
+      armed after the cinematic.
       Detail: `findings/debugger.md` 3c-3h.
 
 ### Decisions / housekeeping
