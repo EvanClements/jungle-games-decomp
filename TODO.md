@@ -407,9 +407,19 @@ end of this file.
       `PING`/`BREAK`/`EXEC CPU`/`EXEC BPLIST`/`EXEC RUN` all work. Two traps:
       SDL2_net must be linked (else the control server is a silent stub) and the
       emulator must run under a pty (the debugger refuses a redirected stdout).
-      Remaining: (a) a guest framebuffer capture for pixel compatibility -- the
-      palette already matches to +-1, only the X11 geometry is wrong; (b) mouse
-      input for the click-driven scenes (XTest via ctypes, `xdotool` is absent).
+      **Breakpoints work on the guest's 16-bit protected-mode code** (measured:
+      `BP 14CC:56c2` fires, the pty log shows `(Running)` then the stop address;
+      `14CC` is JUNGLE's Code2 selector, confirmed byte-for-byte against Ghidra
+      and stable across boots). Two lessons are recorded there: a hit stops the
+      guest and nothing resumes it (so "the title never advances" is always a
+      breakpoint, not cycles), and `EXEC CPU` returns only the system summary --
+      the general registers live in the ncurses screen, which is what the fork's
+      `agent/parser` + Python client are for. Remaining: (a) a guest framebuffer
+      capture for pixel compatibility (palette already matches to +-1, only the
+      X11 geometry is wrong); (b) the card experiment itself, now one run: `BP`
+      on the *return address* `14CC:5fb6` fires exactly on `5e9a`'s
+      create-failure path, so no stack parsing is needed. `BP 14CC:56c2` alone
+      is too broad (it also fires from `64b8`'s release path early in boot).
       Detail and recipe: `findings/debugger.md`.
 
 ### Decisions / housekeeping

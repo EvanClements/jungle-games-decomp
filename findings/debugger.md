@@ -110,14 +110,45 @@ Two more traps found here:
 * **`[cpu] core = dynamic` warns** that single-stepping may be unreliable; set
   `core = normal` for stepping work.
 
-### 3b. One link still unverified
+### 3b. A breakpoint hit, measured on Win16 code (2026-12-08)
 
-The last session hit the classic order-of-operations trap: an early `BREAK` left
-the guest frozen on the title screen, so the XTest click landed in a stopped
-machine and the breakpoint could not fire. The instrument is fine; the session
-script needs `RUN` + a *confirmed* resume (two differing framebuffer captures)
-before the click, then the breakpoint event (which the FIFO client already logs
-as `BEGIN event ...`) is the answer to the card question.
+Selector `14CC` reproduced on the next boot (bytes at `14CC:5e9a` identical), so
+it is stable for a given image and load order -- still worth re-confirming each
+boot, since it is the loader's choice.
+
+`EXEC BP 14CC:56c2` (the create teardown) + `EXEC RUN` produced, in the pty log:
+
+```
+[ControlClient] mcp command REQ 5 EXEC RUN
+(Running)
+14CF:000056C2 55        bp
+14CF:000056C3 8BEC      mov bp,sp
+```
+
+so the breakpoint fires on 16-bit protected-mode code and DOSBox-X stops at the
+instruction. (`14CF` vs `14CC` is the same LDT entry with a different RPL: the
+selector is `(index<<3)|RPL` and the guest maps the code with RPL 7; `BP` matches
+them as one segment.)
+
+**Operational lesson that cost a run:** a hit stops the guest and nothing
+resumes it -- so a session that sets a breakpoint and then watches the *screen*
+looks exactly like "the emulator is too slow" or "the game is waiting for
+input". The guest had stopped at the breakpoint within seconds; every later
+"the title screen never advances" observation was this. Always read the pty log
+(`(Running)` followed by a stop address) before blaming cycles.
+
+**What the summary cannot tell you.** `EXEC CPU` returns only
+`cr0/cr2/cr3/eflags/GDT/IDT/TR/LDT`; the general registers (EAX..ESP, CS:EIP)
+exist *only* in the ncurses screen, which is why the fork ships
+`src/agent/parser/debugger_output_parser.cpp` and a Python client
+(`client/python/dosbox_agent`) whose stop results carry a register snapshot. For
+this project's next question that is avoidable: the teardown is called from
+`1008:5fb3`, so a breakpoint at the **return address** `14CC:5fb6` fires exactly
+when the create-failure path runs -- no stack parsing, no parser, one run.
+
+Also measured: a breakpoint on `56c2` alone is too broad -- it also fires from
+`FUN_1008_64b8`'s resource-release path early in the boot, which is what the
+first hit was.
 
 ## 4. What is settled, and what is not
 
