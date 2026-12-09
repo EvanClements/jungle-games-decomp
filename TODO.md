@@ -413,9 +413,19 @@ end of this file.
       key set is state-dependent (a logo-state boot carries keys 1000/19000
       where a pre-roll boot carries 0/10/29000), so the 22-vs-20 count gap must
       be re-measured only after both sides are in the *same* state. The
-      descriptor-bank route failed (negative, with numbers):
-      `findings/sprite_object_struct.md` "descriptor-bank probe".
-      **DONE 2026-12-08:** the key is `resolve(payload[+0x0C])` (the uid of the
+      descriptor-bank route is **DONE (2026-12-08)**: the map works, and the
+      obstacle was the address space, not the bank -- `MEMDUMPBIN sel:off` is
+      paged, `0000:<phys>` is raw physical, and the heap block's selector base is
+      not identity-mapped. The bank pointer lives in **JUNGLE.EXE's** DGROUP
+      (`DS:0x10A4/0x10A6`; at a breakpoint in `FUN_1008_666a` DS=0x143F =
+      `dgroup_segid 5` with RPL 1, reading `08CF:0014`), not JUNGS01's.
+      `tools/dbx_bank.py` joins all 22 pre-roll objects: the paper is **handle
+      109** (as the port's `res109 -> 29000` predicted), the eight 28000 objects
+      are **handles 2805-2812** (eight distinct resources reached via the
+      re-create path that inherits the source key -- why the device lists 8 where
+      the port creates 2), and 2221/2227/2242/2248 have **all-zero entries**
+      (never attempted, so the port's four extra 0xFFEC objects are a port gate
+      to fix). Table in `findings/debugger.md` 3j.
       object's first frame) -- `5e9a` pushes it as `S_009`'s third argument
       (`1008:5f13` -> `5f4a` -> `1000:115c3 push [bp+0xa]` -> `1000:110f5
       mov cx,[bp+4]` -> `[di+0x38]=cx`), and the uid rule makes res109's
