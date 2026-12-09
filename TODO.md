@@ -465,7 +465,10 @@ end of this file.
       (base `0x073440`, limit `0x42BF`, type 13/dpl 3) with `ctx` at **`+0x4A`**
       (linear `0x07348A`); its palette (`+0x4AC` = `ctx+0x462`) matches all 232
       JUNGMAIN entries byte-exactly and the count `1434:8C6` read **51** at the
-      menu. The reusable route is the GDT flat code selector **`28:`** --
+      menu. Identity is not just the palette: `ctx+0x0C/0x10/0x14` hold the
+      three hooks JUNGLE's sprite-init installs (`c59e:14cf`, `807c:14cf`,
+      `69e4:14cf` -- `S_035`/`S_050`/`S_059`, `0x14CF` = Code2 `14CC` at RPL 7).
+      The reusable route is the GDT flat code selector **`28:`** --
       `MEMDUMP 28:<linear>` reads any address, so sixteen 1 MB dumps scan all of
       RAM. Remaining: (a) the pre-roll run itself (22 vs 23); (b) only if needed,
       a `56C2` BP armed after the cinematic.

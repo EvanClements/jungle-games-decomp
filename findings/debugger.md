@@ -304,6 +304,20 @@ flat slice `28:73440`):
   not just the 232 container entries.
 * Header at `ctx`: cursor `0x0916` (2326), end `0x093A` (2362 = base + 2*51),
   list base `0x08D4` (2260), reset `0`, count **`0x0033` = 51**, frame `0x0001`.
+* **The three loader hooks the app installed** (`findings/create_gate.md` 2) are
+  at `ctx+0x0C/0x10/0x14`, and they read back as the code addresses the static
+  analysis says they must:
+
+  | slot | value | what it is |
+  |---|---|---|
+  | `ctx+0x0C` | `c59e:14cf` | `FUN_1008_c59e`, message/other dispatch (`S_035`) |
+  | `ctx+0x10` | `807c:14cf` | `FUN_1008_807c`, the animation stepper (`S_050`) |
+  | `ctx+0x14` | `69e4:14cf` | `FUN_1008_69e4`, the sprite load/release hook (`S_059`) |
+
+  `0x14CF` is JUNGLE's Code2 selector `14CC` with RPL 7 -- the same
+  `14CC`->`14CF` fact section 3b measured. This is the strongest single proof:
+  the block is not merely palette-shaped, it holds the very callback far
+  pointers JUNGLE's sprite-system init wrote.
 * `EXEC MEMDUMP 1434:8C6 2` -> `33 00`; `EXEC MEMDUMP 28:7348A 10` ->
   `16 09 3A 09 D4 08 00 00 00 00 00 00`. The count is one command away now.
 

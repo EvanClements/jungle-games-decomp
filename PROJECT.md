@@ -2168,7 +2168,10 @@ settled today that matter beyond the immediate question:
   leftovers -- and `ctx+0x87C` (block `+0x8C6`) read **51** objects at the menu.
   The same 0x42C0 bytes are also visible at linear `0x68C48A` (a linear alias,
   no selector covers it), which is why the search has to validate the header
-  (`count`, `end == base + 2*count`) and not just the palette.
+  (`count`, `end == base + 2*count`) and not just the palette. Decisively, the
+  block holds the three callback far pointers JUNGLE's sprite-system init
+  installs: `ctx+0x0C` `c59e:14cf`, `ctx+0x10` `807c:14cf`, `ctx+0x14`
+  `69e4:14cf` (`S_035`/`S_050`/`S_059`; `0x14CF` = JUNGLE Code2 `14CC` at RPL 7).
 
 Consequence for the rewrite's verification path: "does this object exist on the
 device right now?" no longer needs the oracle's Lua sandbox (nor its 1 MB
