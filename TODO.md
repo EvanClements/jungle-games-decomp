@@ -396,7 +396,7 @@ end of this file.
       media identity the pack no longer has headers for. The bytecode itself is
       still the shipped streams -- an IR would replace the pack's slot 5, which
       is the seam this shape was chosen for.
-- [ ] **Port `S_044` (the group key `obj+0x38`) — measured 2026-12-08.** The
+- [ ] [L7] **Port `S_044` (the group key `obj+0x38`) — measured 2026-12-08.** The
       device sorts its object array by this key (create path `1000:1122-1162`),
       so it *is* the draw order; the device's Bug Drop pre-roll reads
       `0, 30, 31, 40 x6, 1000, 19000, 28000 x8, 29000, 30000` and the card state
