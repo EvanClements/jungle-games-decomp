@@ -150,29 +150,31 @@ Also measured: a breakpoint on `56c2` alone is too broad -- it also fires from
 `FUN_1008_64b8`'s resource-release path early in the boot, which is what the
 first hit was.
 
-### 3c. Mouse injection: tried, not yet delivered
+### 3c. Guest input: not delivered yet (mouse), unverified (keyboard)
 
-Keyboard input reaches the guest (XTest + `focus`), and the debugger controls the
-machine, but a *click* has not landed yet. What has been established:
+The debugger controls the machine, but no input event has yet produced a guest
+reaction. Everything tried, measured 2026-12-08:
 
-| setup | result |
+| setup | observation |
 |---|---|
-| `mouse_emulation = locked`, `autolock = false` (the shipped default) | the Windows cursor is drawn in the frame at a fixed spot and **never moves**; absolute and "pin then delta" XTest motion are both ignored, because locked mode only forwards motion while the pointer is captured and nothing captures it |
-| `mouse_emulation = integration`, `autolock = true` | the guest cursor is no longer part of the frame (DOSBox-X shows the host cursor), and the pointer still does not have a visible effect: aiming at the BUG DROP sign and clicking leaves the menu unchanged |
+| shipped `mouse_emulation = locked`, `autolock = false` | the Windows cursor is drawn in the frame at a fixed spot and never moves; absolute XTest motion and the pin-then-delta trick both ignored (nothing captures the pointer, so locked mode forwards nothing) |
+| `mouse_emulation = integration`, `autolock = true` | the guest cursor disappears from the frame (DOSBox-X shows the host cursor) and clicking the BUG DROP sign leaves the menu unchanged |
+| `mouse_emulation = locked`, `autolock = true` (option 2: click-to-capture, then *relative* aiming with `tools/oracle_mouse.py`'s measure-the-scale idea) | the game now hides the Windows cursor (so it does own the pointer), but no position read-out is left; a blind sweep of five scales (1.0-3.0) aimed at the sign produced **no hover highlight** in the sign region, i.e. the motion is not arriving, not merely mis-scaled |
 
-So the frame-readback loop (`/tmp/jg/aim.py`: find the white 9x18 arrow, move,
-measure, repeat) works only in locked mode, where nothing moves -- and in
-integration mode there is no arrow to read. The menu's hover highlight is the
-other read-out (a sign flashes on hover), and it too showed no change, so the
-motion is not arriving, not merely mis-scaled.
+Correcting an earlier claim in this note: **keyboard input has not been shown to
+reach the guest either** -- XTest key chords are accepted by the X server and the
+emulator window has focus, but no guest reaction was verified. Treat both input
+paths as unproven.
 
-Next things to try, cheapest first: `usesystemcursor = true` with integration;
-`autolock = true` + one click inside the window to capture, then *relative*
-motion with the oracle's measure-the-scale loop (`tools/oracle_mouse.py` does
-exactly that against the REST engine); or sidestep the menu by invoking the
-scene switch from the debugger. Either way the session skeleton around it is
-proven: boot to menu in ~100 s with `core = normal`, `cycles = max`, BP armed at
-`14CC:5FB6`, `RUN`.
+**Cheapest way past it (recommended next):** skip the menu instead of driving it.
+The project already has the technique -- patch a *copy* of the container so the
+scene loads without a click (the `0x0688` -> `0x0000` patch in
+`findings/bugdrop_intro_timeline.md` §12 did exactly this for the create). The
+menu's BUG DROP handler sets the tag-0x4E scene link (`findings/scene_switch.md`),
+so a startup script that runs that handler reaches the pre-roll with no input at
+all, and the breakpoint does the rest. Only if that turns out to be awkward is it
+worth more time on DOSBox-X's mouse paths (`usesystemcursor = true`, SDL1 build,
+or the mapper).
 
 ## 4. What is settled, and what is not
 

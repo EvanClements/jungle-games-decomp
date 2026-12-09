@@ -420,14 +420,15 @@ end of this file.
       on the *return address* `14CC:5fb6` fires exactly on `5e9a`'s
       create-failure path, so no stack parsing is needed. `BP 14CC:56c2` alone
       is too broad (it also fires from `64b8`'s release path early in boot).
-      **Blocker: a click still does not reach the guest.** Keyboard does, and the
-      debugger runs the machine, but with the shipped `mouse_emulation = locked` /
-      `autolock = false` the pointer never moves (absolute and pin-then-delta
-      motion both ignored, and the menu's hover highlight shows no change), while
-      `mouse_emulation = integration` takes the guest cursor out of the frame so
-      the readback loop has nothing to measure. Next: `usesystemcursor = true`,
-      or `autolock = true` + click-to-capture with the oracle's
-      measure-the-scale relative loop. Detail: `findings/debugger.md` 3c.
+      **Blocker: no input event has yet produced a guest reaction** -- mouse or
+      keyboard. Three mouse configurations were measured (locked/autolock off,
+      integration/autolock on, locked/autolock on with blind relative aiming at
+      five scales): the pointer either never moves, or leaves no read-out and no
+      hover response. **Next (cheapest): skip the menu** -- patch a copy of the
+      container so the tag-0x4E scene link fires at startup (the
+      `0x0688` -> `0x0000` patch in `bugdrop_intro_timeline.md` §12 is the same
+      technique), which reaches the pre-roll without any input. Detail:
+      `findings/debugger.md` 3c.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
