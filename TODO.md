@@ -404,9 +404,17 @@ end of this file.
       object prints `grp 0`, `jg_dump_frame --objects` now has the column), so
       its z-order is creation order. Porting it needs the key's source: the
       tag-0x05/tag-0x02 create records' word (the notes credit `S_044`), plus a
-      test that the array comes out group-sorted. Until then the object *sets*
-      cannot be compared by key, only by count/rect
-      (`findings/sprite_object_struct.md` "the group key").
+      test that the array comes out group-sorted. **Mechanism measured
+      2026-12-08:** the key is the *create call's parameter* (`1000:110f5
+      mov cx,[bp+4]` -> `[di+0x38]=cx`, before the sorted insert), not a
+      builtin-44 call -- BUGD's scripts contain none -- and the port's
+      create primitive has no such parameter. Until it is threaded through, the
+      object *sets* cannot be compared by key. **Also:** the device's pre-roll
+      key set is state-dependent (a logo-state boot carries keys 1000/19000
+      where a pre-roll boot carries 0/10/29000), so the 22-vs-20 count gap must
+      be re-measured only after both sides are in the *same* state. The
+      descriptor-bank route failed (negative, with numbers):
+      `findings/sprite_object_struct.md` "descriptor-bank probe".
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
 - [ ] [L4] **Adopt the DOSBox-X debugger as the "why" instrument (2026-12-08).**
       The calibrated oracle has no breakpoints and cannot read above 1 MB, so

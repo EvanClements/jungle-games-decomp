@@ -586,3 +586,45 @@ writes `obj+0x38`. Consequences:
   different in a menu dump), so it has to be read live: `EXEC LDT` to turn the
   far pointer's selector into a linear base, then one `MEMDUMPBIN 28:<linear>
   0x5118` (2595 x 8) and match `entry+4` against the ctx list.
+
+### Pre-roll set, decoded live (2026-12-08)
+
+`tools/dbxy_ctx.py`-style block read at the BUG Drop pre-roll (one break, after
+the guest settled), DGROUP:0x44 re-read as **0x4A** in the same dump, 22 objects
+in **key order** -- the sorted-array model confirmed on the device:
+
+| key | n | what the rects say |
+|---|---|---|
+| 0 | 2 | small 36x30 marker + a 193x204 element |
+| 10 | 1 | 156x122 |
+| 30, 31 | 1 + 1 | 91x126 and 114x81 |
+| 40 | 6 | 34x31 x5 (the "L 4"/"O" letters) + 24x31 |
+| 28000 | 8 | 8 small 15-27 px pieces, the corner markers |
+| 29000 | 2 | 455x394 (the curtains) and 197x75 |
+| 30000 | 1 | 425x177 |
+
+Two states from two boots do **not** share key sets (a logo-state dump also
+carries keys 1000 and 19000 instead of 0/10/29000), so this table identifies a
+*state*, not "the objects the card replaces". Any port comparison has to match
+states first.
+
+### The group key is a create-call argument, and the port drops it
+
+The create routine's prologue takes it as a parameter:
+`1000:110f5  mov cx,[bp+4]` then `1000:110f8  mov [di+0x38],cx`, before the
+sorted insert. There is **no builtin-44 call site anywhere in BUGD's scripts**
+(`grep '44 .*callfn'` finds none), so the key travels with the *create* record,
+not with a separate S_044 call. The port's create primitive
+(`object_create_from_word` -> `jg_runtime_object_create(rt, handle, handle, 15)`)
+has no such parameter, which is why every port object prints `grp 0`.
+
+### Descriptor-bank probe: negative (2026-12-08)
+
+`DGROUP:0x10A4/0x10A6` reads `08BF:1AEA`; `EXEC SELINFO 08BF` gives base
+`0x80980AE0`, limit `0x1FFF`. A flat 20,760-byte read at `0x809825CA` (2595 x 8)
+contains **no** entry whose +4 or +6 matches any ctx object offset (0 of 22 and
+1 of 22 for the two candidate layouts), and its first entries are
+`14 00 10 00 10 00 17 00` -- not a resource table. So that far pointer is not
+the descriptor bank (or the entry layout from `descriptor_bank.md` 1 does not
+apply to this build), and handle->object mapping is still unavailable from the
+host. Anything that needs a uid must come from the content side instead.
