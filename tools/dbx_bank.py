@@ -69,6 +69,10 @@ def main(argv=None):
     ap.add_argument("--instantiated", action="store_true",
                     help="also list every handle whose bank entry has an object")
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--exe", default="C:\\JUNGLE\\JUNGLE.EXE",
+                    help="the EXE whose DGROUP holds the bank pointer")
+    ap.add_argument("--dseg-sel", type=lambda s: int(s, 0),
+                    help="skip the module-table dump and use this data selector")
     ap.add_argument("--json")
     args = ap.parse_args(argv)
 
@@ -88,129 +92,99 @@ def main(argv=None):
             if not ok:
                 raise RuntimeError("MEMDUMPBIN failed: " + " ".join(out))
         low = (D / LOW).read_bytes()
-        high = (D / HIGH).read_bytes()
 
-        def rd_phys(addr, n):
-            if addr < len(low) and addr + n <= len(low):
-                return low[addr:addr + n]
-            return None
+        # 1. JUNGS01's data segment selector, from the in-memory module table
+        guest = args.module.upper().encode("cp1252") + b"\x00"
+        hits = dbx_segmap.find_module_tables(low, guest)
+        if not hits:
+            raise RuntimeError(f"no module table for {args.module}")
+        segs = dbx_segmap.parse_module(low, hits[0][1])
+        dseg = segs[1] if len(segs) > 1 else segs[0]
+        dsel = args.dseg_sel if args.dseg_sel is not None else dseg["selector"]
 
-        # 1. the context, found by the palette (the physical dump's own scan).
-        # The module table's data-segment base is *not* used for this: the
-        # module database keeps stale copies, and on one boot its SELINFO base
-        # pointed at a different segment than the live DGROUP.
-        d = Path(args.container).read_bytes()
-        pal = parse7l.parse_palette(d, parse7l.parse_header(d)[1])
-        sig = pal[:4]
-        hits = []
-        i = 0
-        while True:
-            j = low.find(bytes(sig[0]), i)
-            if j < 0:
-                break
-            if all(low[j + 4 * k] == r and low[j + 4 * k + 1] == g and
-                   low[j + 4 * k + 2] == b for k, (r, g, b) in enumerate(sig)):
-                hits.append(j)
-            i = j + 1
-        ctx = None
-        for hit in hits:
-            c = hit - 0x48A
-            if c < 0:
-                continue
-            n0 = u16(low, c + 0x87C)
-            b0, e0 = u16(low, c + 4), u16(low, c + 2)
-            if 1 <= n0 <= 400 and 0 < b0 < 0xFF00 and abs(e0 - (b0 + 2 * n0)) <= 4:
-                ctx = c
-                break
-        if ctx is None:
-            raise RuntimeError("no sprite context found by palette in the low dump")
-
-        # 2. the list, and ctx's own DGROUP offset (decoded, not assumed)
-        hdr = rd_phys(ctx, 0x42C0)
-        dec = dbxy_ctx.decode_list(hdr, u16(hdr, 4), u16(hdr, 0x87C))
+        # 2. the context segment, read *through its selector*. This is not
+        # cosmetic: `0000:<phys>` reads physical memory, while a `sel:off` read
+        # goes through the descriptor and the page tables. On this guest the
+        # DGROUP happens to be identity-mapped (so a 0000: dump has it), but the
+        # descriptor bank is a WINMALLOC block whose selector base is a *linear*
+        # address that maps elsewhere -- a physical dump of that address returns
+        # unrelated RAM (that is what made three pointers look wrong in 3j).
+        ok, out = dbg.req(f"EXEC MEMDUMPBIN {dsel:04X}:0 42C0 CTXSEG.BIN")
+        if not ok:
+            raise RuntimeError("MEMDUMPBIN of the context segment failed: " + " ".join(out))
+        seg = (D / "CTXSEG.BIN").read_bytes()
+        ctx_off = u16(seg, 0x44)
+        dec = dbxy_ctx.decode_list(seg, u16(seg, ctx_off + 4), u16(seg, ctx_off + 0x87C))
         if dec is None:
             raise RuntimeError("context list did not decode")
-        ctx_off, offs, keys = dec
-        dgrp = ctx - ctx_off
-        count, lbase = len(offs), u16(hdr, 4)
+        # decode_list returns the *window* offset it had to shift by; this
+        # window starts at DGROUP:0, so that is 0 and the entries/keys are
+        # already indexed correctly.
+        _win, offs, keys = dec
+        count = len(offs)
+        lbase = u16(seg, ctx_off + 4)
 
-        # cross-check: the module table should agree on the data segment's limit
-        dseg = None
-        guest = args.module.upper().encode("cp1252") + b"\x00"
-        mhits = dbx_segmap.find_module_tables(low, guest)
-        if mhits:
-            segs = dbx_segmap.parse_module(low, mhits[0][1])
-            dseg = segs[1] if len(segs) > 1 else segs[0]
-
-        # 3. the bank (best effort: the descriptor_bank.md route does not
-        # reproduce on this content -- see findings/debugger.md 3j).
+        # 3. the bank. Its far pointer lives in **JUNGLE.EXE's** DGROUP, not in
+        # the sprite library's: `FUN_1008_666a` is JUNGLE code and reads
+        # DS:0x10A4/0x10A6, and at a breakpoint inside it DS is the EXE's DGROUP
+        # (measured: DS=0x143F, i.e. the module table's dgroup_segid = 5 with
+        # RPL 1, reading 08CF:0014). Reading the same offsets out of JUNGS01's
+        # data segment returns its own unrelated data -- that is what made the
+        # pointer look wrong in findings/debugger.md 3j.
+        exe_guest = (args.exe or "C:\\JUNGLE\\JUNGLE.EXE").upper().encode("cp1252") + b"\x00"
+        exe_hits = dbx_segmap.find_module_tables(low, exe_guest)
+        if not exe_hits:
+            raise RuntimeError(f"no module table for {args.exe}")
+        exe_ne = exe_hits[0][1]
+        exe_segs = dbx_segmap.parse_module(low, exe_ne)
+        dgid = u16(low, exe_ne + 0x0E)          # NE header: DGROUP segment number
+        if not (1 <= dgid <= len(exe_segs)):
+            raise RuntimeError(f"implausible dgroup_segid {dgid}")
+        exe_dsel = exe_segs[dgid - 1]["selector"]
+        ok, out = dbg.req(f"EXEC MEMDUMPBIN {exe_dsel:04X}:10A0 10 DGLOBALS.BIN")
+        if not ok:
+            raise RuntimeError("MEMDUMPBIN of JUNGLE's DGROUP failed: " + " ".join(out))
+        dg = (D / "DGLOBALS.BIN").read_bytes()
+        ofs_p, seg_p = u16(dg, 4), u16(dg, 6)   # 0x10A4, 0x10A6
+        ok, out = dbg.req(f"EXEC MEMDUMPBIN {seg_p:04X}:{ofs_p:04X} "
+                          f"{8 * MAX_HANDLE:X} BANK.BIN")
+        if not ok:
+            raise RuntimeError("MEMDUMPBIN of the bank failed: " + " ".join(out))
+        bank = (D / "BANK.BIN").read_bytes()
         by_obj = {}
+        for h in range(min(MAX_HANDLE, len(bank) // 8)):
+            obj = u16(bank, 8 * h + 4)
+            if obj in offs:
+                by_obj.setdefault(obj, h)
         bank_lin = None
-        ofs_p, seg_p = u16(rd_phys(dgrp, 0x1100), 0x10A4), u16(rd_phys(dgrp, 0x1100), 0x10A6)
-        ok, out = dbg.req(f"EXEC SELINFO {seg_p:04X}")
-        import re
-        bank_m = re.search(r"b:([0-9A-F]{8})", " ".join(out))
-        if not bank_m:
-            print(f"[dbx_bank] bank pointer {seg_p:04X}:{ofs_p:04X} does not resolve "
-                  f"in the LDT; object->handle mapping skipped", file=sys.stderr)
-            bank_lin = None
-        else:
-            bank_lin = int(bank_m.group(1), 16) + ofs_p
-        # the bank is a WINMALLOC block: usually in the 0x80000000 mirror, but
-        # its selector is allocated per boot, so it can also land low -- read
-        # whichever dump covers it.
-        def rd_any(addr, n):
-            if addr >= HIGH_BASE:
-                off = addr - HIGH_BASE
-                return high[off:off + n] if off + n <= len(high) else None
-            return low[addr:addr + n] if addr + n <= len(low) else None
-        bank = rd_any(bank_lin, 8 * MAX_HANDLE) if bank_lin is not None else None
-        if bank is not None and len(bank) == 8 * MAX_HANDLE:
-            for h in range(MAX_HANDLE):
-                obj = u16(bank, 8 * h + 4)
-                if obj in offs:
-                    by_obj.setdefault(obj, h)
-            if not by_obj:
-                print(f"[dbx_bank] bank at {bank_lin:#x} holds no entry whose +4 is "
-                      f"one of the live objects; mapping skipped", file=sys.stderr)
-                bank_lin = None
-        else:
-            bank_lin = None
 
-        rec = {"module": args.module, "dgroup": dgrp, "ctx": ctx,
-               "ctx_off": ctx_off, "bank_linear": bank_lin, "count": count,
+        rec = {"module": args.module, "data_selector": dsel, "ctx_off": ctx_off,
+               "bank": {"selector": seg_p, "offset": ofs_p}, "count": count,
                "objects": []}
-        for o in offs:
+        for i, o in enumerate(offs):
             h = by_obj.get(o)
             rec["objects"].append({
                 "offset": o,
-                "key": u16(rd_phys(dgrp + o, 0x60), 0x38),
-                "rect": [s16(rd_phys(dgrp + o, 0x60), 0x04), s16(rd_phys(dgrp + o, 0x60), 0x06),
-                         s16(rd_phys(dgrp + o, 0x60), 0x08), s16(rd_phys(dgrp + o, 0x60), 0x0A)],
+                "key": keys[i],
+                "rect": [s16(seg, o + 0x04), s16(seg, o + 0x06),
+                         s16(seg, o + 0x08), s16(seg, o + 0x0A)],
                 "handle": h,
                 "uid": (0x8ACF + h) & 0xFFFF if h is not None else None,
                 "payload": ([u16(bank, 8 * h), u16(bank, 8 * h + 2)]
                             if (h is not None and bank) else None),
             })
 
-        if dseg:
-            print(f"module {args.module}: data segment selector {dseg['selector']:04X}, "
-                  f"file alloc {dseg['alloc']:#06x}")
-        print(f"DGROUP (ctx - {ctx_off:#x}) = {dgrp:#08x}")
-        print(f"ctx DGROUP+{ctx_off:#x} = {ctx:#08x}: {count} objects, "
-              f"list base {lbase:#x}")
-        if bank_lin is not None:
-            print(f"bank {seg_p:04X}:{ofs_p:04X} -> linear {bank_lin:#08x}; "
-                  f"{len(by_obj)} handles with a live object")
-        else:
-            print(f"bank pointer {seg_p:04X}:{ofs_p:04X}: not usable (see "
-                  f"findings/debugger.md 3j); object table below has no handles")
-        # palette cross-check: the first four entries of the container's palette
-        # sit at ctx+0x48A
+        print(f"module {args.module}: data segment selector {dsel:04X} "
+              f"(file alloc {dseg['alloc']:#06x}); ctx DGROUP+{ctx_off:#x}")
+        print(f"{args.exe}: DGROUP selector {exe_dsel:04X} (dgroup_segid {dgid})")
+        print(f"context: {count} objects, list base {lbase:#x}; "
+              f"bank {seg_p:04X}:{ofs_p:04X} -> {len(by_obj)} of them have a bank entry")
+        # palette cross-check through the same segment read
         try:
             d = Path(args.container).read_bytes()
             pal = parse7l.parse_palette(d, parse7l.parse_header(d)[1])
-            okc = all(rd_phys(ctx + 0x48A + 4 * k, 3) == bytes(pal[k]) for k in range(4))
+            okc = all(seg[ctx_off + 0x48A + 4 * k:ctx_off + 0x48A + 4 * k + 3] == bytes(pal[k])
+                      for k in range(4))
             print(f"palette at ctx+0x48A: {'matches ' + args.container if okc else 'MISMATCH'}"
                   f"; keys {keys}")
             rec["palette_ok"] = okc

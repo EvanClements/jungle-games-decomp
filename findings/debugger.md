@@ -606,24 +606,56 @@ not see the 0x80000000 mirror at all -- which is where `WINMALLOC` blocks and th
 Win16 heap live. (The two are mirrors: the same bytes at `X` and at
 `0x80000000+X`, so the high dump adds reach, not content.)
 
-**Correction to an earlier claim of this session:** a stride scan of that mirror
-"found 22/22 object offsets at stride 8k+5" and I read that as the descriptor
-bank. It is a false positive -- 32 MB contains every 16-bit value hundreds of
-times, so value-only matching at any stride finds everything. The descriptor
-bank is **not** located: `tools/dbx_bank.py` reports it precisely, and three
-candidate pointers are now excluded by measurement:
+**The descriptor bank: located, and the handle->uid map now works (2026-12-08).**
+The obstacle was not the bank, it was the *address space*: `MEMDUMPBIN sel:off`
+resolves the selector and goes through the page tables, while `MEMDUMPBIN
+0000:<phys>` reads raw physical memory. The bank is a `WINMALLOC` block in the
+Win16 heap, whose selector base is a *linear* address that is not
+identity-mapped, so every physical dump of "base + offset" returned unrelated
+RAM -- which is exactly what made three candidate pointers look wrong.
 
-| pointer | source | why it is not the bank |
-|---|---|---|
-| `08BF:1AEA` | `DGROUP:0x10A4/6` in **JUNGS01's** data segment | resolves (base+0x1AEA = `0x09B36A` this boot), but entry(469) is all zeros and no `+4` matches a live object |
-| `0xCF00:0x1412` | `DGROUP:0x10A4/6` in **JUNGLE.EXE's** DGROUP (segid 5 = selector `0x143E`, base `0x67600`, limit `0x837F`) | the "segment" `0xCF00` is not an LDT entry, so the far pointer does not resolve |
-| *(none)* | the 8-byte stride scan | see the correction above |
+Two reads fix it, and both must go through selectors:
 
-So `descriptor_bank.md`'s route does not reproduce on this content, and the
-handle->object map is still open. What *does* work from these dumps is the object
-table itself: `tools/dbx_bank.py` prints all 22 pre-roll objects with their
-group keys, rects and flags, and cross-checks the context two ways
-(`DGROUP:0x44 == 0x4A` and the container palette at `ctx+0x48A`).
+* the **bank pointer lives in JUNGLE.EXE's DGROUP**, not the sprite library's:
+  `FUN_1008_666a` is JUNGLE code and reads `DS:0x10A4/0x10A6`. Break there
+  (`BP <Code2>:666a`, armed *after* the scene settles) and `EXEC EV DS` gives
+  `0x143F` -- the module table's `dgroup_segid 5` with RPL 1. Reading the same
+  offsets out of **JUNGS01's** data segment returns its own data (`08BF:1AEA`),
+  which is why that pointer looked plausible but empty;
+* then `MEMDUMPBIN <bank_sel>:<ofs> 5200` gives the table itself.
+
+Measured at the BUG Drop pre-roll, with `tools/dbx_bank.py` (22 of 22 objects
+joined; context found by the container palette, palette and `DGROUP:0x44 ==
+0x4A` both cross-checked):
+
+| object | key | handle | uid | payload |
+|---|---|---|---|---|
+| `0x1944` | 0 | 2354 | 0x9401 | 08D7:C125 |
+| `0x1a38` | 0 | 1629 | 0x912C | 08D7:627D |
+| `0x1b70` | 10 | 1662 | 0x914D | 08D7:65F9 |
+| `0x19bc` | 30 | 2214 | 0x9375 | 08D7:B742 |
+| `0x1af4` | 31 | 2235 | 0x938A | 08D7:BCBD |
+| `0x1594`,`0x15f8`,`0x16a0`,`0x1748`,`0x17f0`,`0x1898` | 40 | 2309, 2254, 2275, 2326, 2292, 2343 | 0x93D4...0x93F6 | 08D7:... |
+| `0x0d20`,`0x0d90`,`0x0e00`,`0x0f08`,`0x1010`,`0x1118`,`0x1220`,`0x1328` | 28000 | **2805..2812** | 0x95C4..0x95CB | 1287/08BF:... |
+| `0x0cb0` | 29000 | **109** | 0x8B3C | 1297:21ED |
+| `0x1430` | 29000 | 537 | 0x8CE8 | 1297:8EBD |
+| `0x0c40` | 30000 | 53 | 0x8B04 | 1297:087E |
+
+Three things that settles:
+
+1. **`res109` is the object at `0xcb0`** -- the card paper, exactly as the port's
+   `res109 -> 29000` mapping predicted. The whole chain (`+0x0C` key -> handle ->
+   object offset) now closes on the device.
+2. **The eight `28000` objects are handles 2805-2812**, eight *distinct* type-15
+   resources -- not duplicates. The earlier census (which saw only four resources
+   with that key) missed them because their key does not come from their own
+   `+0x0C`: they are created through the re-create path (`1000:11514`) that
+   *inherits* the source object's `[di+0x38]`. That is also why the device showed
+   8 slots where the port creates 2.
+3. **Resources 2221/2227/2242/2248 are not in the instantiated set** -- their bank
+   entries are all zero, i.e. never attempted, not created-then-destroyed. So the
+   port's four extra objects at key 0xFFEC are a *port* gate to fix, and the
+   device datum is now certain rather than inferred.
 
 **Caveat found while joining the two:** the reference recipe reads *physical*
 memory (`0000:off`), while `tools/dbxy_ctx.py` reads *linear* through the GDT's
