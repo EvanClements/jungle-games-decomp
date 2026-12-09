@@ -434,7 +434,14 @@ end of this file.
       (RESGETTYPE, the frame-list build): neither drops the 0xFFEC four, so the
       device loses them elsewhere -- `56C2` fires 24 times during the scene load
       (`findings/debugger.md` 3i), which is the shape of those creates being torn
-      down. Reverted unvalidated. The census table is in
+      down. **Lead 2026-12-08:** all four have a **type-13 behaviour block** where
+      their first sprite frame belongs (`0x937D -> 0x08AE` etc.), and
+      `FUN_1008_5fdc` sends every frame word through `FUN_1008_669c(type, word)`
+      with a 0 return failing the builder. Modeling that as "reject a non-frame
+      type" was implemented in both variants (any word / first word only) and
+      **both regress `test_scene` and `oracle_menu`**, so the surviving rule is
+      inside `FUN_1008_669c` itself, not in `5fdc`'s control flow -- decompile
+      that next. Reverted. The census table is in
       `findings/sprite_object_struct.md` "The key census".
       Also: the create compare is *signed* (`1000:11124 jle`), which the port
       must keep so negative keys sort first.

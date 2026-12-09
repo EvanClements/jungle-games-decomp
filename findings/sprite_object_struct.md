@@ -704,3 +704,31 @@ Two mismatches remain, both now nameable:
 Neither is a key bug: the key arithmetic is verified against the device
 (`test_group_key_from_payload`, res109 -> 29000). They are *set* questions, and
 the census above is the table to resolve them against.
+
+### Why the device drops those four: the first frame word is a type-13 (2026-12-08)
+
+Decoded the payloads, which is the strongest lead so far:
+
+| resource | +0x0C (key) | frame count | first frame word -> handle (type) |
+|---|---|---|---|
+| res2221 | 0x8ABB (0xFFEC) | 5 | `0x937D` -> 0x08AE, **type 13** |
+| res2227 | 0x8ABB (0xFFEC) | 4 | `0x9383` -> 0x08B4, **type 13** |
+| res2242 | 0x8ABB (0xFFEC) | 5 | `0x9392` -> 0x08C3, **type 13** |
+| res2248 | 0x8ABB (0xFFEC) | 4 | `0x9398` -> 0x08C9, **type 13** |
+| res109 (card paper) | 0xFC17 (29000) | 1 | `0x8B3D` -> 0x006E, type 1 |
+| res466/469/471/474 | 0xF82F (28000) | 2/1/2/40 | type 10 |
+
+So all four carry a **behaviour block (type 13) where a sprite frame belongs**,
+and the device never instantiates them. `FUN_1008_5fdc` fits: with the payload's
+`+0x10` flag 0 it sends every frame word through `FUN_1008_669c(type, word)`, and
+a 0 return breaks the loop and makes the builder fail, which tears the object
+down (`FUN_1008_56c2`).
+
+**But the port cannot model it as "reject a non-frame type" yet.** Both variants
+were implemented and measured -- reject any bad word, and reject only a bad
+*first* word -- and both regress `test_scene` and `oracle_menu`, two gates that
+encode device agreement for the menu's own objects. So those scenes contain
+objects with similarly odd words that must keep existing, which means the real
+rule lives inside `FUN_1008_669c` (the per-type loader) and not in `5fdc`'s
+control flow. Reverted; the next step is to decompile `FUN_1008_669c` and read
+what each type returns rather than inferring it from the loop shape.
