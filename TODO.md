@@ -465,8 +465,15 @@ end of this file.
       collapses them because `object_find_or_create_behavior` returns the existing
       object for a known handle while the device's tag-0x05 path reaches the raw
       create routine (`1000:110c8`, re-add at `1000:11514`).
-      **Next:** (a) model the per-player tag-0x05 duplication, (b) ensure the
-      show/hide pairs both run. Details and record addresses in
+      **Next:** (a) model the per-player tag-0x05 duplication -- the only create
+      path that skips the bank registration is `1000:11514` (re-creates with the
+      source object's inherited key; an export, no internal callers), whose S_
+      ordinal a hand parse of the NE entry table did not resolve (header says
+      entry table `lf+0x97`/shift 3, but the segment data is at shift 4 and the
+      layout reproduces none of the anchors S_001/S_003/S_009 -- see
+      `findings/sprite_object_struct.md`); try `win_ne.py` or the in-memory
+      module table's entry table instead. (b) ensure the show/hide pairs both
+      run. Details and record addresses in
       `findings/sprite_object_struct.md` "Both set mismatches traced to scripts".
       Also: the create compare is *signed* (`1000:11124 jle`), which the port
       must keep so negative keys sort first.

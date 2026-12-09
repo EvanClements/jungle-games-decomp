@@ -791,3 +791,37 @@ tag-0x05 creates, and make sure the show/hide script pairs both run (2745 after
 2753) so overlays do not leak. Both are visible in the object count alone, which
 is now cheap to check: `jg_dump_frame --objects` prints keys, and the device
 reference for a state is `tools/dbxy_ctx.py --objects`.
+
+### The unregistered-create path (`1000:11514`) — export ordinal still unknown (2026-12-08)
+
+The eight key-28000 objects exist in the ctx list with **no bank entry**, and the
+only in-library create path that skips `FUN_1008_5e9a` (which is what registers an
+object in the bank) is the second copy of the create routine at
+`1000:11514`. Its prologue takes the *source object* and re-creates with the
+existing key:
+
+```
+1000:11522  MOV DI,[BP+6]           ; the source object
+1000:11528  MOV DS:0x44,AX          ; ctx (arg 2)
+1000:1152B  PUSH WORD PTR [DI+0x38] ; inherit the source's group key
+1000:1152E  CALL 0x110C8            ; create a NEW object with that key
+```
+
+It has **no internal callers** in seg1, so it is an export: some S_ ordinal the
+script reaches. Naming that ordinal would give the port the missing primitive
+(the per-player clone), but a hand parse of JUNGS01's NE entry table did not
+resolve:
+
+* the header says the entry table is at `lf+0x97`, length `249`, and the sector
+  shift byte is **3** -- yet the segment data verifiably sits at shift **4**
+  (seg1's bytes are at file `0x850` = `0x0085 << 4`, and they match S_001);
+* with the documented bundle layout (`{count, seg}` then `{flags, off}` /
+  `{flags, seg, off}` for movable entries) no candidate start in
+  `lf..lf+0x400` reproduces the three known anchors -- `S_001 = 0x0024`,
+  `S_003 = 0x141E`, `S_009 = 0x15B0` -- so the ordinal of `0x1514` stays
+  undetermined from a hand parse.
+
+Next attempt should not hand-parse: either `win_ne.py`/`win_ne.ksy` (which
+already model this DLL and its shift for the pipeline) or the **in-memory
+module table**, whose entry table Windows keeps alongside the segment table
+`tools/dbx_segmap.py` already reads -- one more field in the same dump.
