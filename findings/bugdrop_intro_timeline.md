@@ -655,13 +655,25 @@ never created. That is consistent with section 9's reading (script 113 is the
 reveal *builder*, reached from the step machine / `F1`, not from `res32`).
 
 `F1` during that pre-roll builds the card on dosbox-y exactly as on the oracle,
-but the count goes **22 -> 26 (+4)**, where section 11 measured **22 -> 28
+but the count goes **22 -> 26 (+4)** -- confirmed by dismissing it: `Esc` traces
+`26 -> 23 -> 22`, so the build adds 4 and the dismissal removes the same 4 (23
+is a mid-dismissal transient). The oracle's *intro reveal* measured **22 -> 28
 (+6)**, and the port's own `113 -> 95 -> 114` chain adds **five**. The frames
-agree (paper, banners, both key tables, four buttons), so the difference is in
-how many object-list entries the assembly leaves behind -- or the oracle's +6
-sampled a transient. Re-measuring the oracle at the same 2.5 s cadence would
-settle it; until then treat the card's object *count* as open and the card
-*image* as settled.
+agree (paper, banners, both key tables, four buttons), so this is not about what
+is drawn:
+
+| path | objects added | measured where |
+|---|---|---|
+| device, `F1`/script 113 builder | **+4** | dosbox-y, build *and* dismiss traced |
+| device, the intro's own reveal | **+6** | oracle, section 11 |
+| the port's `113 -> 95 -> 114` | **+5** | `--script 113` in the port |
+
+Since the port's chain is meant to be the same 113 builder the device's `F1`
+runs, **+5 vs +4 is the concrete gap**: one object the port creates that the
+device's builder does not. The next check is a set comparison rather than a
+count -- dump the four offsets the device gains on `F1` (the ctx list, 2.5 s
+cadence, `tools/dbxy_ctx.py --watch`) and match them against the five the port
+creates.
 
 Two operational notes: the `ctx+0x882` word that earlier notes call a frame
 counter toggles 0/1 with the card at rest, so it is a flag; and entering the

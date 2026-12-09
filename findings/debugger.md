@@ -446,6 +446,20 @@ buttons). Two facts follow:
 toggles 0/1 between samples while the count does not move, so earlier "frame
 0/1" readings were a dirty/pause bit, not elapsed frames.
 
+**The F1 assembly is exactly four objects.** Pressing `Esc` on that card (the
+documented dismissal) traced `26 -> 23 -> 22`: the build adds 4, the dismissal
+removes 4, and 23 is a mid-dismissal transient. A second `F1` after that did
+**not** rebuild the card (count stayed 22), which matches script 113's gate
+(`IF v068b != 0`, set by script 111): the builder is one-shot per intro.
+
+**The keyboard reaches the event table's slot 0, not slot 2.** On the *oracle*
+(dosbox-automation, `/input/sequence` with `KBD_d`): the count stayed at 52/53
+for 40 s, i.e. the menu's `D` binding -- a slot-2 letter -- did not fire, while
+the same route's `KBD_f1` (slot 0) does build the card. That is the second
+instrument confirming "slot 2 is not the keyboard's source"
+(`findings/input_path.md` §1.2a), and it is why the content patch (
+`res32(2)`) remains the way to enter a minigame without a mouse.
+
 **Negative result: the click chain cannot be entered this way.** Replacing the
 same `0xC40` record with `res551(<uid>)` -- copied from the six real sites in
 `res0550` (a type-9 uid sub-stream: `01 00 f6 8c 00 01 18|1b|1e|21|24|27 8d`,
