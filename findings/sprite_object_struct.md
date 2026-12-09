@@ -489,3 +489,72 @@ Related: type 10 (`{u16 uid, i16 dx, i16 dy}`, 6 bytes) is a uid->offset
 bank with every uid resolving to a type-1 sprite, but it is **not** read by
 the draw path — nearest thing in the files to a part-placement table, still
 uninvestigated.
+
+## The ctx walk, re-read from JUNGS01 (2026-12-08)
+
+Everything below is instruction-level from `JUNGS01.DLL` segment 1 (file base
+`0x850`, so `1000:XXXX` = file `0x850+XXXX`; `objdump -D -b binary -m i386 -M
+intel,addr16,data16`), which is what `tools/oracle_objects.py` and
+`tools/dbxy_ctx.py` now decode. It retires three earlier misreadings.
+
+### 1. `ctx` is a DGROUP **offset**, not a far pointer
+
+`S_001` (`1000:0024`) opens with `mov ax,0x103` -- an unrelocated DGROUP selector
+the loader patches -- then:
+
+```
+10032  mov bx,[bp+6]        ; the caller's ctx word
+10035  mov ds:0x44,bx       ; DAT_1008_0044 = ctx
+```
+
+One word, and the walk below indexes with `ds` throughout, so `ctx` is an offset
+inside JUNGS01's DGROUP, **not** a linear address. On the measured boot that
+DGROUP is the 0x42C0-byte segment at selector `1434` (base `0x73440`,
+`findings/debugger.md` 3e), and the context struct begins at **DGROUP+0x4A** --
+which is why the block's first 0x4A bytes are unrelated data.
+
+### 2. The header fields
+
+| offset | meaning | evidence |
+|---|---|---|
+| `ctx+0x000` | walk cursor (a DGROUP offset, `+= 2` per entry) | `1000:0052`, `:00d4`, `:00e4` |
+| `ctx+0x002` | list **end** = `base + 2*count`, recomputed on every create | `1000:0057`, `:1178-1183` |
+| `ctx+0x004` | list **base** (DGROUP offset; `0x8D4` on this content) | `1000:00ec`, `:1106`, `:117e` |
+| `ctx+0x006` | extra-slot guard used by the sorted insert | `1000:1114-111a` |
+| `ctx+0x87C` | live object count: `inc` on create, `dec` on destroy | `1000:11170`, `:116b3` |
+| `ctx+0x882` | **walk nesting depth**, `inc` at entry / `dec` at exit -- *not* a frame counter | `1000:0048`, `1000:00f5` |
+
+`ctx+0x882` is 0 or 1 in every sample for exactly that reason; the old "frame
+counter" reading (and its `frame 0/1` confusion) was a name error.
+
+### 3. The list is a **sorted array of distinct object offsets**
+
+Create (`1000:110c8`-`11184`): `WINMALLOC`, store the caller's key at
+`obj+0x38`, then scan backwards from `end-2` while `[bx+0x38] > key`, far-move
+the tail up one slot (`call 0x133c:0x6f94`), store the new object's offset, then
+
+```
+11170  inc word [ctx+0x87c]        ; count++
+11178  ax = count; ax <<= 1
+1117e  ax += [ctx+0x004]           ; base
+11181  [ctx+0x002] = ax            ; end = base + 2*count
+```
+
+So entries are ordered ascending by `obj+0x38` (the group id that `S_044` sets)
+and are distinct. `S_001` then walks `cursor` from base to end, `+= 2` per slot,
+restores `cursor = base` at the end (`1000:00ec`), and for each entry tests
+`[obj+0x34] == 0`, `byte[obj+0x5b]`, `byte[obj+0x5c]` before calling out
+(`0x14b16`, `0x16130`, `0x145b2`, patched far calls).
+
+### 4. What the old "stale list" was
+
+Both tools used to read the array at `ctx + base`. The engine reads
+`DGROUP:base`. The two differ by `ctx`'s own DGROUP offset (0x4A), which lands
+in unrelated scratch memory -- hence the "13 x 0x1ECC, 3 x 0x159C, 12 x 0"
+pattern that `oracle_objects.py` documented as a stale list. With the shift
+applied the same states decode cleanly: **52 entries / 52 distinct** at the
+menu, **22 / 22** at the pre-roll, **26 / 26** on the card.
+
+Object fields used when decoding: rect `LEFT,TOP,RIGHT,BOTTOM` at
+`+0x04/+0x06/+0x08/+0x0A` (signed), group key `+0x38`, behaviour record offset
+`+0x34`, status byte `+0x4E`, flags `+0x5B`/`+0x5C`.

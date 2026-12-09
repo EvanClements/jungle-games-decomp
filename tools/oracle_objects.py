@@ -66,6 +66,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import parse7l  # noqa: E402
 
+CTX_OFF = 0x4A   # ctx's offset inside JUNGS01's DGROUP (build constant)
+
 SCAN = r'''
 hits = {}
 local pat = __PAT__
@@ -86,6 +88,7 @@ dosbox.output["hits"] = table.concat(hits, ",")
 HEADER = r'''
 local function u16(d, p) return d:byte(p+1) + d:byte(p+2)*256 end
 local ctx = __CTX__
+local off = __CTX_OFF__          -- ctx's offset inside JUNGS01's DGROUP
 local d = dosbox.mem_read(math.floor(ctx/16), ctx % 16, 0x900)
 if not d then dosbox.output["err"] = "read failed" return end
 dosbox.output["cursor"] = tostring(u16(d, 0x000))
@@ -95,10 +98,14 @@ dosbox.output["count"] = tostring(u16(d, 0x87c))
 dosbox.output["frame"] = tostring(u16(d, 0x882))
 local n = u16(d, 0x87c)
 local base = u16(d, 0x004)
-if base > 0 and base < 0xff00 and n > 0 and n < 512 then
-  local lb = dosbox.mem_read(math.floor((ctx+base)/16), (ctx+base) % 16, 2*n)
+-- The list fields and every entry are DGROUP offsets (S_001 walks them with
+-- DS = the DGROUP), so the array lives at DGROUP:base, which is `base - off`
+-- bytes into a window that starts at ctx. Getting this wrong reads 0x4A bytes
+-- high and shows the "13 x 0x1ECC, 12 x 0" pattern this tool used to caveat.
+local wi = base - off
+if wi >= 0 and wi + 2*n <= 0x900 and n > 0 and n < 512 then
   local t = {}
-  for i = 0, n-1 do t[#t+1] = tostring(u16(lb, 2*i)) end
+  for i = 0, n-1 do t[#t+1] = tostring(u16(d, wi + 2*i)) end
   dosbox.output["list"] = table.concat(t, ",")
 end
 '''
@@ -110,7 +117,10 @@ local function s16(d, p)
 end
 local ctx = __CTX__
 local off = __OFF__
-local b = dosbox.mem_read(math.floor((ctx+off)/16), (ctx+off) % 16, 0x60)
+-- `off` is a DGROUP offset (the list entries are DS-relative), so the object's
+-- address is DGROUP_base + off = ctx - <ctx's own DGROUP offset> + off.
+local a = ctx - __CTX_OFF__ + off
+local b = dosbox.mem_read(math.floor(a/16), a % 16, 0x60)
 if not b then dosbox.output["err"] = "read failed" return end
 local rec = u16(b, 0x34)
 local kind = 0
@@ -183,7 +193,7 @@ def lua_pattern(container, first=0, entries=4):
     return out + '"'
 
 
-def find_ctx(oc, container):
+def find_ctx(oc, container, ctx_off=CTX_OFF):
     pat = lua_pattern(container)
     out = oc.lua(SCAN.replace("__PAT__", pat))
     hits = [int(x) for x in out.get("hits", "").split(",") if x]
@@ -193,7 +203,8 @@ def find_ctx(oc, container):
         ctx = hit - 0x462 - 4 * 10
         if ctx < 0:
             continue
-        h = oc.lua(HEADER.replace("__CTX__", str(ctx)))
+        h = oc.lua(HEADER.replace("__CTX__", str(ctx))
+                    .replace("__CTX_OFF__", str(ctx_off)))
         try:
             n = int(h["count"])
             base = int(h["base"])
@@ -205,8 +216,9 @@ def find_ctx(oc, container):
     return good, hits
 
 
-def snapshot(oc, ctx, want_fields):
-    h = oc.lua(HEADER.replace("__CTX__", str(ctx)))
+def snapshot(oc, ctx, want_fields, ctx_off=CTX_OFF):
+    h = oc.lua(HEADER.replace("__CTX__", str(ctx))
+                .replace("__CTX_OFF__", str(ctx_off)))
     try:
         n = int(h["count"])
     except (KeyError, ValueError):
@@ -220,7 +232,9 @@ def snapshot(oc, ctx, want_fields):
     if want_fields:
         rows = []
         for off in offs:
-            f = oc.lua(FIELDS.replace("__CTX__", str(ctx)).replace("__OFF__", str(off)))
+            f = oc.lua(FIELDS.replace("__CTX__", str(ctx))
+                        .replace("__CTX_OFF__", str(ctx_off))
+                        .replace("__OFF__", str(off)))
             vals = f.get("f", "").split()
             rows.append([off] + [int(v) for v in vals])
         rec["objects"] = rows
@@ -239,7 +253,7 @@ def main():
     ap.add_argument("--oracle-dir",
                     default=os.environ.get("ORACLE_DIR",
                                            str(Path.home() / ".cache/jungle-oracle")))
-    ap.add_argument("--ctx", type=lambda s: int(s, 0),
+    ap.add_argument("--ctx", type=lambda s, int=int: int(s, 0),
                     help="skip the palette scan and use this context address")
     ap.add_argument("--fields", action="store_true",
                     help="also read each entry's words (exploratory; see the"

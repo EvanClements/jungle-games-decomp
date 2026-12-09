@@ -668,14 +668,34 @@ is drawn:
 | device, the intro's own reveal | **+6** | oracle, section 11 |
 | the port's `113 -> 95 -> 114` | **+5** | `--script 113` in the port |
 
-Since the port's chain is meant to be the same 113 builder the device's `F1`
-runs, **+5 vs +4 is the concrete gap**: one object the port creates that the
-device's builder does not. A set comparison is the next check, but it needs the
-list structure first: at both the pre-roll and the card state the u16 list behind
-`ctx+4` is degenerate/duplicated (22 slots = `14 x 0x1ECC, 0x159C, 7 x 0`) -- the
-caveat `tools/oracle_objects.py` already documents -- so the offsets cannot yet
-be turned into "which four objects". Until `S_001`'s walk is re-read, compare
-what is *drawn* (frame diff) rather than what is counted.
+The object table *is* decodable now (`findings/sprite_object_struct.md` "the ctx
+walk": the list entries are DGROUP offsets, so the array sits at `DGROUP:base`,
+0x4A bytes into a window that starts at ctx -- the old "duplicated entries" were
+that off-by-0x4A read). Comparing the pre-roll set with the card set gives the
+answer to the +4-vs-+6 question: the build is **+6 objects, -2 objects, +4 net**.
+
+```
+added (from the card dump)           key     rect (L,T - R,B)
+  1b70   29000   -226,-239 - 228,154   the paper
+  1d7c   29000    -74,-148 -  86,-110   the RULES/KEYBOARD banner
+  1de0   29000   -142, 78 -  -96,101    button
+  1e44   29000    -95, 78 -  -49,101    button
+  1ea8   29000    -22, 78 -   24,101    button
+  1f18   29001   -140,-111 - 140, 46    (banner strip)
+removed (from the pre-roll dump)
+  1a38   19000   -198, -49 - 199, 50     full-width intro object
+  1c3c    1000    167,108 - 192,144     small object, bottom right
+```
+
+So **the device's card build is 6 objects, not 4** -- the +4 is the net after it
+tears down two intro objects. The oracle's section-11 +6 was therefore a *net*
++6 and not the same event (its reveal adds 8 and removes 2, or it does not
+remove); the port's `113 -> 95 -> 114` adds 5, i.e. **one object short of the
+device and with no removal**. That is now the precise gap to close.
+
+The two dumps came from separate boots (the pre-roll one could not be sampled
+again without stopping the guest mid-boot -- see `findings/debugger.md` 3h), but
+the other 20 offsets are identical between them, so the sets are comparable.
 
 Two operational notes: the `ctx+0x882` word that earlier notes call a frame
 counter toggles 0/1 with the card at rest, so it is a flag; and entering the

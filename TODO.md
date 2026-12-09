@@ -484,21 +484,26 @@ end of this file.
       far pointers). Measured with it: menu 51/52, the logo chooser 22, and with
       `--watch` a whole boot trace (see `findings/bugdrop_intro_timeline.md` 13).
       **Input, measured 2026-12-08:** the *keyboard* works on this engine --
-      `F1` during the pre-roll builds the RULES/KEYBOARD card (count 22 -> 26,
-      and `Esc` traces 26 -> 23 -> 22, so the F1 assembly is exactly **4**
-      objects) -- so only the mouse is blocked. Two cross-checks the same day:
-      on the *oracle*, `KBD_d` via `/input/sequence` does nothing (slot-2 letters
-      are not keyboard-driven; `KBD_f1` on slot 0 works), and entering the click
-      chain by patching the stream to call `res551(<uid>)` fails -- the uid-to-
-      sign mapping and the step machine's state are both missing. So `F1` is the
-      mouse-free route to the card. Remaining: (b) only if needed, a `56C2` BP
-      armed after the cinematic; and the card-assembly count, where the device's
-      `F1` adds **4**, the intro's own reveal **6** and the port's
-      `113 -> 95 -> 114` **5** -- i.e. the port creates one object too many
-      (`findings/bugdrop_intro_timeline.md` 13 has the table; a set comparison
-      needs `S_001`'s walk re-read first, because the u16 list behind `ctx+4` is
-      degenerate in these states: 22 slots = `14 x 0x1ECC, 0x159C, 7 x 0`).
-      Detail: `findings/debugger.md` 3c-3g.
+      `F1` during the pre-roll builds the RULES/KEYBOARD card -- so only the
+      mouse is blocked. Two cross-checks the same day: on the *oracle*, `KBD_d`
+      via `/input/sequence` does nothing (slot-2 letters are not keyboard-driven;
+      `KBD_f1` on slot 0 works), and entering the click chain by patching the
+      stream to call `res551(<uid>)` fails -- the uid-to-sign mapping and the
+      step machine's state are both missing. So `F1` is the mouse-free route to
+      the card. **The card build, measured by object set (2026-12-08):** the
+      device creates **6** objects and removes **2** when the card opens
+      (`+4` net: paper, banner, 3 buttons, banner strip in; a full-width intro
+      object and a small bottom-right object out -- offsets and rects in
+      `findings/bugdrop_intro_timeline.md` 13), while the port's
+      `113 -> 95 -> 114` adds **5** and removes nothing. So the port creates one
+      object fewer than the device, with no teardown -- that is the gap.
+      Decoding that set needed `S_001`'s walk re-read (`findings/
+      sprite_object_struct.md` "the ctx walk"): the list entries are DGROUP
+      offsets, not ctx-relative, and the old "degenerate list" was an off-by-0x4A
+      read in both tools. `tools/dbxy_ctx.py --objects --diff` now prints and
+      diffs those sets. Remaining: (b) only if needed, a `56C2` BP armed after
+      the cinematic.
+      Detail: `findings/debugger.md` 3c-3h.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;

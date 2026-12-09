@@ -469,6 +469,26 @@ unchanged. So `res551` alone is not a click: the step machine it starts
 establishes, and which of the six uids is the BUG DROP sign is not yet known.
 The mouse-free route to the card is `F1`, above.
 
+### 3h. Two sampling traps: a stopped guest, and a booted-too-often one (2026-12-08)
+
+* **`--watch`/single-shot runs need `--resume`.** Without it the guest stays
+  stopped after the read, so a polling loop measures a frozen machine (the count
+  sat at 4, the pre-game value, for 3 minutes). Every sample is
+  BREAK -> read -> RUN; only the *last* one may leave the guest stopped.
+* **Do not sample a cold boot.** Polling a boot every 5 s produced
+
+  ```
+  Application Error
+  JUNGLE caused a Page Fault in module KRNL386.EXE at 0001:31D6
+  ```
+
+  at ~180 s, with the guest still in its pre-game state. The same cadence
+  survived on another boot, so this is a race: a stop inside a KRNL386 critical
+  section sometimes faults on resume. Rule: let the boot run untouched, detect
+  the state you want from the *screen* (X11 is free), and only then break.
+  This also matters for the earlier "stop+resume is untrustworthy" note (3b) --
+  it is not merely timing drift, it can kill the guest.
+
 ## 4. What is settled, and what is not
 
 * **Settled:** the instrument runs this guest; breakpoints, stops, registers and
