@@ -724,11 +724,19 @@ and the device never instantiates them. `FUN_1008_5fdc` fits: with the payload's
 a 0 return breaks the loop and makes the builder fail, which tears the object
 down (`FUN_1008_56c2`).
 
-**But the port cannot model it as "reject a non-frame type" yet.** Both variants
-were implemented and measured -- reject any bad word, and reject only a bad
-*first* word -- and both regress `test_scene` and `oracle_menu`, two gates that
-encode device agreement for the menu's own objects. So those scenes contain
-objects with similarly odd words that must keep existing, which means the real
-rule lives inside `FUN_1008_669c` (the per-type loader) and not in `5fdc`'s
-control flow. Reverted; the next step is to decompile `FUN_1008_669c` and read
-what each type returns rather than inferring it from the loop shape.
+**Decompiled `FUN_1008_669c` -- and it refutes the guess.** That is the per-type
+loader `5fdc` calls for every frame word: it re-resolves the word, checks
+`RESGETTYPE(handle) == type`, then dispatches type 1 -> `59d2`, 4 -> `5cf6`,
+7 -> `621e`, 8 -> `5da4`, **9/0xC/0xD/0xE -> `5bb2`**, 10 -> `5a66`,
+0xB -> `5c4e`, 0xF -> `5e9a`, 0x10 -> `6192`, and `default: return 0`.
+
+Type 13 *is* 0xD, i.e. a case that loads (`5bb2`), so the type-13 first frame is
+**not** why the device drops those four objects. What the decompile does give is
+the exact set of types whose load succeeds -- and modeling *that* in the port
+(`object_acquire_frames` now fails only for types outside
+{1,4,7,8,9,0xA,0xB,0xC,0xD,0xE,0xF,0x10}, where 0xA is the "add a frame" type-10)
+passes **all 22 ctest gates**, including `test_scene` and `oracle_menu`, which the
+earlier blanket and first-word-only variants broke. It changes nothing in Bug
+Drop (still 27 objects, card frame 96.4 %, pre-roll 92.6 %), so the four `0xFFEC`
+objects are still unexplained -- but the loader's contract is now modeled instead
+of guessed.

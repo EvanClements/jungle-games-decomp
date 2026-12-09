@@ -449,7 +449,11 @@ static bool object_acquire_frames(jg_runtime *rt, jg_object *o,
         if (0x14 + 2u * k + 2u > n) break;
         uint16_t w = rd16(p, 0x14 + 2u * k);
         int16_t t = rt->ops.res_type ? rt->ops.res_type(rt->ops.ctx, w) : -1;
-        if (t != 1 && t != 10 && t != 16) continue;
+        if (t != 1 && t != 10 && t != 16) {
+            if (t == 4 || t == 7 || t == 8 || t == 9 || t == 0xB || t == 0xC ||
+                t == 0xD || t == 0xE || t == 0xF) continue;
+            return false;   /* FUN_1008_669c: default -> 0, so 5fdc fails */
+        }
         if (!jg_runtime_frame_acquire(rt, o, w)) return false;
         if (strict) break;                    /* 1278: only the first */
     }
