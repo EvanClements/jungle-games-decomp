@@ -846,16 +846,19 @@ plays bytes.
 - [ ] [L2] Verify against DOSBox audio captures (the capture hooks exist in this
       environment) rather than by decode + unit tests alone; all 628 shipped
       streams are 16-bit, so the 8-bit source path has no corpus witness.
-      **Blocked 2026-12-07: the oracle is digitally silent.** The ZMBV AVI
-      capture *does* carry a 48 kHz stereo PCM track, and the instance's mixer
-      is up (SB16 `A220 I7 D1 H5 T6`), but two captures spanning the menu, the
-      Bug Drop intro and the logo screen (12.7 s / 5.9 s) decode to all-zero
-      samples. `SYSTEM.INI` has `sound.drv=mmsound.drv` with no
-      `[sndblst.drv]` Port/IRQ/DMA section, so Windows' waveOut never
-      initialises (JUNGA01.DLL is a `waveOut*` client). First step is
-      therefore a guest audio setup (Control Panel -> Drivers -> MMSound with
-      the SB16 settings) or a DOS-side player to prove the mixer path; see
-      `findings/bugdrop_intro_timeline.md` §8.
+      **UNBLOCKED 2026-12-08: the oracle has audio.** The silence was a guest
+      configuration, not the game: `SYSTEM.INI` had `sound.drv=mmsound.drv` and
+      no wave device, so `waveOut*` (JUNGA01.DLL) never initialised. The Windows
+      3.1 media carries the stock driver as `C:\W31\SNDBLST.DR_` (`SETUP.INF`
+      1113, "Wave,MIDI") -- but as a **14-byte** SZDD header, hence
+      `tools/mssexpand.py`. `tools/oracle.sh snd` expands it into
+      `SYSTEM/SNDBLST.DRV`, sets `[drivers] wave/midi/aux=sndblst.drv` and
+      `[sndblst.drv] port=220 int=7 dmachannel=1`, and verifies both lines.
+      Measured: menu-only capture **max -16.7 dBFS / mean -39.7** (was -91 = all
+      zeros), whole run **max -6.0 / mean -26.2**, with a -30 dBFS swell at
+      9.5-11.5 s -- structured content. So the environment is ready: capture,
+      decode, and diff against the port's mixer. (Revert path:
+      `SYSTEM.INI.nosnd`.)
 
 ### P2 — Sprite object model + composite objects
 - [x] Descriptor bank / object field model decoded (2026-12-03) —

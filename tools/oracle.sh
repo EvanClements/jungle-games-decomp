@@ -15,6 +15,8 @@
 #                               put the guest's pointer on a screen point (via
 #                               tools/oracle_mouse.py); --blind once the game
 #                               owns the pointer and hides the cursor
+#   tools/oracle.sh snd         install the Windows 3.1 Sound Blaster wave driver
+#                               (SNDBLST.DR_ from the media) + SYSTEM.INI section
 #   tools/oracle.sh smoke       prove the engine draws 640x480x256 (no Windows)
 #   tools/oracle.sh all         prep, restore-or-install, svga-or-driver, run,
 #                               capture, verify, snapshot
@@ -615,6 +617,52 @@ svga() {
     say "next: oracle.sh run (cold boot), then capture + verify"
 }
 
+# --- sound ---------------------------------------------------------------
+
+# The guest ships MMSYSTEM but no wave device: SYSTEM.INI has
+# `sound.drv=mmsound.drv` and `[drivers] timer/midimapper` only, so every
+# waveOut call fails and the guest is digitally silent (measured: 18 s of menu
+# PCM at -91 dBFS). The Windows 3.1 media carries the fix -- SETUP.INF 1113:
+#   soundblaster = 3:sndblst.drv, "Wave,MIDI", "Creative Labs Sound Blaster 1.0"
+# -- as the compressed SNDBLST.DR_ (a 14-byte SZDD header, which is why
+# tools/mssexpand.py exists: COMPRESS.EXE's documented header is 13).
+# Installed, the menu peaks at -16.7 dBFS (mean -39.7) and the capture carries
+# the game's mixer output, which is what L2 needs.
+snd() {
+    take_lock
+    step "Sound Blaster wave driver (SETUP.INF 1113, Wave+MIDI)"
+    stop_offline "SNDBLST" || return 1
+    if [ ! -f "$C/W31/SNDBLST.DR_" ]; then
+        warn "no $C/W31/SNDBLST.DR_ (the Windows 3.1 media dir); run 'prep' first,"
+        warn "or drop SNDBLST.DR_ there from the Windows 3.1 setup disks"
+        return 1
+    fi
+    step "expand"
+    python3 "$REPO/tools/mssexpand.py" "$C/W31/SNDBLST.DR_" \
+            "$C/WINDOWS/SYSTEM/SNDBLST.DRV" || return 1
+    [ -f "$C/WINDOWS/SYSTEM.INI.nosnd" ] \
+        || cp "$C/WINDOWS/SYSTEM.INI" "$C/WINDOWS/SYSTEM.INI.nosnd"
+    step "SYSTEM.INI"
+    _ini="$C/WINDOWS/SYSTEM.INI"
+    set_ini() { python3 "$REPO/tools/ini_set.py" "$_ini" "$1" "$2" "$3"; }
+    set_ini drivers      wave       sndblst.drv
+    set_ini drivers      midi       sndblst.drv
+    set_ini drivers      aux        sndblst.drv
+    set_ini sndblst.drv  port       220
+    set_ini sndblst.drv  int        7
+    set_ini sndblst.drv  dmachannel 1
+    step "verify"
+    grep -qiE "^wave=sndblst\.drv" "$_ini" \
+        && say "  [drivers] wave/midi/aux=sndblst.drv" \
+        || { warn "  wave line not set"; return 1; }
+    grep -qiE "^port=220" "$_ini" \
+        && say "  [sndblst.drv] port=220 int=7 dmachannel=1" \
+        || warn "  [sndblst.drv] section not set"
+    say "next: oracle.sh run (cold boot: Windows loads the driver), then"
+    say "      POST capture/audio/start ... stop, and check the peak (-16.7 dBFS"
+    say "      at the menu; -91 dBFS means the driver did not load)"
+}
+
 # --- persistence ---------------------------------------------------------
 
 snapshot() {
@@ -873,6 +921,7 @@ case "$cmd" in
     reset)    reset ;;
     firstrun) start; firstrun ;;
     driver)   driver ;;
+    snd)      snd ;;
     svga)     svga ;;
     snapshot) snapshot ;;
     restore)  restore || die "no snapshot to restore" ;;

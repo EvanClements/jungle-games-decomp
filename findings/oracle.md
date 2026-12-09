@@ -831,3 +831,57 @@ Next fidelity work is therefore the warthog's **anchor path** — which kind
 moves `0x8D12` and with what step (the behaviours' kind 9/10/12 records and
 the movers' timing) — rather than more phase hunting. The static leftovers
 (frog 1.7 k, waterfall 1.0 k) are second.
+
+## The guest's wave driver — audio works now (2026-12-08)
+
+The L2 audio lane was blocked by a guest configuration, not by the game: the
+image ships MMSYSTEM but **no wave device**. `SYSTEM.INI` had
+`sound.drv=mmsound.drv` and `[drivers] timer=timer.drv / midimapper=midimap.drv`
+only, so every `waveOut*` call failed and the mixer output never reached the
+emulated DAC. Measured before the fix: an 18 s menu capture was **-91 dBFS on
+every sample** (digital silence, exactly the finding from 2026-12-07).
+
+The fix is in the Windows 3.1 media the image was installed from. `SETUP.INF`
+1113 says it:
+
+```
+soundblaster = 3:sndblst.drv, "Wave,MIDI", "Creative Labs Sound Blaster 1.0", 3:vsbd.386,, msadlib
+```
+
+i.e. the stock Microsoft Sound Blaster driver, present as `C:\W31\SNDBLST.DR_`.
+Expanding it needs care: this file uses a **14-byte SZDD header** (signature,
+mode `A`, one extra byte, then the u32 size), not the documented 13, so
+`tools/mssexpand.py` detects which header the size field and the `MZ` result
+agree on. Then:
+
+```ini
+[drivers]
+wave=sndblst.drv
+midi=sndblst.drv
+aux=sndblst.drv
+
+[sndblst.drv]
+port=220
+int=7
+dmachannel=1
+```
+
+(`port`/`int`/`dmachannel` are the driver's own key names, from its string
+table; 220h/IRQ7/DMA1 is what DOSBox's `sbtype=sb16` answers on, and the SB 1.0
+driver only needs the 8-bit channel.) `tools/oracle.sh snd` does all of it
+offline, keeps `SYSTEM.INI.nosnd` as the revert path, and verifies both lines.
+
+**Measured after a cold boot** (`POST capture/audio/start` → `stop`; the capture
+is `pcm_s16le 48 kHz stereo`):
+
+| capture | length | mean | max |
+|---|---|---|---|
+| menu only, driver installed | 15 s | -39.7 dBFS | **-16.7 dBFS** |
+| whole run (boot → intro → menu) | 224 s | -26.2 dBFS | **-6.0 dBFS** |
+| menu only, no wave device | 18 s | -91.0 dBFS | -91.0 dBFS |
+
+The per-500 ms RMS of the 15 s menu capture is a quiet bed near -48 dBFS with a
+swell to -30 dBFS at 9.5-11.5 s, i.e. structured content (an animation/menu
+cue), not noise. So the oracle now carries the game's mixer output and L2's
+"verify against DOSBox audio captures" can start: capture, decode, and diff
+against the port's mixer.

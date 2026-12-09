@@ -46,6 +46,12 @@ python3 3_review.py --db ne_analysis.duckdb --export-findings findings/
 - `tools/dbxy_ctx.py --container FILE.BIN [--ctx ADDR] [--ldt] [--check-hooks] [--watch MS --seconds S] [--resume]` → the same object table, read from the **DOSBox-X debugger** instead of the oracle (no 1 MB ceiling, no Lua sandbox): it breaks, dumps RAM through the GDT flat selector `28:`, finds `ctx` by the container palette at `ctx+0x48A`, validates `end == base + 2*count`, and reports the count, the list, the three app-installed hook far pointers and the covering LDT selector. `--watch` re-samples on one connection (BREAK → 0x900 read → RUN), which is how a whole boot is traced. Stop `dbxy_debug.py` first -- the engine is the debugger's TCP client and reconnects. Measured: menu 51/52, the Bug Drop pre-roll 22, F1's card 26 (`findings/debugger.md` 3e-3g)
 - `tools/player_shot.py --scene FILE.BIN [--ms 1200] [--out PNG] [--compare]` → runs the **SDL player** (`build/jungle`) on a private 640x480 Xvfb display, grabs the window with ImageMagick `import` and inverts it back to palette indices, so the frame can go through `compare_frames.py --engine-frame`. This is the only check of the present path (palette LUT, texture upload, window size, audio pump); `--compare` finds the best `jg_dump_frame` tick and ctest's `player_gate` requires ≥95 %. The inversion uses the container palette verbatim (`jg_palette_build`), **not** the DAC's `expand6` that device captures need
 - `tools/roundtrip7l.py FILE.BIN... [--only sprites|audio] [--via-png]` → round-trip verification. Reports `lossless` (gated at 100%, non-zero exit otherwise) separately from `byte-exact`. **Re-run after touching any converter.** Current: type 1 11,506/11,506 lossless / 62.99% byte-exact; type 7 628/628 both
+- `tools/mssexpand.py IN OUT` → expand a Microsoft **SZDD** container (the Windows 3.1
+  `*.DR_`/`*.38_` media files). Handles both header lengths: the documented 13-byte
+  one and the 14-byte variant on the 3.1 disks (`SNDBLST.DR_`), chosen by checking
+  that the result is an `MZ`/`NE` image at the size the header claims. Used by
+  `tools/oracle.sh snd` to install the guest's Sound Blaster wave driver
+  (`findings/oracle.md`, "the guest's wave driver")
 - `tools/7l.ksy` → Kaitai spec of the container + sprite format
 
 Container outer structure and sprites are done; the biggest open item is the directory/command stream (scene script) semantics — see PROJECT.md Phase 2.
