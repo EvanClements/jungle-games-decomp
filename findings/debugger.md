@@ -192,6 +192,41 @@ technique as the `0x0688` -> `0x0000` patch. Worth one more look only if the
 content patch is awkward: SDL2's X11 mouse path in this build (e.g. a
 `SDL_VIDEODRIVER=x11` run with `xinput2` on, or a Wayland/`SDL_MOUSE_*` hint).
 
+### 3d. Reaching the scene with no input: the case is submittable (2026-12-08)
+
+The content patch works. The menu's command stream ends with an 8-byte `tag 0x05`
+behaviour bind at stream offset `0xC40`; replacing it with the 8-byte `op1-var`
+record
+
+```
+01 00 EF 8A 00 01 D1 8A      ; tag 0x0001, script uid 0x8AEF (=res32), arg uid 0x8AD1 (=index 2 = jungbugd)
+```
+
+makes the menu call `res32(2)` as the last thing it does, so the scene switch is
+requested at startup. Verified by re-walking the patched stream (`0xC40 tag=0x1`
+8 bytes, the preceding records and the `0xC48` end-block untouched), installed
+into the oracle's C: image as `JUNGMAIN.BIN` (vanilla kept alongside), and
+restored afterwards.
+
+**Result on the device:** the game boots, plays its opening cinematic, reaches
+the menu, and **switches into Bug Drop's pre-roll with no input of any kind** --
+the mouse problem is bypassed. So the whole "cannot click" obstacle is gone.
+
+**New problem, precisely:** the pre-roll then sits on its first frame (curtains
+closed, `PLAYER CHOOSE YOUR LOG`) and does not advance -- 17-23 of 4,800 sampled
+pixels change per capture, i.e. nothing -- even though the debugger reports the
+CPU running, and a synthetic key press does not move it either. The likely cause
+is that `res32` is the *last* step of the click chain (`res551` -> step machine
+`res556` -> `res32`), so calling it directly skips whatever the machine sets up
+first. The `BP 14CC:5FB6` (frame-load failure) did **not** fire during the load,
+but that is not yet conclusive: the create can also fail earlier, at `S_009`'s
+object allocation, which returns without reaching `5fb6`.
+
+**Next runs, in order:** (1) patch the *click chain* entry instead
+(`res551`/`res575` with the BUG DROP object) so the step machine runs; (2) set
+breakpoints to separate the two failure modes -- `14CC:56C2` *entry* (both paths)
+and `S_009`'s alloc; (3) only then read the answer.
+
 ## 4. What is settled, and what is not
 
 * **Settled:** the instrument runs this guest; breakpoints, stops, registers and
