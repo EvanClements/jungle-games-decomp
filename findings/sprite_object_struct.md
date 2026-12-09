@@ -792,36 +792,126 @@ tag-0x05 creates, and make sure the show/hide script pairs both run (2745 after
 is now cheap to check: `jg_dump_frame --objects` prints keys, and the device
 reference for a state is `tools/dbxy_ctx.py --objects`.
 
-### The unregistered-create path (`1000:11514`) — export ordinal still unknown (2026-12-08)
+### The clone is `S_007` -- and nothing imports it (resolved 2026-12-09)
 
-The eight key-28000 objects exist in the ctx list with **no bank entry**, and the
-only in-library create path that skips `FUN_1008_5e9a` (which is what registers an
-object in the bank) is the second copy of the create routine at
-`1000:11514`. Its prologue takes the *source object* and re-creates with the
-existing key:
+**The entry table parses cleanly; the hand parse read the offset field
+big-endian.** `tools/ne_entry.py` (new) reads JUNGS01's table through the
+pipeline's own `microsoft_ne.py` and gets 82 records whose last byte is the
+terminating count-0 bundle: `249 = 2 + 82*3 + 1`, every record `flags=0x03`,
+every offset starting with the library's prologue (`B8 imm16` =
+`mov ax,dgroup`). Ordinals are 1-based **and shared with the name tables**, so
+`WEP` takes ordinal 1 and the first `S_` export ordinal 2 -- i.e.
+`S_00k = ordinal k+1 = entry k+1` -- which is exactly what the three anchors
+say (`S_001 = 0x0024`, `S_003 = 0x141E`, `S_009 = 0x15B0`); the hand parse
+assumed ordinal 1 was the first `S_` export and got everything one slot out.
 
-```
-1000:11522  MOV DI,[BP+6]           ; the source object
-1000:11528  MOV DS:0x44,AX          ; ctx (arg 2)
-1000:1152B  PUSH WORD PTR [DI+0x38] ; inherit the source's group key
-1000:1152E  CALL 0x110C8            ; create a NEW object with that key
-```
+So the re-create path is:
 
-It has **no internal callers** in seg1, so it is an export: some S_ ordinal the
-script reaches. Naming that ordinal would give the port the missing primitive
-(the per-player clone), but a hand parse of JUNGS01's NE entry table did not
-resolve:
+    tools/ne_entry.py JUNGS01.DLL --offset 0x1514
+    1:0x1514 = ordinal 8 S_007
 
-* the header says the entry table is at `lf+0x97`, length `249`, and the sector
-  shift byte is **3** -- yet the segment data verifiably sits at shift **4**
-  (seg1's bytes are at file `0x850` = `0x0085 << 4`, and they match S_001);
-* with the documented bundle layout (`{count, seg}` then `{flags, off}` /
-  `{flags, seg, off}` for movable entries) no candidate start in
-  `lf..lf+0x400` reproduces the three known anchors -- `S_001 = 0x0024`,
-  `S_003 = 0x141E`, `S_009 = 0x15B0` -- so the ordinal of `0x1514` stays
-  undetermined from a hand parse.
+`S_007(source object, ctx)` is the object **clone**: it pushes the source's
+`[di+0x38]` group key into the raw create (`1000:110C8`), then copies the
+source object's whole struct (`0x2F` words + 1 byte from `+0x00`), clears
+`+0x30..+0x36` and `+0x4E`, and re-acquires the frame list (`1000:1278`). It is
+a far function (`retf 4`) at the head of its own body, preceded by S_003's
+`retf 0xA` and a pad byte, so it is a real function and not a continuation.
 
-Next attempt should not hand-parse: either `win_ne.py`/`win_ne.ksy` (which
-already model this DLL and its shift for the pipeline) or the **in-memory
-module table**, whose entry table Windows keeps alongside the segment table
-`tools/dbx_segmap.py` already reads -- one more field in the same dump.
+**Nothing calls it.** `tools/ne_entry.py JUNGS01.DLL --imports JUNGLE.EXE`:
+69 of the 82 ordinals are imported, and `S_007` is one of the 11 named exports
+that are not (`S_007, S_014, S_015, S_018, S_033, S_043, S_049, S_062, S_064,
+S_068, S_073`). The other four modules do not reference JUNGS01 at all
+(JUNGU01/JUNGA01/JUNGS01/JUNGR01 import only MMSYSTEM, WIN87EM, KERNEL, GDI,
+USER and each other), and there are no imported-name fixups anywhere. Inside
+the DLL the address appears nowhere either: no `E8` near call targets
+`0x1514`, no `9A`/`EA` far call carries the literal, and `14 15` occurs in the
+whole file only in the entry-table record itself. So `S_007` is a **published
+but uncalled** member of the library: the 7th Level sprite library ships an
+object clone the game never uses.
+
+**Consequence: the per-player duplication is not a missing primitive.** The raw
+create `1000:110C8` has exactly two callers in seg1 -- `0x152E` (`S_007`) and
+`0x15C6` (`S_009`) -- so with `S_007` unreachable, **`S_009` is the only live
+create**, and it always appends: `1000:10C8` allocates (`lcall 0x131E`, 0x5F
+bytes), stores the key, and does the key-sorted insert with no lookup at all.
+The duplicate guard lives one level up, in the app:
+
+    FUN_1008_5e9a (tag-0x05 handler)              ; JUNGLE.EXE seg2
+    5ed5  call 0x666a                            ; descriptor for the handle
+    5ee2  cmp word ptr es:[bx+4],0               ; already instantiated?
+    5ee7  je  0x5eec                             ;   no  -> create
+    5ee9  jmp 0x5fd1                             ;   yes -> return 1 (no-op)
+    ...
+    5f46  push [0xe1e]                           ; ctx
+    5f4a  push ax                                ; key = resolve(payload+0x0C)
+    5f4f  lcall 0,S_009                          ; the create
+    5fbe  mov word ptr es:[si+4],di              ; remember it in the descriptor
+
+So the device *does* find-or-create -- but it keys on the **descriptor-bank
+slot (`es:[bx+4]`)**, not on the live object table, and it writes the object
+back there after the create. That is why the port's
+`object_find_or_create_behavior` (keyed on the object table by handle) and the
+device disagree about the key-28000 family: those four uids are the ones whose
+bank entries read all-zero (`findings/debugger.md` 3j), so on the device the
+guard never latches and each tag-0x05 run creates again -- 4 resources x 2
+players = the eight slots -- while the port collapses them to one per handle.
+Confirming *why* the write does not stick for those four uids needs one
+breakpoint at `5EE2` on the second call (`tools/dbxy_debug.py`); the read side
+is settled.
+
+Port work that follows from this, in order:
+
+1. **Settle `v0723` first** -- it is the gate in front of all four player-sprite
+   families (`findings/sprite_object_struct.md`, "Measured 2026-12-09"). It
+   reads 1 in the port when `res455` runs and the device's eight key-28000
+   slots need `0x17`; the write that produces it is a computed-uid store inside
+   `res452` (nothing writes the literal uid, and slot 3 does not carry it).
+   Until that matches, the object *sets* cannot be compared at all.
+2. **Then the duplicate guard.** The device finds-or-creates on the
+   **descriptor-bank word `es:[bx+4]`** (`FUN_1008_5e9a` 5ee2, written back at
+   5fbe), not on the object table; the four key-28000 uids have all-zero bank
+   entries, so their guard never latches and the 2-player loop creates 8. A
+   port with `v0723 = 0x17` and the current object-table lookup would create
+   4, not 8 -- so model the guard as a per-uid instantiated word with those
+   four exempt. `jg_dump_frame --objects` prints keys; the check is 8 at 28000.
+3. **Run the show/hide pairs.** The four `0xFFEC` objects are created by
+   `res2753` and destroyed by `res2745`, which is reached through a
+   *behaviour*: `res2747`'s `L_007c callscript(2745)` and `res2747` itself is
+   bound by `callfn 91 2793 21 2747` (builtin 91 appends a kind-21 record). The
+   port never runs it, so its four survive -- the same "record 91 not
+   dispatched" gap as the behaviour layer.
+
+### Measured 2026-12-09: the port's pre-roll set, and `v0723` is the first gate
+
+`jg_dump_frame ../JUNGBUGD.BIN --objects --ticks 1` now prints 21 objects at
+the pre-roll: keys `0 x4, 30, 31, 40 x7, 19000, 28000 x2, 29000 x2, 0xFFEC x4`.
+The device reference for the same state (`findings/debugger.md` 3e-3g, and the
+state-dependence caveat in the TODO item) is 22 objects with
+`0, 30, 31, 40 x6, 1000, 19000, 28000 x8, 29000, 30000`. So there are two
+independent differences in the 28000 family alone, and only the second is the
+duplicate guard:
+
+1. **The port never reaches the create for three of the four resources.** A
+   temporary `JG_TRACE_CREATE` probe in `object_create_from_word` shows **no**
+   tag-0x05/tag-0x02 create for res 466, 469, 471 or 474 at all; the two live
+   28000 objects (`0x1D5` = res469, `0x1DA` = res474) come from the *builtin*
+   path (`object_find_or_create_behavior`, i.e. 90/91/101), which is exactly
+   where the find-or-create collapse bites. The tag-0x05 path is gated out.
+2. **`v0723` gates every one of the four families.** In `res452`/`res455` the
+   four creates sit under `v0723 & {16,1,4,2}` -- bit 16 -> `&v070b[]` (res466),
+   bit 1 -> `&v070d[]` (res469), bit 4 -> `&v070f[]` (res0754/res471),
+   bit 2 -> `&v0711[]` (res474) -- and the same word gates `res453`/`res454`'s
+   destroy loops, so the whole per-player sprite set is one config word. The
+   port reads **0** at load, **0** on entry to `res452`, and **1** by the time
+   `res455` is entered, i.e. the value is written at run time inside `res452`.
+   The device needs bits `16|4|2|1 = 0x17` for its eight slots. Nothing in the
+   shipped 13 containers writes `v0723` by literal uid (`grep v0723` finds only
+   reads) and it is **not** in JUNGBUGD's slot 3, so the write is either a
+   computed-uid array store (the `&v06f7 v13ff+k idx&` writes are the only
+   candidates that can address that region) or a builtin -- and that, not the
+   clone, is where the object-set mismatch starts.
+
+Reproduce with an env-gated probe in `scene_call_script` printing
+`jg_runtime_var_get(rt, 0x0723)` for `fn` 452/455, and one in
+`object_create_from_word` printing `(word, resolve_word(word), type)`. Both were
+temporary and are not in the tree; `--objects` alone is enough for the counts.

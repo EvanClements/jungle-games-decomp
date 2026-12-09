@@ -465,16 +465,43 @@ end of this file.
       collapses them because `object_find_or_create_behavior` returns the existing
       object for a known handle while the device's tag-0x05 path reaches the raw
       create routine (`1000:110c8`, re-add at `1000:11514`).
-      **Next:** (a) model the per-player tag-0x05 duplication -- the only create
-      path that skips the bank registration is `1000:11514` (re-creates with the
-      source object's inherited key; an export, no internal callers), whose S_
-      ordinal a hand parse of the NE entry table did not resolve (header says
-      entry table `lf+0x97`/shift 3, but the segment data is at shift 4 and the
-      layout reproduces none of the anchors S_001/S_003/S_009 -- see
-      `findings/sprite_object_struct.md`); try `win_ne.py` or the in-memory
-      module table's entry table instead. (b) ensure the show/hide pairs both
-      run. Details and record addresses in
-      `findings/sprite_object_struct.md` "Both set mismatches traced to scripts".
+      **Ordinal resolved 2026-12-09: `1000:11514` is `S_007`, and nothing
+      imports it.** The hand parse had read the fixed-entry offset field
+      big-endian; the table is 82 records (`249 = 2 + 82*3 + 1`) with 1-based
+      ordinals shared with the name tables, so `S_00k = ordinal k+1` and all
+      three anchors reproduce. New `tools/ne_entry.py` does the lookup both
+      ways; `--imports` shows JUNGLE.EXE imports 69 of the 82 ordinals and
+      `S_007` is one of the 11 it never touches (no near/far call to `0x1514`
+      in the DLL either, and the literal `14 15` occurs only in the entry-table
+      record), so the clone is published but dead.
+      **That redirects (a):** the raw create `1000:110C8` has only two callers,
+      `S_007` (dead) and `S_009`, so `S_009` is the only live create and it
+      always appends. The duplicate guard is the *app's*: `FUN_1008_5e9a`
+      returns early when the handle's **descriptor-bank word `es:[bx+4]`** is
+      non-zero (`5ee2`) and writes the new object back there after the create
+      (`5fbe`) -- so the device finds-or-creates on the bank slot, not on the
+      object table. The four key-28000 uids are exactly the ones whose bank
+      entries read all-zero, so their guard never latches and the 2-player loop
+      creates 8.
+      **Measured 2026-12-09: the first gate is `v0723`, not the guard.** The four
+      creates in `res452`/`res455` sit under `v0723 & {16,1,4,2}` (16 -> res466,
+      1 -> res469, 4 -> res0754/471, 2 -> res474), and the same word gates
+      `res453`/`res454`'s destroy loops. The port reads 0 at load, 0 on entry to
+      `res452` and **1** by the time `res455` runs -- written at run time inside
+      `res452` by a computed-uid store (nothing writes the literal uid in any of
+      the 13 containers and it is not in JUNGBUGD's slot 3) -- while the device's
+      eight slots need `0x17`. Also measured: the port issues **no** tag-0x05
+      create for 466/469/471/474 at all; its two 28000 objects (0x1D5/0x1DA =
+      res469/474) come from the builtin path, which is where find-or-create
+      bites. Port order: (1) settle `v0723`, (2) then the per-uid guard, (3) then
+      the show/hide pairs. `jg_dump_frame --objects` gives the count; the
+      device's 8-at-28000 is the target once both sides are in one state.
+      **Next (b):** run the show/hide pairs -- `res2745` destroys the four
+      `0xFFEC` objects and is reached via `res2747`'s `L_007c`, and `res2747` is
+      bound by `callfn 91 2793 21 2747` (builtin 91 appends a kind-21 record),
+      which the port never dispatches. Details and record addresses in
+      `findings/sprite_object_struct.md` "Both set mismatches traced to scripts",
+      "The clone is `S_007` -- and nothing imports it" and "Measured 2026-12-09".
       Also: the create compare is *signed* (`1000:11124 jle`), which the port
       must keep so negative keys sort first.
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.

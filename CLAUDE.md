@@ -43,6 +43,13 @@ python3 3_review.py --db ne_analysis.duckdb --export-findings findings/
 - `tools/audio7l.py FILE.BIN OUTDIR [maxsounds]` → decodes type-7 audio (28-byte header + 4-bit IMA ADPCM) to WAV; solved, verified against JUNGA01's decoder at `0x4590`. Also holds `encode_adpcm`
 - `tools/assets7l.py export FILE.BIN OUTDIR` → the **archival** export: paletted (colour-type-3) PNGs preserving the palette index per pixel, WAVs, and one `manifest.json` per container with palette + uid/stride/hot spot/priority
 - `tools/oracle_objects.py --container FILE.BIN [--fields] [--watch MS]` → the live oracle's Sprite object table: finds the context segment by the container palette at `ctx+0x462` through the **Lua sandbox** (`/script/load`+`/script/start`; the REST linear memory route wedges a running guest), then reports `ctx+0x87C` (count), the u16 list and optionally each entry's words. `--fields` is exploratory — the count and offsets are the solid part. This is how "does this object exist yet?" was answered for the Bug Drop card
+- `tools/ne_entry.py MODULE [--ordinal N | --offset 0xNNNN | --imports IMPORTER...]` →
+  a Win16 module's **entry table** through the pipeline's own `microsoft_ne.py`: ordinal ↔
+  `segment:offset` in both directions, with the name tables joined (`WEP` = ordinal 1, so
+  `S_00k` = ordinal k+1) and a prologue check on every record. `--imports` lists which
+  ordinals another image actually fixes up, i.e. the **reachable** export surface — the
+  answer to "is this plausible function ever called?". This is how `1000:1514` became
+  `S_007`, and how `S_007` was shown to be dead (`findings/sprite_object_struct.md`)
 - `tools/dbx_segmap.py --module 'C:\\JUNGLE\\JUNGS01.DLL' [--high]` → a Win16 module's
   **segment map**: parse the module's in-memory NE header copy (each segment entry carries
   the selector the loader gave it, +0x08/10-byte entries) and join it with `EXEC SELINFO`,
