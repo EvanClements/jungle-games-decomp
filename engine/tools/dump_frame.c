@@ -66,7 +66,7 @@ static void dump_objects(jg_scene *s) {
     const jg_object *o = jg_runtime_objects(rt);
     size_t n = jg_runtime_object_count(rt);
     fprintf(stderr,
-            "# obj uid    handle res type  x     y    vis hid beh  parts"
+            "# obj uid    handle res type  x     y    vis hid  grp beh  parts"
             "  frame box(l,t,r,b)\n");
     for (size_t i = 0; i < n; i++) {
         char parts[32] = "-";
@@ -77,10 +77,10 @@ static void dump_objects(jg_scene *s) {
                                       p ? "," : "", o[i].part_sprite[p]);
         }
         fprintf(stderr,
-                "%3zu %04x %6x %4x %4d %5d %5d %3d %3d %4x %-6s %5u"
+                "%3zu %04x %6x %4x %4d %5d %5d %3d %3d %5u %4x %-6s %5u"
                 " (%d,%d,%d,%d)\n",
                 i, o[i].uid, o[i].handle, o[i].res1, o[i].res1_type,
-                o[i].x, o[i].y, o[i].visible, o[i].hidden,
+                o[i].x, o[i].y, o[i].visible, o[i].hidden, o[i].group,
                 o[i].behaviour_res, parts, o[i].frame,
                 o[i].r_left, o[i].r_top, o[i].r_right, o[i].r_bottom);
     }

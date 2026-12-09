@@ -558,3 +558,31 @@ menu, **22 / 22** at the pre-roll, **26 / 26** on the card.
 Object fields used when decoding: rect `LEFT,TOP,RIGHT,BOTTOM` at
 `+0x04/+0x06/+0x08/+0x0A` (signed), group key `+0x38`, behaviour record offset
 `+0x34`, status byte `+0x4E`, flags `+0x5B`/`+0x5C`.
+
+## The group key `obj+0x38`, and the port does not write it (2026-12-08)
+
+`+0x38` is the **group id** (`S_044`), and the create path sorts the object array
+by it (`1000:1122-1162`), so it *is* the draw order. Measured on the device by
+decoding the ctx list (`tools/dbxy_ctx.py --objects`, block dump at the
+GDT-flat selector), the two Bug Drop states differ exactly in their key sets:
+
+| state | objects | group keys (ascending = draw order) |
+|---|---|---|
+| pre-roll | 22 | 0, 30, 31, 40 x6, **1000**, **19000**, 28000 x8, 29000, 30000 |
+| card (F1) | 26 | 0, 30, 31, 40 x6, 28000 x8, 29000 x7, 29001, 30000 |
+
+So the pre-roll's two key-1000/19000 objects (rects 26x37 and 398x100 in
+sprite-local coordinates) are the ones the card's state no longer lists, and they
+are the two the port does not have: `jg_dump_frame --objects` now prints the
+group column, and **every port object shows `grp 0`** -- the runtime never
+writes `obj+0x38`. Consequences:
+
+* the port's draw order is creation order; the device's is group order, which is
+  what `findings/bugdrop_intro_timeline.md` 13 uses to compare object *sets*;
+* the pre-roll count gap (port 20 vs device 22) is now bounded to those two
+  objects, but their identity needs the descriptor bank (handle -> object), and
+  that pointer is a **heap pointer that moves per scene load**
+  (`DGROUP:0x10A4` read `0x08BF:0x1AEA` in the card state and something
+  different in a menu dump), so it has to be read live: `EXEC LDT` to turn the
+  far pointer's selector into a linear base, then one `MEMDUMPBIN 28:<linear>
+  0x5118` (2595 x 8) and match `entry+4` against the ctx list.

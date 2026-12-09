@@ -396,6 +396,17 @@ end of this file.
       media identity the pack no longer has headers for. The bytecode itself is
       still the shipped streams -- an IR would replace the pack's slot 5, which
       is the seam this shape was chosen for.
+- [ ] **Port `S_044` (the group key `obj+0x38`) — measured 2026-12-08.** The
+      device sorts its object array by this key (create path `1000:1122-1162`),
+      so it *is* the draw order; the device's Bug Drop pre-roll reads
+      `0, 30, 31, 40 x6, 1000, 19000, 28000 x8, 29000, 30000` and the card state
+      drops 1000/19000 for the card's six. **The port never writes it** (every
+      object prints `grp 0`, `jg_dump_frame --objects` now has the column), so
+      its z-order is creation order. Porting it needs the key's source: the
+      tag-0x05/tag-0x02 create records' word (the notes credit `S_044`), plus a
+      test that the array comes out group-sorted. Until then the object *sets*
+      cannot be compared by key, only by count/rect
+      (`findings/sprite_object_struct.md` "the group key").
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
 - [ ] [L4] **Adopt the DOSBox-X debugger as the "why" instrument (2026-12-08).**
       The calibrated oracle has no breakpoints and cannot read above 1 MB, so
