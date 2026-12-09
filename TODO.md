@@ -435,11 +435,21 @@ end of this file.
       locked/autolock on with blind relative aiming at five scales, integration +
       `usesystemcursor`, and capture toggled by keyboard `ctrl+F10`. The guest
       driver is alive (`INT 15h mouse ... device ID 0x00`), so the break is
-      host->guest forwarding. **Next (cheapest): skip the menu** -- the click chain
-      ends in `res32(index)` with BUG DROP = index 2 and the argument in `v139b`
-      (`findings/scene_switch.md`), so patching a *copy* of the container to run
-      that at startup reaches the pre-roll with no input. Detail:
-      `findings/debugger.md` 3c.
+      host->guest forwarding.
+      **Patched entry works: the pre-roll is reached with no input.** Replacing
+      the menu stream's last 8-byte tag-0x05 record (offset 0xC40) with the
+      `op1-var` record `01 00 EF 8A 00 01 D1 8A` makes the menu call `res32(2)`
+      at startup; the device then boots, plays its cinematic, and lands in Bug
+      Drop's pre-roll with no click (`findings/debugger.md` 3d; the oracle image
+      was restored afterwards).
+      **New blocker:** the pre-roll freezes on its first frame -- time and
+      synthetic keys do not move it -- most likely because `res32` is the *last*
+      step of the click chain (`res551` -> step machine -> `res32`), so calling
+      it directly skips the setup. Next: enter via the click chain
+      (`res551`/`res575` with the BUG DROP object); then separate the two
+      create-failure modes (`14CC:56C2` entry versus `S_009`'s allocation --
+      `BP 14CC:5FB6` did not fire, which is not yet conclusive because an `S_009`
+      failure never reaches it). Detail: `findings/debugger.md` 3c-3d.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
