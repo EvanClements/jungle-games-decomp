@@ -628,3 +628,25 @@ contains **no** entry whose +4 or +6 matches any ctx object offset (0 of 22 and
 the descriptor bank (or the entry layout from `descriptor_bank.md` 1 does not
 apply to this build), and handle->object mapping is still unavailable from the
 host. Anything that needs a uid must come from the content side instead.
+
+### The group key's source: still open (negative, 2026-12-08)
+
+`FUN_1008_5e9a` does push a third argument through to `S_009`, and `S_009`
+(`1000:15b0`) hands *that* word to the create routine as its key
+(`1000:115c3 push [bp+0xa]` -> `1000:110f5 mov cx,[bp+4]`), so the plumbing was
+right -- but the *value* is wrong: the word `5e9a` pushes is
+`resolve(payload[+0x0C])` (`1008:5f13` -> `5f4a`), and feeding that into the port
+gives **groups 0 and 1**, against the device's measured 10/30/40/28000/29000/
+30000. So `payload+0x0C` is *not* what the device's objects carry in `+0x38` for
+these resources, and the port change was reverted rather than shipped.
+
+The device's keys are **not literals** in BUGD either -- 0x6D60/0x7148/0x7530
+(= 28000/29000/30000) appear nowhere in the disassembly, and neither do 0x000A/
+0x001E/0x001F/0x0028 for the small ones. They look *computed* (the big three are
+1000 apart in a 1000..30000 ladder, the small ones are 10/30/31/40). The next
+candidate is the other `S_009` caller: `1000:11514` pushes **the existing
+object's `[di+0x38]`** as the key (`1000:1152b`) -- i.e. a re-create preserves the
+group -- which means the *first* assignment must come from somewhere else again
+(a JUNGS01 routine that writes `+0x38` directly, or the tag-0x05 record's word).
+Finding that write is the open thread; `jg_dump_frame --objects` keeps the `grp`
+column so each attempt is one run to check.

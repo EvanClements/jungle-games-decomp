@@ -415,6 +415,15 @@ end of this file.
       be re-measured only after both sides are in the *same* state. The
       descriptor-bank route failed (negative, with numbers):
       `findings/sprite_object_struct.md` "descriptor-bank probe".
+      **Second negative 2026-12-08:** the plumbing is `S_009`'s third argument
+      (`1000:115c3` -> `1000:110f5 mov cx,[bp+4]`), but `5e9a` supplies
+      `resolve(payload[+0x0C])` and that yields port groups 0/1 against the
+      device's 10/30/40/28000/29000/30000, so it is *not* the value -- reverted.
+      The device keys are not literals in BUGD either (0x6D60/0x7148/0x7530
+      appear nowhere), and the one other `S_009` caller only *preserves*
+      `[di+0x38]` on a re-create (`1000:1152b`), so the first assignment is still
+      missing. Open thread: find the write to `+0x38` (JUNGS01 routine or the
+      tag-0x05 record's word).
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
 - [ ] [L4] **Adopt the DOSBox-X debugger as the "why" instrument (2026-12-08).**
       The calibrated oracle has no breakpoints and cannot read above 1 MB, so
