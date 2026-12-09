@@ -19,6 +19,13 @@ Typical use, on an Xvfb display running dosbox-y:
 
     tools/x11_input.py --display :99 key ctrl+F5 Down Escape
 
+    # once the emulator has CAPTURED the pointer, SDL reads XTest moves as
+    # relative deltas and warps the cursor back to the window centre, so
+    # absolute screen coordinates stop meaning anything. Pin, then move by a
+    # guest-space delta from the pinned corner:
+    tools/x11_input.py --display :99 pin 320 240
+    tools/x11_input.py --display :99 guest 600 230 click
+
 Coordinates are screen pixels on that display. `focus` raises the first window
 whose name matches `--match` (default "DOSBox") and gives it the input focus;
 without a window manager nothing else does that.
@@ -81,6 +88,27 @@ class X11:
         time.sleep(0.03)
         self.xtst.XTestFakeButtonEvent(self.dpy, button, 0, 0)
         self.flush()
+
+    # --- pointer inside an SDL relative-mode window ---------------------
+    def pin(self, cx, cy, step=300, times=40):
+        """Drive the *guest* pointer into its top-left corner.
+
+        In SDL relative mode the cursor is warped back to the window centre
+        after every event, so each move to (cx-step, cy-step) is delivered as
+        the same large negative delta and the guest clamps at (0,0).
+        """
+        for _ in range(times):
+            self.move(cx - step, cy - step)
+            time.sleep(0.02)
+        self.move(cx, cy)
+
+    def guest(self, cx, cy, gx, gy, scale_y):
+        """Move the captured pointer by a guest-space delta from the corner.
+
+        `cx,cy` is the window centre, `scale_y` the window/guest height ratio
+        (e.g. 400/480 when a 640x480 guest is shown in a 640x400 window).
+        """
+        self.move(cx + int(gx), cy + int(gy * scale_y))
 
     # --- keyboard --------------------------------------------------------
     def _code(self, name):
@@ -155,8 +183,13 @@ def main(argv=None):
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--display", default=":99")
     ap.add_argument("--match", default="DOSBox", help="window-name substring for focus")
+    ap.add_argument("--centre", default="320,240",
+                    help="window centre in screen pixels (default 320,240)")
+    ap.add_argument("--scale-y", type=float, default=400 / 480,
+                    help="window/guest height ratio (default 400/480)")
     ap.add_argument("actions", nargs="+",
-                    help="focus | move X Y | click [X Y] | key CHORD [...]")
+                    help="focus | move X Y | pin CX CY | guest GX GY | "
+                         "click [X Y] | key CHORD [...]")
     args = ap.parse_args(argv)
 
     try:
@@ -184,6 +217,17 @@ def main(argv=None):
                 i += 3
             else:
                 x.click()
+                i += 1
+        elif a == "pin":
+            x.pin(int(args.actions[i + 1]), int(args.actions[i + 2]))
+            i += 3
+        elif a == "guest":
+            gx, gy = int(args.actions[i + 1]), int(args.actions[i + 2])
+            cx, cy = (int(v) for v in args.centre.split(","))
+            i += 3
+            x.guest(cx, cy, gx, gy, args.scale_y)
+            if i < len(args.actions) and args.actions[i] == "click":
+                x.click()                      # click at the new position
                 i += 1
         elif a == "key":
             i += 1
