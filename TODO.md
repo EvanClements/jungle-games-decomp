@@ -495,8 +495,9 @@ end of this file.
       armed after the cinematic; and the card-assembly count, where the device's
       `F1` adds **4**, the intro's own reveal **6** and the port's
       `113 -> 95 -> 114` **5** -- i.e. the port creates one object too many
-      (`findings/bugdrop_intro_timeline.md` 13 has the table and the next check:
-      compare the offsets, not the counts).
+      (`findings/bugdrop_intro_timeline.md` 13 has the table; a set comparison
+      needs `S_001`'s walk re-read first, because the u16 list behind `ctx+4` is
+      degenerate in these states: 22 slots = `14 x 0x1ECC, 0x159C, 7 x 0`).
       Detail: `findings/debugger.md` 3c-3g.
 
 ### Decisions / housekeeping

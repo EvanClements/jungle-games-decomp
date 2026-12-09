@@ -670,10 +670,12 @@ is drawn:
 
 Since the port's chain is meant to be the same 113 builder the device's `F1`
 runs, **+5 vs +4 is the concrete gap**: one object the port creates that the
-device's builder does not. The next check is a set comparison rather than a
-count -- dump the four offsets the device gains on `F1` (the ctx list, 2.5 s
-cadence, `tools/dbxy_ctx.py --watch`) and match them against the five the port
-creates.
+device's builder does not. A set comparison is the next check, but it needs the
+list structure first: at both the pre-roll and the card state the u16 list behind
+`ctx+4` is degenerate/duplicated (22 slots = `14 x 0x1ECC, 0x159C, 7 x 0`) -- the
+caveat `tools/oracle_objects.py` already documents -- so the offsets cannot yet
+be turned into "which four objects". Until `S_001`'s walk is re-read, compare
+what is *drawn* (frame diff) rather than what is counted.
 
 Two operational notes: the `ctx+0x882` word that earlier notes call a frame
 counter toggles 0/1 with the card at rest, so it is a flag; and entering the
