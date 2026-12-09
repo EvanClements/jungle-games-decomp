@@ -222,6 +222,17 @@ first. The `BP 14CC:5FB6` (frame-load failure) did **not** fire during the load,
 but that is not yet conclusive: the create can also fail earlier, at `S_009`'s
 object allocation, which returns without reaching `5fb6`.
 
+**Two-breakpoint attempt (same day).** Arming `14CC:56C2` (the create teardown,
+entry) together with `14CC:5FB6` (its frame-load failure return) on a boot where
+the BPs were set 45 s in produced exactly one stop -- during the *cinematic*,
+well before any scene switch -- at `14CF:000056CA`, i.e. inside `56C2`. That is
+the `FUN_1008_64b8` resource-release path firing the breakpoint again, so `56C2`
+cannot be armed across the boot. Worse, after that stop the guest reported
+`native execution active` (running) yet the cinematic stopped advancing, so a
+session that stops and resumes the guest is not trustworthy for timing-dependent
+behaviour. The clean run remains the one with **only `14CC:5FB6` armed**: the
+game booted, played the cinematic, reached the pre-roll, and `5FB6` never fired.
+
 **Next runs, in order:** (1) patch the *click chain* entry instead
 (`res551`/`res575` with the BUG DROP object) so the step machine runs; (2) set
 breakpoints to separate the two failure modes -- `14CC:56C2` *entry* (both paths)

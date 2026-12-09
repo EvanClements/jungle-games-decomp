@@ -449,7 +449,16 @@ end of this file.
       (`res551`/`res575` with the BUG DROP object); then separate the two
       create-failure modes (`14CC:56C2` entry versus `S_009`'s allocation --
       `BP 14CC:5FB6` did not fire, which is not yet conclusive because an `S_009`
-      failure never reaches it). Detail: `findings/debugger.md` 3c-3d.
+      failure never reaches it). **Measured:** arming `56C2` as well is useless
+      across the boot -- it catches `FUN_1008_64b8`'s release path during the
+      *cinematic* -- and after a stop+resume the guest reports "running" while
+      the cinematic freezes, so any stop/resume session is untrustworthy for
+      timing-dependent behaviour. The clean datum stands: with only `5FB6` armed,
+      the pre-roll is reached and it never fires. **Next, in order:** (a) read the
+      guest object count (`ctx+0x87C`, inside 1 MB, reachable with `MEMDUMP`) at
+      the pre-roll -- 22 vs 23 settles "does the card exist" without any
+      breakpoint; (b) only if needed, a `56C2` BP armed after the cinematic.
+      Detail: `findings/debugger.md` 3c-3d.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
