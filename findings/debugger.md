@@ -646,12 +646,17 @@ Three things that settles:
 1. **`res109` is the object at `0xcb0`** -- the card paper, exactly as the port's
    `res109 -> 29000` mapping predicted. The whole chain (`+0x0C` key -> handle ->
    object offset) now closes on the device.
-2. **The eight `28000` objects are handles 2805-2812**, eight *distinct* type-15
-   resources -- not duplicates. The earlier census (which saw only four resources
-   with that key) missed them because their key does not come from their own
-   `+0x0C`: they are created through the re-create path (`1000:11514`) that
-   *inherits* the source object's `[di+0x38]`. That is also why the device showed
-   8 slots where the port creates 2.
+2. **The eight `28000` objects do *not* map to real handles.** The scan matched
+   them at bank positions 2805-2812, i.e. beyond the container's 2595-entry index,
+   so those are coincidences in the table's uninstantiated tail, not resources.
+   (Two other point the same way: handles 466/469/471/474 -- the four resources
+   whose own `+0x0C` *does* read 28000 -- have all-zero bank entries, so the
+   device never instantiates *those*, and the second chunk pointers
+   `DGROUP:0x10A8/0x10AA` are zero here, so nothing lives in chunk 1 either.) The
+   eight objects therefore exist in the ctx list without a bank registration,
+   which is what the raw create routine (`1000:110c8`, and the re-create at
+   `1000:11514` that inherits `[di+0x38]`) does -- their handles are still
+   unknown, and the read must cover both chunks once one is populated.
 3. **Resources 2221/2227/2242/2248 are not in the instantiated set** -- their bank
    entries are all zero, i.e. never attempted, not created-then-destroyed. So the
    port's four extra objects at key 0xFFEC are a *port* gate to fix, and the

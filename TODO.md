@@ -421,9 +421,11 @@ end of this file.
       `dgroup_segid 5` with RPL 1, reading `08CF:0014`), not JUNGS01's.
       `tools/dbx_bank.py` joins all 22 pre-roll objects: the paper is **handle
       109** (as the port's `res109 -> 29000` predicted), the eight 28000 objects
-      are **handles 2805-2812** (eight distinct resources reached via the
-      re-create path that inherits the source key -- why the device lists 8 where
-      the port creates 2), and 2221/2227/2242/2248 have **all-zero entries**
+      are **not registered in the bank at all** (the scan's 2805-2812 hits are
+      past the 2595-resource index, so coincidences; the four resources whose own
+      `+0x0C` reads 28000 -- 466/469/471/474 -- have all-zero entries and chunk 1
+      is empty), i.e. they come from the raw create path; and 2221/2227/2242/2248
+      have **all-zero entries**
       (never attempted, so the port's four extra 0xFFEC objects are a port gate
       to fix). Table in `findings/debugger.md` 3j.
       object's first frame) -- `5e9a` pushes it as `S_009`'s third argument
