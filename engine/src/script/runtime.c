@@ -218,6 +218,12 @@ static jg_object *object_by_handle(jg_runtime *rt, uint16_t handle);
 
 jg_object *jg_runtime_object_create(jg_runtime *rt, uint16_t handle,
                                         uint16_t res_index, int16_t res_type) {
+    return jg_runtime_object_create_keyed(rt, handle, res_index, res_type, 0);
+}
+
+jg_object *jg_runtime_object_create_keyed(jg_runtime *rt, uint16_t handle,
+                                          uint16_t res_index, int16_t res_type,
+                                          uint16_t group) {
     jg_object *o = object_by_handle(rt, handle);
     if (o) {
         /* CreateDispatch(15, uid) on an instantiated object is a no-op: the
@@ -228,12 +234,24 @@ jg_object *jg_runtime_object_create(jg_runtime *rt, uint16_t handle,
         return o;
     }
     if (rt->object_count >= MAX_OBJECTS) return NULL;
-    o = &rt->objects[rt->object_count++];
+    /* 1000:1122-1113c: scan back from the end while the resident key is
+       greater than the new one, shift the tail up a slot, insert there. The
+       shipped scenes depend on it: the device's ctx list reads back in key
+       order (0, 10, 30, 31, 40..., 28000, 29000, 29001, 30000), and that order
+       is the draw order. */
+    size_t at = rt->object_count;
+    while (at > 0 && rt->objects[at - 1].group > group) {
+        rt->objects[at] = rt->objects[at - 1];
+        at--;
+    }
+    o = &rt->objects[at];
     memset(o, 0, sizeof *o);
+    rt->object_count++;
     o->uid = (uint16_t)(handle - 0x7531);   /* script-visible uid literal */
     o->handle = handle;
     o->res1 = res_index;
     o->res1_type = res_type;
+    o->group = group;
     o->alive = true;
     o->visible = true;
     o->visual_dirty = true;
@@ -250,13 +268,43 @@ static jg_object *object_by_handle(jg_runtime *rt, uint16_t handle) {
    type-15 behavior object for `handle`, or create it. `handle` is the
    synthetic uid handle (uid + 0x7531); its uid is recovered by the same
    subtraction the original builtin 90/91 handler performs. */
+/* FUN_1008_5e9a's group-key read: the type-15 payload's +0x0C word resolved
+   through the uid rule is what it pushes to S_009 as obj+0x38 (1008:5f13 ->
+   5f4a). Returns false on the unset 0xFFFF sentinel (S_009 fails on it, so the
+   object is never created). */
+static uint16_t resolve_word(jg_runtime *rt, uint16_t word);
+
+static bool payload_group(jg_runtime *rt, uint16_t handle, uint16_t *key) {
+    *key = 0;
+    if (!rt->ops.res_payload) return true;
+    const uint8_t *p = NULL;
+    size_t n = 0;
+    if (!rt->ops.res_payload(rt->ops.ctx, handle, &p, &n) || n < 0x0E) {
+        if (getenv("JG_TRACE_GROUP"))
+            fprintf(stderr, "group handle=%#06x: no payload (n=%u)\n",
+                    (unsigned)handle, (unsigned)n);
+        return true;
+    }
+    uint16_t init = rd16(p, 0x0C);
+    if (init == 0xFFFF) return false;
+    *key = resolve_word(rt, init);
+    if (getenv("JG_TRACE_GROUP"))
+        fprintf(stderr, "group handle=%#06x init=%#06x -> %#06x (%u)\n",
+                (unsigned)handle, (unsigned)init, (unsigned)*key, (unsigned)*key);
+    return true;
+}
+
 static jg_object *object_find_or_create_behavior(jg_runtime *rt,
                                                  uint16_t handle) {
     jg_object *o = object_by_handle(rt, handle);
     if (o) return o;
     /* The handle is the type-15 resource index; binding that resource lets
-       resolve_sprite walk its frame list. */
-    return jg_runtime_object_create(rt, handle, handle, 15);
+       resolve_sprite walk its frame list. 91/90/101 reach the table through
+       here, and the original's single instantiation path (FUN_1008_5e9a)
+       always applies the payload's group key, so this does too. */
+    uint16_t group = 0;
+    payload_group(rt, handle, &group);
+    return jg_runtime_object_create_keyed(rt, handle, handle, 15, group);
 }
 
 static jg_object *object_by_uid(jg_runtime *rt, uint16_t uid) {
@@ -433,15 +481,9 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
        The earlier rule rejected every out-of-range resolution, which kept
        JUNGMain's frog (res1924, 1.6k px of the reference) from ever
        existing. */
-    if (rt->ops.res_type && rt->ops.res_payload) {
-        const uint8_t *p = NULL;
-        size_t n = 0;
-        if (rt->ops.res_payload(rt->ops.ctx, handle, &p, &n) && n >= 0x0E) {
-            uint16_t init = rd16(p, 0x0C);
-            if (init == 0xFFFF) return NULL;
-        }
-    }
-    jg_object *o = jg_runtime_object_create(rt, handle, handle, 15);
+    uint16_t group = 0;
+    if (!payload_group(rt, handle, &group)) return NULL;
+    jg_object *o = jg_runtime_object_create_keyed(rt, handle, handle, 15, group);
     if (o && !object_acquire_frames(rt, o, handle)) {
         /* FUN_1008_56c2: tear the half-built object down again. */
         o->alive = false;

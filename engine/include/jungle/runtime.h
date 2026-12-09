@@ -400,6 +400,23 @@ jg_object         *jg_runtime_object_create(jg_runtime *rt, uint16_t handle,
                                             uint16_t res_index,
                                             int16_t res_type);
 
+/* Same, plus the **group key** (`obj+0x38`, the draw/z-order domain). The
+   original's create routine takes it as a parameter: `S_009` pushes its third
+   argument to JUNGS01 `1000:110c8`, whose prologue is `mov cx,[bp+4]` /
+   `mov [di+0x38],cx` before the sorted insert (`1000:1122-1162`), and
+   `FUN_1008_5e9a` supplies `resolve(payload[+0x0C])` (`1008:5f13` -> `5f4a`).
+   That word is the *container uid* of the object's first frame, not a small
+   index: res109 (the BUG Drop card paper) has `+0x0C = 0xFC17`, which the uid
+   rule maps to `0x7148` = **29000**, exactly the group the device's ctx list
+   shows for it; res2777 maps to 29001 and res1047 to 10. The table is kept
+   sorted by key, as the original's insert does.
+   `jg_runtime_object_create` above passes key 0 (tests and synthesised
+   objects). */
+jg_object         *jg_runtime_object_create_keyed(jg_runtime *rt, uint16_t handle,
+                                                  uint16_t res_index,
+                                                  int16_t res_type,
+                                                  uint16_t group);
+
 /* S_039: install a type-13 behaviour payload (the bytes the container holds,
    S_039's copy is private) on `obj` and run its first record. This is what
    tag 0x05 does once it has resolved the behaviour uid; exposed for embedders

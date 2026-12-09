@@ -629,24 +629,39 @@ the descriptor bank (or the entry layout from `descriptor_bank.md` 1 does not
 apply to this build), and handle->object mapping is still unavailable from the
 host. Anything that needs a uid must come from the content side instead.
 
-### The group key's source: still open (negative, 2026-12-08)
+### The group key: `resolve(payload[+0x0C])`, ported (2026-12-08)
 
-`FUN_1008_5e9a` does push a third argument through to `S_009`, and `S_009`
-(`1000:15b0`) hands *that* word to the create routine as its key
-(`1000:115c3 push [bp+0xa]` -> `1000:110f5 mov cx,[bp+4]`), so the plumbing was
-right -- but the *value* is wrong: the word `5e9a` pushes is
-`resolve(payload[+0x0C])` (`1008:5f13` -> `5f4a`), and feeding that into the port
-gives **groups 0 and 1**, against the device's measured 10/30/40/28000/29000/
-30000. So `payload+0x0C` is *not* what the device's objects carry in `+0x38` for
-these resources, and the port change was reverted rather than shipped.
+The two negatives in this note narrowed it to one word, and that word is right:
 
-The device's keys are **not literals** in BUGD either -- 0x6D60/0x7148/0x7530
-(= 28000/29000/30000) appear nowhere in the disassembly, and neither do 0x000A/
-0x001E/0x001F/0x0028 for the small ones. They look *computed* (the big three are
-1000 apart in a 1000..30000 ladder, the small ones are 10/30/31/40). The next
-candidate is the other `S_009` caller: `1000:11514` pushes **the existing
-object's `[di+0x38]`** as the key (`1000:1152b`) -- i.e. a re-create preserves the
-group -- which means the *first* assignment must come from somewhere else again
-(a JUNGS01 routine that writes `+0x38` directly, or the tag-0x05 record's word).
-Finding that write is the open thread; `jg_dump_frame --objects` keeps the `grp`
-column so each attempt is one run to check.
+* `FUN_1008_5e9a` pushes `resolve(payload[+0x0C])` as `S_009`'s third argument
+  (`1008:5f13` -> `5f4a`), and `S_009` (`1000:115b0`) hands it to the create
+  routine as its key (`1000:115c3 push [bp+0xa]` -> `1000:110f5 mov cx,[bp+4]`
+  -> `[di+0x38]=cx`), which then keeps the table sorted (`1000:1122-1162`).
+* The word is the **container uid of the object's first frame**, so the uid rule
+  turns it into the group: res109 (the card paper) has `+0x0C = 0xFC17` ->
+  `0x7148` = **29000**, and that is exactly the group the device's ctx list shows
+  for it. res2777 -> **29001**, res1047 (0x8AD9) -> **10**, res1172 (0x8ACF) ->
+  **0**. Every key family in the two device states (0, 10, 30, 31, 40, 19000,
+  28000, 29000, 29001, 30000) is a `+0x0C` word in some type-15 payload.
+* Earlier "keys are not literals in BUGD" was a *disassembly-text* artefact: the
+  byte pairs are common in the type-1 sprite payloads (res45) as pixel data, and
+  the script records that carry them do not print all bytes.
+
+**Ported:** `jg_runtime_object_create_keyed(rt, handle, res, type, group)` sets
+`obj+0x38` and inserts in key order (`1000:1122-1162`'s back-scan), and both
+create paths that go through the type-15 instantiation (`object_create_from_word`
+for tag 0x02, `object_find_or_create_behavior` for 91/90/101) now compute the key
+with `payload_group()`. `jg_runtime_object_create` keeps passing 0, which is what
+synthesised objects and the tests use. Test: `test_group_key_from_payload`
+(key-sorted insert, the payload word, and tag 0x02's path).
+
+Measured effect on the Bug Drop card frame against
+`refs/JUNGBUGD_f1_card.png`: **95.8 % -> 96.4 %** exact, coverage 100.4 ->
+100.5 %. ctest 22/22.
+
+Remaining key mismatch (next comparison, now expressible): the port's card state
+still shows four objects at key `0xFFEC` (-20) and only two at 28000, where the
+device lists eight at 28000 and one at 30000 -- i.e. those objects come from a
+different `+0x0C` word than the device's, or from a path that does not pass
+through the instantiation. The signed compare matters there: `1000:11124` uses
+`jle`, so `0xFFEC` sorts first, not last.

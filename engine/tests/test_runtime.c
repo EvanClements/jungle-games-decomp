@@ -4007,6 +4007,69 @@ static int test_refuse_create_once(void) {
     return 0;
 }
 
+
+/* The group key: resolve(payload[+0x0C]) (FUN_1008_5e9a 1008:5f13 -> 5f4a ->
+   S_009 arg3 -> 1000:110f5 mov cx,[bp+4] -> [di+0x38]=cx), and the table stays
+   sorted by it (1000:1122-1162). res109's real word is 0xFC17 -> 0x7148 =
+   29000, the group the device's ctx list shows for the card paper. */
+static uint8_t g_payload_grp[0x20];
+static bool group_payload(void *ctx, uint16_t handle, const uint8_t **data,
+                          size_t *len) {
+    (void)ctx;
+    if (handle < 1 || handle > 3) return false;
+    memset(g_payload_grp, 0, sizeof g_payload_grp);
+    /* key = init + 0x7531 (mod 0x10000): handle 1 -> 30, 2 -> 10, 3 -> 40,
+       which is how res1047's 0x8AD9 reads 10 on the device. */
+    uint16_t init = handle == 1 ? 0x8AED : handle == 2 ? 0x8AD9 : 0x8AF7;
+    g_payload_grp[0x0C] = (uint8_t)init;
+    g_payload_grp[0x0D] = (uint8_t)(init >> 8);
+    *data = g_payload_grp;
+    *len = sizeof g_payload_grp;
+    return true;
+}
+static int16_t group_res_type(void *ctx, uint16_t uid) {
+    (void)ctx; (void)uid;
+    return 15;
+}
+
+static int test_group_key_from_payload(void) {
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = group_res_type;
+    ops.res_payload = group_payload;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_object *a = jg_runtime_object_create(rt, 1, 1, 15);
+    CHECK(a == NULL || a->group == 0);        /* primitive has no key */
+    jg_runtime_destroy(rt);
+
+    rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    /* handle 1 -> 30, 2 -> 10, 3 -> 40; the table must come out 10, 30, 40. */
+    jg_runtime_object_create_keyed(rt, 1, 1, 15, 30);
+    jg_runtime_object_create_keyed(rt, 2, 2, 15, 10);
+    jg_runtime_object_create_keyed(rt, 3, 3, 15, 40);
+    const jg_object *o = jg_runtime_objects(rt);
+    CHECK(jg_runtime_object_count(rt) == 3);
+    CHECK(o[0].group == 10 && o[0].handle == 2);
+    CHECK(o[1].group == 30 && o[1].handle == 1);
+    CHECK(o[2].group == 40 && o[2].handle == 3);
+    jg_runtime_destroy(rt);
+
+    /* The payload's own word, resolved through the uid rule (res109's 0xFC17
+       reads 29000 on the device). Exercised through tag 0x02's create. */
+    rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    buf_t b; memset(&b, 0, sizeof b);
+    tag(&b, 0x02); put16(&b, 0x8AD0);         /* resolves to handle 1 */
+    end(&b);
+    jg_error e;
+    CHECK(jg_script_exec(rt, b.b, b.n, NULL, &e) == JG_OK);
+    CHECK(jg_runtime_object_count(rt) == 1);
+    CHECK(jg_runtime_objects(rt)[0].group == 30);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 int main(void) {
     if (test_end()) return 1;
     if (test_stmt_and_return()) return 1;
@@ -4076,6 +4139,7 @@ int main(void) {
     if (test_strcmp_pool_bounds()) return 1;
     if (test_effect_forwarding()) return 1;
     if (test_refuse_create_once()) return 1;
+    if (test_group_key_from_payload()) return 1;
     printf("runtime: live executor ok\n");
     return 0;
 }
