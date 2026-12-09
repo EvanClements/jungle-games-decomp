@@ -665,3 +665,42 @@ device lists eight at 28000 and one at 30000 -- i.e. those objects come from a
 different `+0x0C` word than the device's, or from a path that does not pass
 through the instantiation. The signed compare matters there: `1000:11124` uses
 `jle`, so `0xFFEC` sorts first, not last.
+
+### The key census, and the objects the two sides still disagree on (2026-12-08)
+
+Every type-15 payload's `+0x0C` word, resolved through the uid rule, groups the
+container's resources like this (JUNGBUGD, 211 type-15 resources):
+
+| key | resources | | key | resources |
+|---|---|---|---|---|
+| 0 | 6 | | 1000 | 2 |
+| 10 | 6 | | 19000 | 2 |
+| 30 | 22 | | 28000 | **4** (466, 469, 471, 474) |
+| 31 | 21 | | 29000 | **81** |
+| 40 | 6 | | 29001 | 1 (2777) |
+| 200 | 10 | | 30001 | 9 |
+| 0xFC18 | 2 | | **0xFFEC** | **4** (2221, 2227, 2242, 2248) |
+| 0xFFFF (unset) | 15 | | | |
+
+Two mismatches remain, both now nameable:
+
+1. **The port instantiates the four `0xFFEC` resources; the device does not.**
+   Their payload `+0x0C = 0x8ABB`, which is *below* the type-1 uid base 0x8ACF, so
+   the uid rule wraps it to handle **0xFFEC** (65516) -- far outside the
+   container. Two candidate gates were tried and measured: `RESGETTYPE != 15`
+   (they *are* type 15, so it does not fire) and the frame-list build
+   (`object_acquire_frames` succeeds for them in the port, because the frame word
+   is a different, valid one). Neither drops them, so the device must lose them
+   elsewhere -- and note `56c2` *does* fire 24 times while the scene loads
+   (`findings/debugger.md` 3i), which is exactly the shape of "these creates were
+   torn down". Both experimental gates were reverted rather than shipped
+   unvalidated.
+2. **The device lists 8 objects at key 28000, but only 4 resources carry that
+   key** -- so at least four of them are second instantiations (or come through
+   the re-create path at `1000:1152b`, which *preserves* an existing key). The
+   port creates the two 28000 resources that are visible at that state (469,
+   474) and misses 466/471.
+
+Neither is a key bug: the key arithmetic is verified against the device
+(`test_group_key_from_payload`, res109 -> 29000). They are *set* questions, and
+the census above is the table to resolve them against.

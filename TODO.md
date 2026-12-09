@@ -425,11 +425,19 @@ end of this file.
       like `1000:1122-1162`) from both type-15 create paths; test
       `test_group_key_from_payload`. The card frame against
       `refs/JUNGBUGD_f1_card.png` goes **95.8 % -> 96.4 %**, ctest 22/22.
-      Remaining: the port's card state still has four objects at key 0xFFEC
-      (-20) and two at 28000 where the device has eight at 28000 and one at
-      30000 -- i.e. those payloads' `+0x0C` differs, or (more likely) the port
-      reads a different word there; and the create compare is *signed*
-      (`1000:11124 jle`), which the port must keep so negative keys sort first.
+      **Remaining (set, not key):** the port instantiates the four `0xFFEC`
+      resources (2221/2227/2242/2248; payload `+0x0C = 0x8ABB`, below the type-1
+      uid base, wrapping to handle 0xFFEC) and the device does not -- and the
+      device lists **8** objects at key 28000 where only **4** resources carry
+      that key, so some are second instantiations or come via the re-create path
+      (`1000:1152b`, which preserves the key). Two gates were tried and measured
+      (RESGETTYPE, the frame-list build): neither drops the 0xFFEC four, so the
+      device loses them elsewhere -- `56C2` fires 24 times during the scene load
+      (`findings/debugger.md` 3i), which is the shape of those creates being torn
+      down. Reverted unvalidated. The census table is in
+      `findings/sprite_object_struct.md` "The key census".
+      Also: the create compare is *signed* (`1000:11124 jle`), which the port
+      must keep so negative keys sort first.
 - [ ] [L7] Five minigames playable; intro/credits/options/score screens — see P5.
 - [ ] [L4] **Adopt the DOSBox-X debugger as the "why" instrument (2026-12-08).**
       The calibrated oracle has no breakpoints and cannot read above 1 MB, so
