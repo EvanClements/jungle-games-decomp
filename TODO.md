@@ -420,7 +420,15 @@ end of this file.
       on the *return address* `14CC:5fb6` fires exactly on `5e9a`'s
       create-failure path, so no stack parsing is needed. `BP 14CC:56c2` alone
       is too broad (it also fires from `64b8`'s release path early in boot).
-      **Input: the keyboard works, the mouse does not.** `alt+F4` via XTest closed
+      **Keyboard bindings exist but do not navigate.** JUNGMAIN binds single letters
+      on the event table's slot 2 -- `B`/`D`/`H`/`P`/`S` call `res32(index)` with
+      index 1..5, so `D` is Bug Drop at the same seam a click uses
+      (`findings/input_path.md` 1.2a). No arrow, TAB or ENTER binding exists in any
+      of the 13 containers (arrows are player-control chords only). Pressing `d` on
+      the device changes nothing beyond idle animation, so either slot 2 is not the
+      keyboard's source or the game needs its own activation state.
+      **Input overall: the keyboard works at the Windows layer, the mouse not at
+      all.** `alt+F4` via XTest closed
       the running game (4,400 of 4,800 sampled pixels changed), so X11 -> SDL ->
       guest keyboard delivery is sound. Five mouse configurations all produced a
       **0** sign-region delta: locked/autolock off, integration/autolock on,
