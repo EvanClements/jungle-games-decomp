@@ -13,7 +13,7 @@ sits a few KB before it. So one dump of guest memory plus a path string yields
 the whole map: the technique is `moralrecordings/win16-debug`'s
 `get_segtable.py` (BSD-3), re-implemented here without its `mrcrowbar`
 dependency -- the format is 30 lines of `struct`, and this repo already parses
-the NE header (`win_ne.py`) and the LDT (`dbxy_ctx.py`).
+the NE header (`microsoft_ne.py`) and the LDT (`dbxy_ctx.py`).
 
 The dump recipe is theirs too (with `seg:off` syntax -- this fork rejects the
 reference's space-separated form), and it is simpler and *larger* than reading

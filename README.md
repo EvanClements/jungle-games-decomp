@@ -134,7 +134,7 @@ docker run --rm -it --platform linux/amd64 \
 
 ## Analysis pipeline
 
-Parses a Win16 NE executable (or DLL) with your `win_ne.ksy` Kaitai spec,
+Parses a Win16 NE executable (or DLL) with your `microsoft_ne.ksy` Kaitai spec,
 stores every structural fact (segments, resources, exports, entry points) in
 a DuckDB database, then uses that data to seed Rizin + rz-ghidra for batch
 decompilation — also stored back in the same database for easy SQL review.
@@ -157,9 +157,9 @@ sudo apt install rizin
 rz-pm init
 rz-pm install rz-ghidra
 
-# 4. Compile your .ksy to a Python module (run once, or whenever win_ne.ksy changes)
-kaitai-struct-compiler --target python --outdir . win_ne.ksy
-# This produces win_ne.py in the current directory
+# 4. Compile your .ksy to a Python module (run once, or whenever microsoft_ne.ksy changes)
+kaitai-struct-compiler --target python --outdir . microsoft_ne.ksy
+# This produces microsoft_ne.py in the current directory
 ```
 
 ## Usage

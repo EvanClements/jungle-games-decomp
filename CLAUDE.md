@@ -14,7 +14,7 @@ Directories `JUNGLE/` (shipped game), `MS/` (period MSVC toolchains), and `borla
 
 **1. NE binary pipeline** (repo root) — parses the 5 game binaries (JUNGLE.EXE + JUNGU01/A01/S01/R01.DLL) into `ne_analysis.duckdb`:
 
-- `win_ne.ksy` → Kaitai spec for the Win16 NE format; compiled to `win_ne.py` with `kaitai-struct-compiler --target python --outdir . win_ne.ksy` (rerun after editing the .ksy)
+- `microsoft_ne.ksy` → Kaitai spec for the Win16 NE format; compiled to `microsoft_ne.py` with `kaitai-struct-compiler --target python --outdir . microsoft_ne.ksy` (rerun after editing the .ksy)
 - `schema.py` → shared DuckDB schema + cross-stage helpers (`get_file_id`, `upsert_pseudocode`, `rz`/`rz_failure_reason` rizin runners). Two table families, both declared here:
   - **pipeline** (`PIPELINE_TABLES`): files, segments, resources, exports, entry_points, functions, pseudocode, relocations — machine-derived, rebuildable by re-running stages 1–5
   - **findings** (`FINDINGS_TABLES`, `create_findings_schema`): stream_tag_ops/_sizes, stream_expr_tokens, stream_builtins, dll_export_notes, jump_table_787c/_7698/_79d3, branch_map_12e3b, function_name_candidates, false_positive_functions — **hand-derived, no script regenerates them**
@@ -50,6 +50,12 @@ python3 3_review.py --db ne_analysis.duckdb --export-findings findings/
   technique is `moralrecordings/win16-debug`'s `get_segtable.py`, re-implemented without
   its `mrcrowbar` dependency; `--high` also dumps the `0x80000000` mirror where the Win16
   heap lives (`findings/debugger.md` 3j)
+- `tools/dbx_bank.py --dumpdir DIR [--reuse] [--instantiated]` → the live object table read
+  from the `0000:` **physical** dumps: finds the sprite context by the container palette (not
+  by a module base), verifies `DGROUP:0x44 == ctx_off`, decodes the list, and prints every
+  object with its group key, rect and flags. The handle→uid join needs the descriptor bank,
+  whose `DGROUP:0x10A4` route does not reproduce on this content, so that column reports
+  `--` and the tool says why (`findings/debugger.md` 3j)
 - `tools/dbxy_ctx.py --container FILE.BIN [--ctx ADDR] [--ldt] [--check-hooks] [--watch MS --seconds S] [--resume]` → the same object table, read from the **DOSBox-X debugger** instead of the oracle (no 1 MB ceiling, no Lua sandbox): it breaks, dumps RAM through the GDT flat selector `28:`, finds `ctx` by the container palette at `ctx+0x48A`, validates `end == base + 2*count`, and reports the count, the list, the three app-installed hook far pointers and the covering LDT selector. `--watch` re-samples on one connection (BREAK → 0x900 read → RUN), which is how a whole boot is traced. Stop `dbxy_debug.py` first -- the engine is the debugger's TCP client and reconnects. Measured: menu 51/52, the Bug Drop pre-roll 22, F1's card 26 (`findings/debugger.md` 3e-3g)
 - `tools/player_shot.py --scene FILE.BIN [--ms 1200] [--out PNG] [--compare]` → runs the **SDL player** (`build/jungle`) on a private 640x480 Xvfb display, grabs the window with ImageMagick `import` and inverts it back to palette indices, so the frame can go through `compare_frames.py --engine-frame`. This is the only check of the present path (palette LUT, texture upload, window size, audio pump); `--compare` finds the best `jg_dump_frame` tick and ctest's `player_gate` requires ≥95 %. The inversion uses the container palette verbatim (`jg_palette_build`), **not** the DAC's `expand6` that device captures need
 - `tools/roundtrip7l.py FILE.BIN... [--only sprites|audio] [--via-png]` → round-trip verification. Reports `lossless` (gated at 100%, non-zero exit otherwise) separately from `byte-exact`. **Re-run after touching any converter.** Current: type 1 11,506/11,506 lossless / 62.99% byte-exact; type 7 628/628 both

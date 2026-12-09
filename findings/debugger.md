@@ -602,11 +602,28 @@ of this one run:
 **And one thing that matters for our open work:** the reference dumps *two*
 ranges, low (`0000:00000000`, 32 MB) and the extended-memory mirror at
 **`0000:80000000`** (16 MB). This repo had only ever read 0..16 MB, i.e. it could
-not see the 0x80000000 mirror at all -- which is where every `WINMALLOC` block,
-the Win16 heap and (measured) the descriptor bank live. A scan of the new
-`SEGMAP_HIGH.BIN` finds 8-byte descriptor entries whose `+4` matches the ctx
-object list at stride 8k+5, which is exactly the bank `descriptor_bank.md`
-describes and which the 0..16 MB dumps could never contain.
+not see the 0x80000000 mirror at all -- which is where `WINMALLOC` blocks and the
+Win16 heap live. (The two are mirrors: the same bytes at `X` and at
+`0x80000000+X`, so the high dump adds reach, not content.)
+
+**Correction to an earlier claim of this session:** a stride scan of that mirror
+"found 22/22 object offsets at stride 8k+5" and I read that as the descriptor
+bank. It is a false positive -- 32 MB contains every 16-bit value hundreds of
+times, so value-only matching at any stride finds everything. The descriptor
+bank is **not** located: `tools/dbx_bank.py` reports it precisely, and three
+candidate pointers are now excluded by measurement:
+
+| pointer | source | why it is not the bank |
+|---|---|---|
+| `08BF:1AEA` | `DGROUP:0x10A4/6` in **JUNGS01's** data segment | resolves (base+0x1AEA = `0x09B36A` this boot), but entry(469) is all zeros and no `+4` matches a live object |
+| `0xCF00:0x1412` | `DGROUP:0x10A4/6` in **JUNGLE.EXE's** DGROUP (segid 5 = selector `0x143E`, base `0x67600`, limit `0x837F`) | the "segment" `0xCF00` is not an LDT entry, so the far pointer does not resolve |
+| *(none)* | the 8-byte stride scan | see the correction above |
+
+So `descriptor_bank.md`'s route does not reproduce on this content, and the
+handle->object map is still open. What *does* work from these dumps is the object
+table itself: `tools/dbx_bank.py` prints all 22 pre-roll objects with their
+group keys, rects and flags, and cross-checks the context two ways
+(`DGROUP:0x44 == 0x4A` and the container palette at `ctx+0x48A`).
 
 **Caveat found while joining the two:** the reference recipe reads *physical*
 memory (`0000:off`), while `tools/dbxy_ctx.py` reads *linear* through the GDT's

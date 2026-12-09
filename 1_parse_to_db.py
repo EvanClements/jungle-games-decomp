@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 1_parse_to_db.py — Parse a Win16 NE executable/DLL using the Kaitai-generated
-win_ne.py parser, and store every structural fact in DuckDB.
+microsoft_ne.py parser, and store every structural fact in DuckDB.
 
-Requires win_ne.py to already exist in the same directory (or on PYTHONPATH).
-Generate it once with:
+Requires microsoft_ne.py to already exist in the same directory (or on
+PYTHONPATH). Generate it once with:
 
-    kaitai-struct-compiler --target python --outdir . win_ne.ksy
+    kaitai-struct-compiler --target python --outdir . microsoft_ne.ksy
 
 Usage:
     python3 1_parse_to_db.py GAME.EXE --db ne_analysis.duckdb
@@ -23,12 +23,12 @@ import duckdb
 from schema import connect, RESOURCE_TYPE_NAMES
 
 try:
-    from win_ne import WinNe
+    from microsoft_ne import MicrosoftNe
 except ImportError:
     print(
-        "ERROR: win_ne.py not found.\n"
+        "ERROR: microsoft_ne.py not found.\n"
         "Generate it first with:\n"
-        "    kaitai-struct-compiler --target python --outdir . win_ne.ksy",
+        "    kaitai-struct-compiler --target python --outdir . microsoft_ne.ksy",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -63,10 +63,10 @@ def decode_segment_flags(flags: int) -> dict:
     }
 
 
-def parse_file(path: Path) -> WinNe:
+def parse_file(path: Path) -> MicrosoftNe:
     with open(path, "rb") as f:
         data = f.read()
-    ne = WinNe.from_bytes(data)
+    ne = MicrosoftNe.from_bytes(data)
     # Touch the lazy instance fields so parsing errors surface here, not
     # halfway through DB insertion.
     _ = ne.ne_header
@@ -243,7 +243,7 @@ def main():
     print(f"[*] Hashing {args.binary} ...")
     digest = sha256_of(args.binary)
 
-    print("[*] Parsing with Kaitai-generated win_ne parser ...")
+    print("[*] Parsing with Kaitai-generated microsoft_ne parser ...")
     ne = parse_file(args.binary)
 
     con = connect(args.db)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 2_seed_and_decompile.py — Use the entry points already parsed into DuckDB
-(from win_ne.ksy / 1_parse_to_db.py) to seed Rizin's analysis, run `aaa`
+(from microsoft_ne.ksy / 1_parse_to_db.py) to seed Rizin's analysis, run `aaa`
 exactly once, then batch-decompile every function via rz-ghidra's `pdg`.
 Results are written back into the `functions` and `pseudocode` tables.
 
@@ -32,7 +32,7 @@ def check_rizin_available() -> None:
 
 def get_seed_addresses(con, file_id) -> list[int]:
     """Pull every known entry-point file offset from the DuckDB data parsed
-    by win_ne.ksy. These are real, ground-truth function starts that
+    by microsoft_ne.ksy. These are real, ground-truth function starts that
     Rizin's own heuristics sometimes miss on segmented 16-bit binaries."""
     rows = con.execute(
         """

@@ -2118,17 +2118,26 @@ for functions swallowed by the mega-blobs; wrote the 0x787C case bodies into
 segment-relative jump-table dispatchers themselves (`0x787C`, `0xD478`) —
 their semantics are captured in worked notes/disasm instead.
 
-### NE parser corrections (`win_ne.ksy`, 2026-12-09)
+### NE parser (`microsoft_ne.ksy`, 2026-12-09)
 
-Verified against all 6 shipped binaries — three things the naive NE reading
-gets wrong, now fixed in the spec:
+This is now the upstream-shaped Kaitai spec (PR-ready for
+`kaitai-io/kaitai_struct_formats`, see `upstream/PR.md`), and it supersedes
+the old project-local `win_ne.ksy`. Beyond the 6 shipped binaries it was
+validated against 244 NE files extracted from the Windows 3.1 retail
+floppies (linker versions 5.1–5.60; EXE/DLL/DRV/FON/3G/MO/CP/TS), i.e. 250
+files total — 209 with resources, 174 with imports, 173 with relocations —
+all parsing, with table extents cross-checked against the header's own
+lengths and offsets.
 
-- **The imported-names table is not sequentially walkable.** JUNGLE.EXE's
-table starts with a `0x00` byte (an empty string at offset 0), so a
-counted-string walk with a zero-length terminator returns *zero* names. The
-module-reference table stores byte offsets into this table (`1, 9, 17, …`),
-and those offsets are authoritative — resolve names through them. Names may
-also be shared or separated by gaps.
+Three things the naive NE reading gets wrong, fixed in the spec:
+
+- **The imported-names table is not sequentially walkable.** It is neither
+reliably terminated by a zero-length string nor safe to walk from its start:
+174 of 250 files begin it with a `0x00` byte (an empty string at offset 0),
+and it is often followed immediately by the entry table. The module-reference
+table stores byte offsets into it (`1, 9, 17, …`), and those offsets are
+authoritative — resolve names through them, as Windows does. Names may also
+be shared or separated by gaps.
 - **`NumResTableEntries` (NE header `0x34`) is unreliable** — it is `0` in
 JUNGLE.EXE despite 29 resources. Walk the table until `type_id == 0`, as
 Windows does.
@@ -2137,12 +2146,22 @@ the value is an offset (from the resource-table start) to a counted string.
 JUNGLE.EXE has `ICON1`–`ICON5`; UNINSTAL.EXE has a custom type `PROG32`.
 Entry size is 12 bytes, not 8.
 
-Also modelled: `segment_entry.file_offset`/`file_size`/`alloc_size` (a stored
-`0` length or min-alloc means 64 KiB; `sector_base == 0` means no file image),
-and the entry table is absent rather than empty when `len_entry_table == 0`.
-The DOS MZ stub is parsed in full but its page counts describe only the stub
-(JUNGLE.EXE claims 4 pages / 1763 bytes; the file is 116 480 bytes with the NE
-header at `0x400`) — do not use them to bound the image.
+Also modelled: per-segment **relocation tables** (28 405 records across the
+corpus; the table sits at `segment.file_offset + segment.file_size`, and a
+target of `0xff` means a movable segment with an entry-table index in
+`target_offset`), `segment_entry.file_offset`/`file_size`/`alloc_size` (a
+stored `0` length or min-alloc means 64 KiB; `sector_base == 0` means no file
+image), and the entry table is absent rather than empty when
+`len_entry_table == 0`. Chain expansion is still Python-side: each record's
+fixup sites form a linked list threaded through the segment's own code bytes
+(`5_relocs_to_db.py`).
+
+Two corpus quirks worth knowing: the entry table ends with either one
+`0x00` terminator byte (161 files) or two (83 files) — the spec models the
+1-byte form and leaves the spare unread — and the DOS MZ stub's page counts
+describe only the stub (JUNGLE.EXE claims 4 pages / 1763 bytes against a
+116 480-byte file with its NE header at `0x400`), so they must not be used to
+bound the image.
 
 ### Static-analysis database: `ne_analysis.duckdb`
 
