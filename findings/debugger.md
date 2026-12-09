@@ -150,6 +150,30 @@ Also measured: a breakpoint on `56c2` alone is too broad -- it also fires from
 `FUN_1008_64b8`'s resource-release path early in the boot, which is what the
 first hit was.
 
+### 3c. Mouse injection: tried, not yet delivered
+
+Keyboard input reaches the guest (XTest + `focus`), and the debugger controls the
+machine, but a *click* has not landed yet. What has been established:
+
+| setup | result |
+|---|---|
+| `mouse_emulation = locked`, `autolock = false` (the shipped default) | the Windows cursor is drawn in the frame at a fixed spot and **never moves**; absolute and "pin then delta" XTest motion are both ignored, because locked mode only forwards motion while the pointer is captured and nothing captures it |
+| `mouse_emulation = integration`, `autolock = true` | the guest cursor is no longer part of the frame (DOSBox-X shows the host cursor), and the pointer still does not have a visible effect: aiming at the BUG DROP sign and clicking leaves the menu unchanged |
+
+So the frame-readback loop (`/tmp/jg/aim.py`: find the white 9x18 arrow, move,
+measure, repeat) works only in locked mode, where nothing moves -- and in
+integration mode there is no arrow to read. The menu's hover highlight is the
+other read-out (a sign flashes on hover), and it too showed no change, so the
+motion is not arriving, not merely mis-scaled.
+
+Next things to try, cheapest first: `usesystemcursor = true` with integration;
+`autolock = true` + one click inside the window to capture, then *relative*
+motion with the oracle's measure-the-scale loop (`tools/oracle_mouse.py` does
+exactly that against the REST engine); or sidestep the menu by invoking the
+scene switch from the debugger. Either way the session skeleton around it is
+proven: boot to menu in ~100 s with `core = normal`, `cycles = max`, BP armed at
+`14CC:5FB6`, `RUN`.
+
 ## 4. What is settled, and what is not
 
 * **Settled:** the instrument runs this guest; breakpoints, stops, registers and
