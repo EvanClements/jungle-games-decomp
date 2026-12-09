@@ -37,6 +37,8 @@ Usage:
   tools/dbxy_ctx.py --container JUNGBUGD.BIN --ctx 0x7348A   # skip the 16 MB scan
   tools/dbxy_ctx.py --container JUNGBUGD.BIN --ldt           # + covering selector
   tools/dbxy_ctx.py --container JUNGBUGD.BIN --resume        # let the guest run on
+  tools/dbxy_ctx.py --container JUNGBUGD.BIN --ctx 0x7348A --watch 2500 --seconds 120
+                                                             # trace count vs time
 
 The dumps land in the *emulator's* working directory (the debugger uppercases
 the whole command line, so a path like /tmp/x becomes /TMP/X): pass its cwd as
@@ -50,6 +52,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -169,6 +172,39 @@ def record(ctx, hdr, pal, want_hooks):
     return rec
 
 
+def watch(dbg, dumpdir, ctx, pal, period, seconds, want_hooks):
+    """Re-read the one 0x900 window every `period` s and print count/palette.
+
+    Each sample is BREAK -> MEMDUMPBIN -> RUN, so the guest runs between samples.
+    The palette column is the scene identity (entry v = container v-10): the
+    menu reads 8/229 against JUNGBUGD's palette, Bug Drop reads 229/229.
+    """
+    name = "DBXYCTXW.BIN"
+    t0 = time.time()
+    while True:
+        if not dbg.req("BREAK")[0]:
+            print("BREAK failed", file=sys.stderr)
+            return 2
+        ok, out = dbg.req(f"EXEC MEMDUMPBIN {FLAT_SEL}:{ctx:X} {WIN:X} {name}")
+        if not ok:
+            print("MEMDUMPBIN failed: " + " ".join(out), file=sys.stderr)
+            return 1
+        hdr = (Path(dumpdir) / name).read_bytes()
+        rec = record(ctx, hdr, pal, want_hooks)
+        el = time.time() - t0
+        if not rec:
+            print(f"{el:7.1f}  no context header", flush=True)
+        else:
+            print(f"{el:7.1f}  count {rec['count']:4d}  base {rec['list_base']:5d} "
+                  f"end {rec['list_end']:5d}  frame {rec['frame']:5d}  "
+                  f"palette {rec['palette_entries']}/{rec['palette_expected']}",
+                  flush=True)
+        dbg.req("EXEC RUN")
+        if seconds and el >= seconds:
+            return 0
+        time.sleep(period)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__.split("\n\n")[0],
@@ -193,6 +229,10 @@ def main(argv=None):
                     help="print the LDT selector(s) covering the context")
     ap.add_argument("--resume", action="store_true",
                     help="EXEC RUN when done (otherwise the guest stays stopped)")
+    ap.add_argument("--watch", type=int, default=0, metavar="MS",
+                    help="after locating the context, re-sample it every MS ms")
+    ap.add_argument("--seconds", type=float, default=0,
+                    help="stop --watch after this many seconds")
     ap.add_argument("--json", help="write the record here as well")
     args = ap.parse_args(argv)
 
@@ -276,6 +316,10 @@ def main(argv=None):
     if args.json:
         Path(args.json).write_text(json.dumps(rec, indent=1))
         print(f"[dbxy_ctx] wrote {args.json}")
+
+    if args.watch:
+        return watch(dbg, args.dumpdir, rec["ctx"], pal, args.watch / 1000.0,
+                     args.seconds, args.check_hooks)
     return 0
 
 

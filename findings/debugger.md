@@ -402,7 +402,58 @@ VMD and the controller's ports, not the BIOS mouse services, so INT 33h/INT 15h
 are not usable as delivery probes. A guest-side probe has to be the VMD callback
 (`INT 2Fh` device `VMD`) or the driver's own port reads.
 
-## 4. What is settled, and what is not
+### 3g. A count trace through the intro, and F1 builds the card here too (2026-12-08)
+
+With the flat-selector reads the object count can be *sampled*, not just
+snatched: `tools/dbxy_ctx.py --ctx <linear> --watch 2500 --seconds 120` keeps
+one connection open and loops BREAK -> `MEMDUMPBIN 28:<ctx> 900` -> RUN. One
+cold boot with the `res32(2)` content patch, sampled every 2.5 s:
+
+| t (s) | count | palette vs JUNGBUGD | state |
+|---|---|---|---|
+| 121.8 | **52** | 8/229 | menu (the count oscillates 51/52, a hover transient) |
+| 162.3 | **22** | **229/229** | scene switched to Bug Drop; `end = 2304 = 2260+2*22` |
+| 162.3 .. 221.7 | 22 | 229/229 | **pinned at 22 for a minute -- the card is never created** |
+
+So the direct `res32(2)` entry reproduces the switch and the pre-roll but never
+runs the card builder: the whole intro is 22 objects. ("22" is therefore the
+*no-card* number in every state this path reaches.)
+
+**F1 at the pre-roll builds the card on dosbox-y as well.** Repeating the boot
+and pressing `F1` (XTest, via `tools/x11_input.py`) the moment the count first
+read 22:
+
+```
+162.5  count 22  palette 229/229        <- pre-roll
+165.2  count 26  palette 229/229        <- RULES/KEYBOARD card on screen
+167.9  count 26  ...
+171.0  count 26  ...                     <- stays
+```
+
+The frame is the §9 card (paper, RULES + KEYBOARD banners, both key tables, four
+buttons). Two facts follow:
+
+* **Keyboard input reaches the guest on this engine** -- only the *mouse* is
+  blocked (3f) -- so every device experiment that needs one key is available
+  without any mouse work.
+* **The delta is +4 here and +6 on the oracle** (`bugdrop_intro_timeline.md` §11:
+  22 -> 28), while the port's own `113 -> 95 -> 114` chain adds *five*. Three
+  numbers for the same reveal is an open discrepancy; the frames agree, so it is
+  a difference in how many list entries the assembly leaves behind (or in what
+  the oracle's +6 included).
+
+**`ctx+0x882` is a flag, not a frame counter.** With the card at rest it
+toggles 0/1 between samples while the count does not move, so earlier "frame
+0/1" readings were a dirty/pause bit, not elapsed frames.
+
+**Negative result: the click chain cannot be entered this way.** Replacing the
+same `0xC40` record with `res551(<uid>)` -- copied from the six real sites in
+`res0550` (a type-9 uid sub-stream: `01 00 f6 8c 00 01 18|1b|1e|21|24|27 8d`,
+i.e. `res551(uid 585/588/591/594/597/600)`) -- leaves the menu up and the count
+unchanged. So `res551` alone is not a click: the step machine it starts
+(`res556` -> timer -> `res559`) needs state the menu's own event path
+establishes, and which of the six uids is the BUG DROP sign is not yet known.
+The mouse-free route to the card is `F1`, above.
 
 ## 4. What is settled, and what is not
 

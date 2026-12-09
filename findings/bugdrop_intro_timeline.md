@@ -636,3 +636,34 @@ Two things follow, and both correct earlier notes:
 The palette in that state is JUNGBUGD's (`229/229` entries byte-exact at
 `ctx+0x462`), so the scene really is Bug Drop's -- the container swap on the
 scene switch works, and it is observable without the oracle.
+
+## 13. The no-input path never builds the card; F1 gives +4, the oracle said +6 (2026-12-08)
+
+Sampled with `tools/dbxy_ctx.py --watch` through a whole patched-entry boot
+(`res32(2)` at the menu stream's end, `findings/debugger.md` 3d/3g), one count
+every 2.5 s:
+
+| t (s) | count | palette vs JUNGBUGD | state |
+|---|---|---|---|
+| 121.8 | 52 | 8/229 | menu (oscillates 51/52) |
+| 162.3 | 22 | 229/229 | scene switched; `end = 2260 + 2*22` |
+| 162.3 .. 221.7 | 22 | 229/229 | pinned for a minute |
+
+So the direct entry reproduces the switch and the pre-roll but **never runs the
+card builder** -- the assembly is not "created and hidden" here, it is simply
+never created. That is consistent with section 9's reading (script 113 is the
+reveal *builder*, reached from the step machine / `F1`, not from `res32`).
+
+`F1` during that pre-roll builds the card on dosbox-y exactly as on the oracle,
+but the count goes **22 -> 26 (+4)**, where section 11 measured **22 -> 28
+(+6)**, and the port's own `113 -> 95 -> 114` chain adds **five**. The frames
+agree (paper, banners, both key tables, four buttons), so the difference is in
+how many object-list entries the assembly leaves behind -- or the oracle's +6
+sampled a transient. Re-measuring the oracle at the same 2.5 s cadence would
+settle it; until then treat the card's object *count* as open and the card
+*image* as settled.
+
+Two operational notes: the `ctx+0x882` word that earlier notes call a frame
+counter toggles 0/1 with the card at rest, so it is a flag; and entering the
+click chain by patching the stream to call `res551(<uid>)` does **not** work --
+`res551` alone is not a click (`findings/debugger.md` 3g).

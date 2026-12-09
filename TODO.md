@@ -481,10 +481,17 @@ end of this file.
       `MEMDUMP 28:<linear>` reads any address, so sixteen 1 MB dumps scan all of
       RAM; `tools/dbxy_ctx.py --container FILE.BIN --check-hooks --ldt` does
       exactly that in one command (it also proves the block by the three hook
-      far pointers). Measured with it: menu 51, the logo chooser 22 (see
-      `findings/bugdrop_intro_timeline.md` 12). Remaining: (b) only if needed,
-      a `56C2` BP armed after the cinematic.
-      Detail: `findings/debugger.md` 3c-3f.
+      far pointers). Measured with it: menu 51/52, the logo chooser 22, and with
+      `--watch` a whole boot trace (see `findings/bugdrop_intro_timeline.md` 13).
+      **Input, measured 2026-12-08:** the *keyboard* works on this engine --
+      `F1` during the pre-roll builds the RULES/KEYBOARD card (count 22 -> 26) --
+      so only the mouse is blocked. Entering the click chain by patching the
+      stream to call `res551(<uid>)` does **not** work (the uid-to-sign mapping
+      and the step machine's state are both missing), so `F1` is the mouse-free
+      route to the card. Remaining: (b) only if needed, a `56C2` BP armed after
+      the cinematic; and the +4/+6 card-assembly count discrepancy
+      (`bugdrop_intro_timeline.md` 13).
+      Detail: `findings/debugger.md` 3c-3g.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
