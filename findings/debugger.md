@@ -249,6 +249,89 @@ paragraphs.
 breakpoints to separate the two failure modes -- `14CC:56C2` *entry* (both paths)
 and `S_009`'s alloc; (3) only then read the answer.
 
+### 3e. The Sprite context, found through the LDT (measured 2026-12-08)
+
+The open question from 3d was "read `ctx+0x87C` at the pre-roll", which needed a
+readable 16-bit *selector* covering `ctx`. It is now measured, and the premise
+in the TODO was wrong in one respect: **`ctx` is not in a 64 KB block.**
+
+**The LDT has no 64 KB data segment.** On the menu, `EXEC LDT` reports
+`LDT Base:807A4000 Limit:00002FFF` -- 1536 descriptors, of which 905 are null,
+445 are type `13` (RW data), 165 type `1B`, 18 type `12` and 3 type `1A`. Max
+type-13 limit here is `0x1FFF`/`0x4B03F`-class; **not one type-13 entry has
+limit `0xFFFF`**. So "JUNGS01's 64 KB data block" does not exist as a
+descriptor: the context is a **17,088-byte (`0x42C0`) Win16 heap segment**:
+
+| | |
+|---|---|
+| selector | **`1434`** (`SELINFO 1434` confirms) |
+| base | `0x00073440` (paragraph-aligned) |
+| limit | `0x000042BF` |
+| type / dpl | `13` (data, RW) / 3 |
+| `ctx` | **`base+0x4A` = linear `0x07348A`** |
+| container palette | block `+0x4AC` = `ctx+0x462`, 232 entries * 4 bytes |
+| object count | `ctx+0x87C` = block `+0x8C6` |
+
+**How it was found: search memory, don't guess limits.** `MEMFIND`/`MEMS` is a
+*value*-progressive search, not a pattern match, so it is the wrong tool. The
+right one is the GDT's own flat code selector:
+
+```
+EXEC GDT          -> 0008 1A / 0010 12 / 0020 12 (base 800379B8, the GDT itself)
+                     0028: b:00000000 type: 1A  l:FFFFFFFF dpl 0   <- flat, base 0
+                     0030: b:00000000 type: 12  l:FFFFFFFF dpl 0
+```
+
+`MEMDUMP`/`MEMDUMPBIN` accept any selector, so **`28:<linear> <len>` reads any
+linear address in the machine** -- this supersedes "guess a paragraph". Sixteen
+`MEMDUMPBIN 28:<n>00000 100000` commands dump all 16 MB in ~45 s.
+
+Scanning those 16 MB for the 16-byte palette signature (`oracle_objects.py`'s
+pattern: JUNGMAIN palette entries 0..3 as `r g b <any>` at `ctx+0x48A`) gives 8
+hits; only two have a sane context header, and **those two are the same bytes**:
+`ctx = 0x07348A` and `ctx = 0x68C48A` (0x619000 higher, a linear alias -- both
+regions compare equal for all 17,088 bytes, and no LDT entry covers the second).
+The other six hits are coincidences (count/base/end do not cohere).
+
+**Proof at `1434:0`** (`MEMDUMPBIN 1434:0 42C0 CTX1434.BIN`, byte-identical to the
+flat slice `28:73440`):
+
+* `ctx+0x462` = **232/232** JUNGMAIN palette entries, byte-exact. Slots
+  `v = 0..9` hold the EGA/VGA defaults (`00000000 80000000 00800000 80800000
+  00008000 80008000 00808000 c0c0c000 c0dcc000 a6caf000`) and `v = 242..255` the
+  DAC leftovers (`…a0a0a400 80808000 ff000000 00ff0000 ffff0000 0000ff00
+  ff00ff00 00ffff00 ffffff00`), i.e. `S_005` writes a *whole 256-entry DAC image*,
+  not just the 232 container entries.
+* Header at `ctx`: cursor `0x0916` (2326), end `0x093A` (2362 = base + 2*51),
+  list base `0x08D4` (2260), reset `0`, count **`0x0033` = 51**, frame `0x0001`.
+* `EXEC MEMDUMP 1434:8C6 2` -> `33 00`; `EXEC MEMDUMP 28:7348A 10` ->
+  `16 09 3A 09 D4 08 00 00 00 00 00 00`. The count is one command away now.
+
+**Two traps, both new:**
+
+* **A null descriptor silently dumps the wrong memory.** `0x0FFC` is a type-`00`
+  entry with base 0 / limit `0xFFFFF`; `MEMDUMPBIN 0FFC:0 10000` and
+  `0FFC:60000 20000` returned the *same* window (and not `28:0`'s), i.e. an
+  unusable selector falls back without an error. Only type `12`/`13`/`1A` work.
+* **The object list is stale in this state, the count is not.** 51 entries but
+  only 15 non-zero offsets (`2E54 2EC8 2F3C 1270 1528 0C40 12E4 1358 13CC 1440
+  14B4 19CC 1ECC 159C 159C`, then 36 zeros) -- exactly the caveat
+  `oracle_objects.py` documents. All offsets land inside the 0x42C0 block, so the
+  block is right; only `ctx+0x87C` should be trusted.
+
+**Recipe for the pre-roll datum** (selectors and bases are loader-assigned, so
+re-find them each boot; `0x28` is Windows's own GDT flat selector and was
+identical here, but re-confirm it with `EXEC GDT` first):
+
+```
+PING
+BREAK
+EXEC GDT                                   # 0028 base 0 limit FFFFFFFF?
+EXEC MEMDUMPBIN 28:0 100000 LIN0.BIN       # + 15 more, 100000 .. F00000
+# offline: find the container palette signature at ctx+0x48A, then
+EXEC MEMDUMP 28:<ctx+0x87C> 2              # -> the object count
+```
+
 ## 4. What is settled, and what is not
 
 * **Settled:** the instrument runs this guest; breakpoints, stops, registers and

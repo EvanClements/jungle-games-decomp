@@ -2144,6 +2144,36 @@ RESLOADNAMETABLE, RESCREATEWAVEEVENT, …) map directly onto the 7L sections;
 JUNGS01/JUNGA01/JUNGU01 export by ordinal only (S_/A_/U_ prefixes).
 Use this as the starting point for Phase 1 instead of re-deriving.
 
+### The DOSBox-X debugger instrument: guest memory by selector (2026-12-08)
+
+`salva/dosbox-y` (DOSBox-X fork) drives this guest with a scriptable built-in
+debugger over a line protocol; the host side is `tools/dbxy_debug.py`, the
+recipe and measured status are in `findings/debugger.md`. Three things it
+settled today that matter beyond the immediate question:
+
+* **`EXEC LDT` / `EXEC GDT` / `EXEC SELINFO sel`** give every selector with its
+  base, limit, type and dpl. On the menu the LDT holds 1536 descriptors
+  (445 RW data, 165+18+3 code, the rest null) -- a Win16 guest, so every
+  segment the DLLs use is visible and addressable.
+* **`MEMDUMP`/`MEMDUMPBIN` take a selector, not a paragraph**, and a *null*
+  descriptor (type `00`) silently dumps the same wrong window instead of
+  failing. The GDT's flat code selector **`28:`** (base 0, limit `0xFFFFFFFF`)
+  makes `MEMDUMP 28:<linear> <len>` a general linear-memory read: sixteen
+  1 MB dumps read all 16 MB (no REST wedge, no 1 MB Lua limit).
+* **The Sprite library context is a 17,088-byte (`0x42C0`) data segment**, not a
+  64 KB block: selector **`1434`** (base `0x073440`, limit `0x42BF`, type 13),
+  with `ctx` at **`+0x4A`** (linear `0x07348A`). Block `+0x4AC` = `ctx+0x462`
+  holds a full 256-entry DAC image -- the 232 container palette entries of
+  JUNGMAIN byte-exact, `v=0..9` the EGA defaults, `v=242..255` the DAC
+  leftovers -- and `ctx+0x87C` (block `+0x8C6`) read **51** objects at the menu.
+  The same 0x42C0 bytes are also visible at linear `0x68C48A` (a linear alias,
+  no selector covers it), which is why the search has to validate the header
+  (`count`, `end == base + 2*count`) and not just the palette.
+
+Consequence for the rewrite's verification path: "does this object exist on the
+device right now?" no longer needs the oracle's Lua sandbox (nor its 1 MB
+ceiling) -- it is two `EXEC` commands against the emulator's own memory.
+
 ### Dead ends / red herrings
 
 - `borland_cpp_4_5/` is Disk 1 only (installer, no compiler) — and irrelevant anyway,

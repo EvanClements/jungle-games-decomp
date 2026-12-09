@@ -460,10 +460,16 @@ end of this file.
       breakpoint. **Measured:** `MEMDUMP`/`MEMDUMPBIN` take a **selector**, not a
       paragraph -- sixteen paragraph dumps of the first MB came back
       byte-identical (same md5), while `14CC:5e9a` read correctly because `14CC`
-      is a real LDT entry. So read through `EXEC LDT`'s selectors (each listed
-      with its base) and find JUNGS01's 64 KB data block by its palette;
-      (b) only if needed, a `56C2` BP armed after the cinematic.
-      Detail: `findings/debugger.md` 3c-3d.
+      is a real LDT entry. **DONE 2026-12-08:** there is no 64 KB block to find --
+      JUNGS01's context is a 17,088-byte data segment, selector **`1434`**
+      (base `0x073440`, limit `0x42BF`, type 13/dpl 3) with `ctx` at **`+0x4A`**
+      (linear `0x07348A`); its palette (`+0x4AC` = `ctx+0x462`) matches all 232
+      JUNGMAIN entries byte-exactly and the count `1434:8C6` read **51** at the
+      menu. The reusable route is the GDT flat code selector **`28:`** --
+      `MEMDUMP 28:<linear>` reads any address, so sixteen 1 MB dumps scan all of
+      RAM. Remaining: (a) the pre-roll run itself (22 vs 23); (b) only if needed,
+      a `56C2` BP armed after the cinematic.
+      Detail: `findings/debugger.md` 3c-3e.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
