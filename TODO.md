@@ -457,7 +457,12 @@ end of this file.
       the pre-roll is reached and it never fires. **Next, in order:** (a) read the
       guest object count (`ctx+0x87C`, inside 1 MB, reachable with `MEMDUMP`) at
       the pre-roll -- 22 vs 23 settles "does the card exist" without any
-      breakpoint; (b) only if needed, a `56C2` BP armed after the cinematic.
+      breakpoint. **Measured:** `MEMDUMP`/`MEMDUMPBIN` take a **selector**, not a
+      paragraph -- sixteen paragraph dumps of the first MB came back
+      byte-identical (same md5), while `14CC:5e9a` read correctly because `14CC`
+      is a real LDT entry. So read through `EXEC LDT`'s selectors (each listed
+      with its base) and find JUNGS01's 64 KB data block by its palette;
+      (b) only if needed, a `56C2` BP armed after the cinematic.
       Detail: `findings/debugger.md` 3c-3d.
 
 ### Decisions / housekeeping
