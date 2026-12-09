@@ -489,6 +489,44 @@ The mouse-free route to the card is `F1`, above.
   This also matters for the earlier "stop+resume is untrustworthy" note (3b) --
   it is not merely timing drift, it can kill the guest.
 
+### 3i. The 5FB6/56C2 breakpoint run: 5FB6 never fires, and boot-time BPs kill the guest (2026-12-08)
+
+The last outstanding BP question was whether BUGD's rules-card create *fails* on
+the device (`findings/create_gate.md` 5). The decisive address is `14CC:5fb6`,
+the return taken inside `FUN_1008_5e9a` when the frame load fails; `14CC:56c2`
+is the teardown entry, which earlier notes warn is also reached from
+`FUN_1008_64b8`'s *release* path.
+
+Run 1 (arm `5e9a` + `5fb6` + `56c2` at the cinematic, ~56 s in, log every hit's
+`CS:EIP` via `EXEC EV CS` / `EXEC EV EIP`, resume immediately):
+
+```
+per-address counts: {'14cf:5e9a': 57, '14cf:56c2': 24}     # 5fb6: 0
+```
+
+So creates (`5e9a`) and teardowns (`56c2`) both happen in bursts, and **`5fb6`
+never fires** -- the frame-load-failure return is not what the device hits. That
+independently explains the earlier note: arming `56c2` alone "catches
+`FUN_1008_64b8`'s release path", because those 24 hits are releases, not create
+failures. `56c2` is therefore **not** a create-failure indicator, and `5e9a`
+plus `5fb6` is the pair that discriminates.
+
+Run 2 (arm **only** `5fb6`, let the boot run untouched, watch the screen for the
+pre-roll): no stop was recorded (`stops seen: none`) and the boot ended frozen on
+the cinematic with the CPU in win386 ring-0 idle (`CS:IP = 0028:80006ce8`). That
+is the **third** boot-time BP session in a row to kill the guest (3h recorded the
+KRNL386 page fault from a sampling loop; 3b recorded the earlier
+"stop+resume freezes the cinematic"). The instrument's usable rule is now firm:
+**`BP` may be armed and stepped only after the guest has settled into a scene;
+any breakpoint set during boot can hang or crash win386, so a boot-time BP
+experiment is not available on this fork.**
+
+What that leaves the card question with: `5fb6` never firing rules out the
+create-frame-load failure, and the object count (22 at the pre-roll, §3g) rules
+out created-then-removed. The remaining branch is "the create was never
+attempted", which is what the port models (`create_gate.md` 7) -- with the
+observable reproduced and the cause still open, as documented.
+
 ## 4. What is settled, and what is not
 
 * **Settled:** the instrument runs this guest; breakpoints, stops, registers and

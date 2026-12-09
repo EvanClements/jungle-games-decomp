@@ -201,3 +201,20 @@ the rest of the engine (menu 95.5-97.0 %).
 the reveal too. The device therefore fails for one of §3's I/O/decoder reasons,
 not for space; the switch models the *observable* ("the first create is lost")
 and the cause stays open, as it has since 2026-12-08.
+
+## 8. The decisive breakpoint run (2026-12-08): `5fb6` never fires
+
+`findings/debugger.md` 3i has the run; the result in one line: arming
+`14CC:5e9a` (create) + `14CC:5fb6` (frame-load-failure return) + `14CC:56c2`
+(teardown) and logging every hit's `CS:EIP` gave **57 x `5e9a`, 24 x `56c2`,
+0 x `5fb6`**. The 24 teardowns are `FUN_1008_64b8`'s release path, not create
+failures, so `56c2` cannot be used as the failure indicator -- `5e9a` + `5fb6`
+is the discriminating pair, and `5fb6` is silent.
+
+That rules out the first branch of §5's either/or ("the load-time create failed"
+*through the frame load*). With the pre-roll count of 22 (§5, `debugger.md` 3g)
+it also rules out "created then removed". What remains is: **the create is never
+attempted**, or it fails before `5e9a` reaches the frame load. The port models
+the observable (§7), and the cause stays open -- correctly, since the instrument
+cannot run a boot-time BP experiment (any BP armed during boot hangs win386;
+`debugger.md` 3h/3i, three occurrences).

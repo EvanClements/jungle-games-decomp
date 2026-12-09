@@ -507,8 +507,16 @@ end of this file.
       --script 113` draws all six with the paper at rest `(93,0,547,393)`;
       against `refs/JUNGBUGD_f1_card.png` the frame goes **67.5 % -> 95.8 %**
       exact with coverage unchanged. Off by default, unit-tested
-      (`test_refuse_create_once`). Remaining: (b) only if needed, a `56C2` BP
-      armed after the cinematic.
+      (`test_refuse_create_once`).
+      **(b) done 2026-12-08, negative:** `14CC:5fb6` (the frame-load-failure
+      return inside `5e9a`) **never fires** -- 57 x `5e9a`, 24 x `56c2`, 0 x
+      `5fb6` in one instrumented boot, and `56c2`'s hits are `64b8`'s *release*
+      path, so 56C2 is not a create-failure indicator. That rules out the
+      frame-load-failure branch and, with the 22-object pre-roll, the
+      created-then-removed one; the create is simply never reached. Also firm:
+      **any BP armed during boot hangs/crashes win386** (three occurrences), so
+      boot-time BP experiments are not available on this fork --
+      `findings/debugger.md` 3i, `create_gate.md` 8.
       Detail: `findings/debugger.md` 3c-3h.
 
 ### Decisions / housekeeping
