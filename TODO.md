@@ -420,14 +420,17 @@ end of this file.
       on the *return address* `14CC:5fb6` fires exactly on `5e9a`'s
       create-failure path, so no stack parsing is needed. `BP 14CC:56c2` alone
       is too broad (it also fires from `64b8`'s release path early in boot).
-      **Blocker: no input event has yet produced a guest reaction** -- mouse or
-      keyboard. Three mouse configurations were measured (locked/autolock off,
-      integration/autolock on, locked/autolock on with blind relative aiming at
-      five scales): the pointer either never moves, or leaves no read-out and no
-      hover response. **Next (cheapest): skip the menu** -- patch a copy of the
-      container so the tag-0x4E scene link fires at startup (the
-      `0x0688` -> `0x0000` patch in `bugdrop_intro_timeline.md` §12 is the same
-      technique), which reaches the pre-roll without any input. Detail:
+      **Input: the keyboard works, the mouse does not.** `alt+F4` via XTest closed
+      the running game (4,400 of 4,800 sampled pixels changed), so X11 -> SDL ->
+      guest keyboard delivery is sound. Five mouse configurations all produced a
+      **0** sign-region delta: locked/autolock off, integration/autolock on,
+      locked/autolock on with blind relative aiming at five scales, integration +
+      `usesystemcursor`, and capture toggled by keyboard `ctrl+F10`. The guest
+      driver is alive (`INT 15h mouse ... device ID 0x00`), so the break is
+      host->guest forwarding. **Next (cheapest): skip the menu** -- the click chain
+      ends in `res32(index)` with BUG DROP = index 2 and the argument in `v139b`
+      (`findings/scene_switch.md`), so patching a *copy* of the container to run
+      that at startup reaches the pre-roll with no input. Detail:
       `findings/debugger.md` 3c.
 
 ### Decisions / housekeeping

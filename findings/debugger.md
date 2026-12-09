@@ -150,31 +150,36 @@ Also measured: a breakpoint on `56c2` alone is too broad -- it also fires from
 `FUN_1008_64b8`'s resource-release path early in the boot, which is what the
 first hit was.
 
-### 3c. Guest input: not delivered yet (mouse), unverified (keyboard)
+### 3c. Guest input: the keyboard works, the mouse does not (measured)
 
-The debugger controls the machine, but no input event has yet produced a guest
-reaction. Everything tried, measured 2026-12-08:
+**Keyboard is proven.** With the emulator window focused, an XTest `alt+F4`
+chord closed the running game: 4,400 of 4,800 sampled pixels changed. So X11 ->
+SDL -> guest keyboard delivery is sound, and the harness can type into the guest.
+
+**Mouse is not, in any configuration tried.** Five setups, each with a measured
+sensor (`sign-region delta`: the BUG DROP sign area against a baseline, with a
+same-position control to separate animation noise from a hover highlight):
 
 | setup | observation |
 |---|---|
-| shipped `mouse_emulation = locked`, `autolock = false` | the Windows cursor is drawn in the frame at a fixed spot and never moves; absolute XTest motion and the pin-then-delta trick both ignored (nothing captures the pointer, so locked mode forwards nothing) |
-| `mouse_emulation = integration`, `autolock = true` | the guest cursor disappears from the frame (DOSBox-X shows the host cursor) and clicking the BUG DROP sign leaves the menu unchanged |
-| `mouse_emulation = locked`, `autolock = true` (option 2: click-to-capture, then *relative* aiming with `tools/oracle_mouse.py`'s measure-the-scale idea) | the game now hides the Windows cursor (so it does own the pointer), but no position read-out is left; a blind sweep of five scales (1.0-3.0) aimed at the sign produced **no hover highlight** in the sign region, i.e. the motion is not arriving, not merely mis-scaled |
+| `mouse_emulation = locked`, `autolock = false` (shipped) | Windows cursor drawn in-frame, frozen at one spot; absolute and pin-then-delta motions ignored (locked mode forwards only while captured, and nothing captures) |
+| `mouse_emulation = integration`, `autolock = true` | guest cursor leaves the frame (host cursor), sign-region delta **0** for clicks and moves |
+| `locked`, `autolock = true` (click-to-capture, then relative aiming) | the game hides the Windows cursor (so it owns the pointer) but no read-out remains; a blind sweep of five scales (1.0-3.0) gave delta **0** -- motion not arriving, not mis-scaled |
+| `integration` + `usesystemcursor = true` | signal **0**, noise **0**: moving onto the sign changes nothing |
+| `locked`, `autolock = true`, capture toggled by **keyboard** `ctrl+F10` (since keys work, capture need not be a click) | still **0** |
 
-Correcting an earlier claim in this note: **keyboard input has not been shown to
-reach the guest either** -- XTest key chords are accepted by the X server and the
-emulator window has focus, but no guest reaction was verified. Treat both input
-paths as unproven.
+The guest side is alive: the boot log shows `INT 15h mouse initialized to 3-byte
+protocol`, `mouse reset`, `mouse device ID 0x00` (Windows 3.1's PS/2 driver is
+talking to the BIOS mouse services), and `[dos] biosps2 = true` by default. So
+the break is in host->guest forwarding, not in the guest driver.
 
-**Cheapest way past it (recommended next):** skip the menu instead of driving it.
-The project already has the technique -- patch a *copy* of the container so the
-scene loads without a click (the `0x0688` -> `0x0000` patch in
-`findings/bugdrop_intro_timeline.md` §12 did exactly this for the create). The
-menu's BUG DROP handler sets the tag-0x4E scene link (`findings/scene_switch.md`),
-so a startup script that runs that handler reaches the pre-roll with no input at
-all, and the breakpoint does the rest. Only if that turns out to be awkward is it
-worth more time on DOSBox-X's mouse paths (`usesystemcursor = true`, SDL1 build,
-or the mapper).
+**Recommended way past it: do not drive the menu.** The click chain ends in
+`res32(index)` (`findings/scene_switch.md`), where BUG DROP is index **2** and
+the argument is simply `v139b`, so patching a *copy* of the container to run
+that call at startup reaches the pre-roll with no input at all -- the same
+technique as the `0x0688` -> `0x0000` patch. Worth one more look only if the
+content patch is awkward: SDL2's X11 mouse path in this build (e.g. a
+`SDL_VIDEODRIVER=x11` run with `xinput2` on, or a Wayland/`SDL_MOUSE_*` hint).
 
 ## 4. What is settled, and what is not
 
