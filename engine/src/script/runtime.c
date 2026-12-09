@@ -50,6 +50,9 @@ struct jg_runtime {
     uint32_t       now;
     uint32_t       pause_base;  /* now at the moment the clock was paused */
     bool           paused;
+    /* See jg_runtime_refuse_create_once: the one resource index whose next
+       create fails (0 = none). */
+    uint16_t       refuse_create_uid;
     bool           tag20_enabled;   /* see jg_runtime_enable_tag20 */
     jg_runtime_ops ops;
     jg_expr_env    env;
@@ -405,6 +408,8 @@ static bool object_acquire_frames(jg_runtime *rt, jg_object *o,
     return true;
 }
 
+static bool refuse_this_create(jg_runtime *rt, uint16_t handle);
+
 /* Tag 0x02 / 0x05 creation: resolve the word, ask the container for the
    resource type, and only type 15 has a real create case (the type-1 slot in
    the dispatcher is leftover DOS-stub code). The handle is the resource
@@ -413,6 +418,10 @@ static jg_object *object_create_from_word(jg_runtime *rt, uint16_t word) {
     int16_t type = rt->ops.res_type ? rt->ops.res_type(rt->ops.ctx, word) : -1;
     uint16_t handle = resolve_word(rt, word);
     if (type != 15) return NULL;
+    /* The device's one failed load (see jg_runtime_refuse_create_once): the
+       create behaves as if FUN_1008_6866's RESLOADRESOURCE returned 0, i.e.
+       nothing is instantiated. */
+    if (refuse_this_create(rt, handle)) return NULL;
     /* Type-15 payload +0x0C is the uid of the object's *initial sprite*,
        passed to S_009 by FUN_1008_5e9a. 0 means "none" and 0xFFFF is the
        unset uid-table sentinel: S_009 fails on it, so the object is never
@@ -1313,6 +1322,20 @@ size_t jg_runtime_timer_count(const jg_runtime *rt) { return rt->timer_count; }
 const jg_timer *jg_runtime_timers(const jg_runtime *rt) { return rt->timers; }
 const jg_event_slot *jg_runtime_events(const jg_runtime *rt) { return rt->events; }
 void jg_runtime_set_time(jg_runtime *rt, uint32_t now_ms) { rt->now = now_ms; }
+
+void jg_runtime_refuse_create_once(jg_runtime *rt, uint16_t res_index) {
+    rt->refuse_create_uid = res_index;
+}
+
+/* True (and clears the switch) when this create is the one the device loses.
+   `handle` is the type-15 resource index (109 for the card paper), which is
+   also the object's `handle` field; the uid form is handle + 0x8ACF. */
+static bool refuse_this_create(jg_runtime *rt, uint16_t handle) {
+    if (!rt->refuse_create_uid) return false;
+    if (handle != rt->refuse_create_uid) return false;
+    rt->refuse_create_uid = 0;
+    return true;
+}
 
 void jg_runtime_set_paused(jg_runtime *rt, bool paused) {
     if (paused == rt->paused) return;
@@ -2517,6 +2540,7 @@ static int32_t builtin_cb(void *ctx, uint16_t fn, const int32_t *args,
         uint16_t uid = (uint16_t)(handle - 0x7531);
         if (rt->ops.res_type && rt->ops.res_type(rt->ops.ctx, uid) != 15)
             return 0;
+        if (refuse_this_create(rt, handle)) return 0;
         jg_object *o = object_find_or_create_behavior(rt, handle);
         /* 1278 again: a script-created object resolves its first frame now,
            not on its first draw. */

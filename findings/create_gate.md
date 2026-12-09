@@ -163,3 +163,41 @@ ghidra-analyzeHeadless /tmp/jgrproj jgr -import "$JUNGLE_DATA/JUNGR01.DLL"
 
 The install site is `FUN_1000_028c` (JUNGLE.EXE `1000:028c`, code segment 1);
 its three `MOV AX,<hook>` / `MOV DX,0x1008` pairs are what identified the hook.
+
+## 7. The port models it, one-shot, with a named switch (2026-12-08)
+
+Since nothing in the content selects the failure (§4) and a memory budget cannot
+reproduce it (measured below), the port carries the divergence explicitly:
+
+```c
+/* runtime.h */
+void jg_runtime_refuse_create_once(jg_runtime *rt, uint16_t res_index);
+```
+
+It names the **type-15 resource index** (109 = the card paper, not the uid
+0x8B3C) and fails exactly the *next* create of it, through the same path the
+device takes: tag 0x02's `object_create_from_word` and builtin 101 both return
+"nothing instantiated", which is what `FUN_1008_5e9a` does when
+`RESLOADRESOURCE` returns 0 (`FUN_1008_56c2` teardown). Off by default
+(`res_index` 0), so no existing gate changes.
+
+`jg_dump_frame --refuse-create 109` arms it **before** the main stream, i.e. the
+create in the scene's own load script (`res93`'s final record
+`CREATE-obj v0688`) is the one that fails, and the reveal's `101(109)` is the
+one that succeeds:
+
+| port run | objects | drawn | vs `refs/JUNGBUGD_f1_card.png` |
+|---|---|---|---|
+| `--script 113`, no switch | 27 | 5 + the paper stuck hidden at y=-437 | **67.5 %** exact |
+| `--refuse-create 109 --script 113` | 27 | 6, paper at rest `(93,0,547,393)` | **95.8 %** exact |
+
+Coverage is unchanged (100.3 % → 100.4 %), so the whole delta is the paper:
+without it the card is a third wrong, with it the port lands in the same band as
+the rest of the engine (menu 95.5-97.0 %).
+
+**Why a memory budget cannot model this.** The port's residency ledger measured
+`peak_raw` = 350,165 bytes at load and 550,316 after the reveal, so any
+"WINMALLOC refused" budget that refuses the paper's frame at load refuses it at
+the reveal too. The device therefore fails for one of §3's I/O/decoder reasons,
+not for space; the switch models the *observable* ("the first create is lost")
+and the cause stays open, as it has since 2026-12-08.

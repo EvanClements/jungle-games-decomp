@@ -378,6 +378,19 @@ bool              jg_runtime_tag20_enabled(const jg_runtime *rt);
 /* RT_035 equivalent: resolve uid to its type-15 behavior object and arm both
    object timers -- S_041(interval_b) then S_036(interval_a) -- at `now_ms`.
    Returns the object, or NULL if no such object exists. */
+/* Device faithfulness switch: refuse the *next* create of the type-15 resource
+   `res_index` (the object handle: 109 for the Bug Drop card paper), once. This models the one measurement the content cannot
+   express (findings/create_gate.md 5): on the device, BUGD's load script
+   (`res93`'s `CREATE-obj v0688` = uid 109, the rules-card paper) fails, so the
+   object does not exist during the intro; the reveal's `101(109)` then creates
+   it and the slide runs. The port's resource layer always succeeds, so without
+   this the paper exists from load, `101(109)` is a find-no-op, and the card
+   loses its paper (5 drawn objects instead of the device's 6). uid 0 disables.
+   The refusal is one-shot by construction: the create that fails is torn down
+   through the same FUN_1008_56c2 path the device uses, and the second attempt
+   (any later one) succeeds. */
+void              jg_runtime_refuse_create_once(jg_runtime *rt, uint16_t res_index);
+
 /* Create (or fetch) the object whose handle is `handle` (a resource index) and
    bind the sprite/script resource `res_index` of type `res_type` to it. This
    is the primitive tags 0x02/0x05 use (with res_index == handle, type 15) and

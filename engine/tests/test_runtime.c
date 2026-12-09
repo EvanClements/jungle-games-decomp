@@ -3956,6 +3956,57 @@ static int test_effect_forwarding(void) {
     return 0;
 }
 
+
+/* The device's one refused load (findings/create_gate.md 5, runtime.h
+   jg_runtime_refuse_create_once): BUGD's load script creates the card paper
+   (type-15 resource 109) and the device loses it; the reveal's 101(109) then
+   creates it. Off unless armed, one-shot when armed, and the *resource index*
+   is what is named (109), not the uid (0x8B3C). */
+static int test_refuse_create_once(void) {
+    jg_runtime_ops ops; memset(&ops, 0, sizeof ops);
+    ops.res_type = all_type15_cb;
+    jg_runtime *rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    int32_t out = 0;
+    buf_t q;
+
+    /* Armed with resource 109: the first 101(109) is refused and leaves no
+       object, exactly like the device's torn-down FUN_1008_5e9a. */
+    jg_runtime_refuse_create_once(rt, 109);
+    memset(&q, 0, sizeof q);
+    e_imm(&q, 101); e_imm(&q, 109); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(out == 0);                              /* the create reported failure */
+    CHECK(jg_runtime_object_count(rt) == 0);      /* nothing instantiated */
+
+    /* One-shot: the same create now succeeds (the reveal's path). */
+    memset(&q, 0, sizeof q);
+    e_imm(&q, 101); e_imm(&q, 109); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(out == 109);
+    CHECK(jg_runtime_object_count(rt) == 1);
+
+    /* One resource only: 110 is unaffected. */
+    memset(&q, 0, sizeof q);
+    e_imm(&q, 101); e_imm(&q, 110); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(out == 110);
+    CHECK(jg_runtime_object_count(rt) == 2);
+    jg_runtime_destroy(rt);
+
+    /* Disarmed (uid 0) is the default, so a fresh runtime is unaffected. */
+    rt = jg_runtime_create(&ops);
+    CHECK(rt != NULL);
+    jg_runtime_refuse_create_once(rt, 0);
+    memset(&q, 0, sizeof q);
+    e_imm(&q, 101); e_imm(&q, 109); e_call(&q, 1); e_end(&q);
+    CHECK(expr_eval(rt, q.b, q.n, &out) == 0);
+    CHECK(out == 109);
+    CHECK(jg_runtime_object_count(rt) == 1);
+    jg_runtime_destroy(rt);
+    return 0;
+}
+
 int main(void) {
     if (test_end()) return 1;
     if (test_stmt_and_return()) return 1;
@@ -4024,6 +4075,7 @@ int main(void) {
     if (test_builtin_strcmp()) return 1;
     if (test_strcmp_pool_bounds()) return 1;
     if (test_effect_forwarding()) return 1;
+    if (test_refuse_create_once()) return 1;
     printf("runtime: live executor ok\n");
     return 0;
 }

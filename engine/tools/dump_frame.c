@@ -54,7 +54,9 @@ static void usage(const char *argv0) {
         "       [--w W] [--h H] [--objects]\n"
         "       [--per-object] [--origin X,Y] [--only N] [--no-viewport]\n"
         "       [--residency]   report the sprite-residency ledger\n"
-        "       [--script N]...   run script N after the main stream + focus\n",
+        "       [--script N]...   run script N after the main stream + focus\n"
+       "       [--refuse-create UID]  model the device's one refused load\n"
+       "                          (findings/create_gate.md 5; used for BUGD 109)\n",
         argv0);
 }
 
@@ -166,6 +168,7 @@ int main(int argc, char **argv) {
     const char *out = NULL;
     long ticks = 0, tick_ms = 16, w = 640, h = 480;
     int mouse_set = 0, mouse_x = 0, mouse_y = 0, show_objects = 0;
+    long refuse_create = -1;
     int follow = 0;
     int per_object = 0, origin_set = 0, origin_x = 0, origin_y = 0;
     int show_residency = 0;
@@ -250,6 +253,10 @@ int main(int argc, char **argv) {
             follow = 1;
         } else if (!strcmp(a, "--residency")) {
             show_residency = 1;
+        } else if (!strncmp(a, "--refuse-create", 15)) {
+            const char *v = val ? val : (i + 1 < argc ? argv[++i] : NULL);
+            if (!v || !parse_int(v, &refuse_create) || refuse_create < 0 ||
+                refuse_create > 0xFFFF) { usage(argv[0]); return 2; }
         } else if (!strcmp(a, "--objects")) {
             show_objects = 1;
         } else if (!strcmp(a, "--per-object")) {
@@ -301,6 +308,12 @@ int main(int argc, char **argv) {
        coordinates and are shifted into screen space at registration, so the
        viewport has to be known by then. */
     if (!no_viewport) jg_scene_set_viewport(s, (int)w, (int)h);
+    /* Arm the device's one refused load *before* the main stream, so the
+       load-time create in the scene's own script is the one that fails. */
+    if (refuse_create >= 0) {
+        jg_runtime_refuse_create_once(jg_scene_runtime(s), (uint16_t)refuse_create);
+        fprintf(stderr, "--refuse-create %ld (once)\n", refuse_create);
+    }
     if (jg_scene_run_main(s, NULL, &e) != JG_OK) {
         fprintf(stderr, "error: %s\n", e.msg);
         jg_scene_close(s);

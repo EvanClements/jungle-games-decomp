@@ -687,11 +687,22 @@ removed (from the pre-roll dump)
   1c3c    1000    167,108 - 192,144     small object, bottom right
 ```
 
-So **the device's card build is 6 objects, not 4** -- the +4 is the net after it
-tears down two intro objects. The oracle's section-11 +6 was therefore a *net*
-+6 and not the same event (its reveal adds 8 and removes 2, or it does not
-remove); the port's `113 -> 95 -> 114` adds 5, i.e. **one object short of the
-device and with no removal**. That is now the precise gap to close.
+So **the device's card build is 6 objects, not 4**; the +4 was the net of two
+*different* events. **Correction (same day): the two "removed" objects are not a
+card teardown.** The card chain (`113 -> 95 -> 96/108/66/70/64/15/51/52/103/42/
+76/86`) contains **no CREATE-obj / DESTROY-obj record at all** and no builtin
+`102` call, the two objects carry different group keys (19000 and 1000) from the
+card's (29000/29001), and the port's own 113 run removes nothing while still
+matching the device's card frame once the paper exists. They were intro
+progression between the two dumps (which came from different boots), not part of
+the build.
+
+The real gap was one object: **the paper**, which the port created at *load*
+(script 93's `CREATE-obj`, the divergence of `findings/create_gate.md`) so the
+reveal's `101(109)` was a find-no-op and the hidden paper never slid. With the
+load create refused one-shot (`jg_dump_frame --refuse-create 109`, §7 there),
+`--script 113` now draws all six -- paper at rest `(93,0,547,393)` -- and the
+frame matches `refs/JUNGBUGD_f1_card.png` at **95.8 %** instead of 67.5 %.
 
 The two dumps came from separate boots (the pre-roll one could not be sampled
 again without stopping the guest mid-boot -- see `findings/debugger.md` 3h), but
