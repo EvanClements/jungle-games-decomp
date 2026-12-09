@@ -554,3 +554,62 @@ removed later. The only remaining prerequisite is input: the oracle boots to the
 menu and needs a mouse click on the BUG DROP sign, and this headless X session
 has no `xdotool` — a ~40-line ctypes XTest client (libXtst is installed) or
 `apt install xdotool` closes that gap.
+
+### 3j. A second tool author's recipe: `moralrecordings/win16-debug` (reviewed 2026-12-08)
+
+`https://github.com/moralrecordings/win16-debug` (BSD-3) is a small set of
+Win16 RE scripts for DOSBox + IDA. Reviewed all three against this project:
+
+| script | what it does | verdict for us |
+|---|---|---|
+| `get_segtable.py` | scrapes the **in-memory NE header copy** for a module's path, then reads each segment-table entry's *loader-patched selector* (+0x08, i.e. 10-byte entries where the file has 8) and joins it with the LDT | **adopted** (see below) |
+| `convert_log.py` | converts DOSBox `LOGC` CPU-coverage logs into IDA's fake-32-bit map (Lighthouse) | idea only: our fork has `LOGC`/`LOGS`/`LOGL`, and the segment map below is what such a converter would need; no code taken |
+| `optloader.py` | unpacks OPTLINK/OPTLOADER-packed EXEs (Macromedia Director) | **not applicable** -- this game is MSVC 1.0 / LINK 5.50 |
+
+**Adopted: `tools/dbx_segmap.py`** (our own implementation; the technique is
+theirs, the parsing is 30 lines of `struct` so the `mrcrowbar==0.7.1` dependency
+is not needed, and this repo already has an NE parser and an LDT parser). One
+command now prints a module's whole selector map:
+
+```
+$ tools/dbx_segmap.py --module 'C:\JUNGLE\JUNGS01.DLL' --dumpdir /tmp/dosbox-y/src --reuse
+module C:\JUNGLE\JUNGS01.DLL  NE @ 0x076341 (path @ 0x076584), 2 segments
+  seg1  selector 13C7  base 000568A0  limit 000070DF  type 1B  size 0x70c6  alloc 0x70c6
+  seg2  selector 13BE  base 0007DBC0  limit 000042BF  type 13  size 0x0020  alloc 0x0bfc
+```
+
+That is 3a's hand-rolled procedure ("`EXEC LDT`, pick the type-`1B` candidates,
+match limits against the NE sizes, confirm by bytes") collapsed to one command,
+and it answers the *data* segment too -- which 3a could not. Two things fall out
+of this one run:
+
+* the **code selector is `13C7` on this boot**, not the `14CC`/`143F` of earlier
+  boots: the numbers really do move, exactly as 3a warned;
+* JUNGS01's **data segment is `13BE`, base `0x7DBC0`, limit `0x42BF`** -- the
+  0x42C0-byte block 3e found by its palette. So the sprite context *is* a module
+  segment (JUNGS01's DGROUP, grown by Windows from the file's `alloc 0x0bfc`),
+  and `ctx = DGROUP + 0x4A` is confirmed independently of the palette signature.
+
+**Two recipe corrections** (the reference's own steps fail in this fork):
+
+1. `MEMDUMPBIN` wants `seg:off`, not `seg off`: `MEMDUMPBIN 0000 00000000 2000000`
+   answers "Invalid memory dump arguments", while `0000:00000000` works.
+2. The in-memory NE header is **not** 32-byte aligned here (the reference
+   filters on `% 32`), so `dbx_segmap` accepts a *plausible parse* instead
+   (segment count, table offset, non-zero sizes) -- with the alignment filter
+   the module is simply not found.
+
+**And one thing that matters for our open work:** the reference dumps *two*
+ranges, low (`0000:00000000`, 32 MB) and the extended-memory mirror at
+**`0000:80000000`** (16 MB). This repo had only ever read 0..16 MB, i.e. it could
+not see the 0x80000000 mirror at all -- which is where every `WINMALLOC` block,
+the Win16 heap and (measured) the descriptor bank live. A scan of the new
+`SEGMAP_HIGH.BIN` finds 8-byte descriptor entries whose `+4` matches the ctx
+object list at stride 8k+5, which is exactly the bank `descriptor_bank.md`
+describes and which the 0..16 MB dumps could never contain.
+
+**Caveat found while joining the two:** the reference recipe reads *physical*
+memory (`0000:off`), while `tools/dbxy_ctx.py` reads *linear* through the GDT's
+flat selector (`28:`). This boot they diverge (the ctx is at physical `0x7DC0A`
+but the linear scan lands elsewhere), so the two spaces must not be mixed: read
+the ctx from the same `0000:` dump that the module table came from.

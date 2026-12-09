@@ -69,16 +69,12 @@ class WinNe(KaitaiStruct):
             pass
             self._m_entry_table._fetch_instances()
 
-        _ = self.imported_names_table
-        if hasattr(self, '_m_imported_names_table'):
-            pass
-            self._m_imported_names_table._fetch_instances()
-
         _ = self.module_reference_table
         if hasattr(self, '_m_module_reference_table'):
             pass
             for i in range(len(self._m_module_reference_table)):
                 pass
+                self._m_module_reference_table[i]._fetch_instances()
 
 
         _ = self.ne_header
@@ -108,6 +104,28 @@ class WinNe(KaitaiStruct):
                 pass
                 self._m_segment_table[i]._fetch_instances()
 
+
+
+    class CountedName(KaitaiStruct):
+        """A length-prefixed (Pascal-style) string with no trailing ordinal, as
+        stored in the imported-names table and in the resource-table name
+        strings (resource type names and resource names). Unlike
+        counted_string_entry this is never a terminator, so `value` is always
+        generated (an empty string when length is 0).
+        """
+        def __init__(self, _io, _parent=None, _root=None):
+            super(WinNe.CountedName, self).__init__(_io)
+            self._parent = _parent
+            self._root = _root
+            self._read()
+
+        def _read(self):
+            self.length = self._io.read_u1()
+            self.value = (self._io.read_bytes(self.length)).decode(u"ASCII")
+
+
+        def _fetch_instances(self):
+            pass
 
 
     class CountedStringEntry(KaitaiStruct):
@@ -271,6 +289,43 @@ class WinNe(KaitaiStruct):
             pass
 
 
+    class ModuleReference(KaitaiStruct):
+        """A module-reference table entry: a byte offset into the imported-names
+        table. Names are resolved from these offsets rather than by walking
+        the imported-names table, because that table may start with an empty
+        string and may contain unused gaps.
+        """
+        def __init__(self, _io, _parent=None, _root=None):
+            super(WinNe.ModuleReference, self).__init__(_io)
+            self._parent = _parent
+            self._root = _root
+            self._read()
+
+        def _read(self):
+            self.name_offset = self._io.read_u2le()
+
+
+        def _fetch_instances(self):
+            pass
+            _ = self.name
+            if hasattr(self, '_m_name'):
+                pass
+                self._m_name._fetch_instances()
+
+
+        @property
+        def name(self):
+            """The imported module (DLL) name at name_offset."""
+            if hasattr(self, '_m_name'):
+                return self._m_name
+
+            _pos = self._io.pos()
+            self._io.seek((self._root.mz_stub.ofs_ne_header + self._root.ne_header.ofs_imported_names_table) + self.name_offset)
+            self._m_name = WinNe.CountedName(self._io, self, self._root)
+            self._io.seek(_pos)
+            return getattr(self, '_m_name', None)
+
+
     class MoveableEntry(KaitaiStruct):
         """Entry point in a moveable segment (6 bytes)."""
         def __init__(self, _io, _parent=None, _root=None):
@@ -291,9 +346,16 @@ class WinNe(KaitaiStruct):
 
 
     class MzHeader(KaitaiStruct):
-        """The leading DOS MZ header. We parse only the fields needed to
-        locate the NE header. The field at offset 0x3C (e_lfanew) is the
-        32-bit file offset of the extended (NE/PE/LE) header.
+        """The leading DOS header of the stub program. Parsed in full for
+        information, but note that in an NE file these DOS fields describe
+        only the stub: num_pages / last_page_extra_bytes do NOT delimit the
+        real image (the shipped JUNGLE.EXE claims 4 pages / 1763 bytes while
+        the file is 116480 bytes long and its NE header sits at 0x400).
+        
+        The field at offset 0x3C (e_lfanew) is the 32-bit file offset of the
+        extended (NE/PE/LE) header. Field naming mostly follows the upstream
+        Kaitai `dos_mz` format, except for header_size_paras (called
+        `header_size` there) and the reserved-split around oem_id.
         """
         def __init__(self, _io, _parent=None, _root=None):
             super(WinNe.MzHeader, self).__init__(_io)
@@ -394,7 +456,7 @@ class WinNe(KaitaiStruct):
 
 
     class ResourceEntry(KaitaiStruct):
-        """One individual resource (8 bytes)."""
+        """One individual resource (12 bytes)."""
         def __init__(self, _io, _parent=None, _root=None):
             super(WinNe.ResourceEntry, self).__init__(_io)
             self._parent = _parent
@@ -411,6 +473,29 @@ class WinNe(KaitaiStruct):
 
         def _fetch_instances(self):
             pass
+            _ = self.name
+            if hasattr(self, '_m_name'):
+                pass
+                self._m_name._fetch_instances()
+
+
+        @property
+        def name(self):
+            """Name of this resource, resolved from resource_id. Only generated
+            when bit 15 of resource_id is clear; otherwise the resource has
+            an integer ID and this instance is absent.
+            """
+            if hasattr(self, '_m_name'):
+                return self._m_name
+
+            if self.resource_id & 32768 == 0:
+                pass
+                _pos = self._io.pos()
+                self._io.seek((self._root.mz_stub.ofs_ne_header + self._root.ne_header.ofs_resource_table) + self.resource_id)
+                self._m_name = WinNe.CountedName(self._io, self, self._root)
+                self._io.seek(_pos)
+
+            return getattr(self, '_m_name', None)
 
 
     class ResourceTable(KaitaiStruct):
@@ -482,6 +567,28 @@ class WinNe(KaitaiStruct):
                 pass
                 self.resources[i]._fetch_instances()
 
+            _ = self.name
+            if hasattr(self, '_m_name'):
+                pass
+                self._m_name._fetch_instances()
+
+
+        @property
+        def name(self):
+            """Type name string, resolved from type_id when bit 15 is clear.
+            Absent for predefined numeric resource types.
+            """
+            if hasattr(self, '_m_name'):
+                return self._m_name
+
+            if self.type_id & 32768 == 0:
+                pass
+                _pos = self._io.pos()
+                self._io.seek((self._root.mz_stub.ofs_ne_header + self._root.ne_header.ofs_resource_table) + self.type_id)
+                self._m_name = WinNe.CountedName(self._io, self, self._root)
+                self._io.seek(_pos)
+
+            return getattr(self, '_m_name', None)
 
 
     class SegmentEntry(KaitaiStruct):
@@ -503,6 +610,48 @@ class WinNe(KaitaiStruct):
 
         def _fetch_instances(self):
             pass
+
+        @property
+        def alloc_size(self):
+            """Minimum allocation size in bytes. A stored 0 means 64 KiB."""
+            if hasattr(self, '_m_alloc_size'):
+                return self._m_alloc_size
+
+            self._m_alloc_size = (self.min_alloc_size if self.min_alloc_size != 0 else 65536)
+            return getattr(self, '_m_alloc_size', None)
+
+        @property
+        def file_offset(self):
+            """Absolute file offset of the segment data. Only meaningful when
+            has_file_data is true (it is 0 otherwise).
+            """
+            if hasattr(self, '_m_file_offset'):
+                return self._m_file_offset
+
+            self._m_file_offset = self.sector_base * self._root.ne_header.sector_size
+            return getattr(self, '_m_file_offset', None)
+
+        @property
+        def file_size(self):
+            """Segment data length in bytes. A stored 0 means 64 KiB, the
+            maximum size of a 16-bit segment.
+            """
+            if hasattr(self, '_m_file_size'):
+                return self._m_file_size
+
+            self._m_file_size = (self.len_in_file if self.len_in_file != 0 else 65536)
+            return getattr(self, '_m_file_size', None)
+
+        @property
+        def has_file_data(self):
+            """True when the segment has an image in the file. sector_base == 0
+            marks a BSS-style segment with no on-disk data.
+            """
+            if hasattr(self, '_m_has_file_data'):
+                return self._m_has_file_data
+
+            self._m_has_file_data = self.sector_base != 0
+            return getattr(self, '_m_has_file_data', None)
 
 
     class SegmentOffset(KaitaiStruct):
@@ -527,38 +676,39 @@ class WinNe(KaitaiStruct):
 
     @property
     def entry_table(self):
-        """Entry table, composed of variable-length bundles."""
+        """Entry table, composed of variable-length bundles. Absent (not null)
+        when len_entry_table is 0.
+        """
         if hasattr(self, '_m_entry_table'):
             return self._m_entry_table
 
-        _pos = self._io.pos()
-        self._io.seek(self.mz_stub.ofs_ne_header + self.ne_header.ofs_entry_table)
-        self._raw__m_entry_table = self._io.read_bytes(self.ne_header.len_entry_table)
-        _io__raw__m_entry_table = KaitaiStream(BytesIO(self._raw__m_entry_table))
-        self._m_entry_table = WinNe.EntryTable(_io__raw__m_entry_table, self, self._root)
-        self._io.seek(_pos)
+        if self.ne_header.len_entry_table != 0:
+            pass
+            _pos = self._io.pos()
+            self._io.seek(self.mz_stub.ofs_ne_header + self.ne_header.ofs_entry_table)
+            self._raw__m_entry_table = self._io.read_bytes(self.ne_header.len_entry_table)
+            _io__raw__m_entry_table = KaitaiStream(BytesIO(self._raw__m_entry_table))
+            self._m_entry_table = WinNe.EntryTable(_io__raw__m_entry_table, self, self._root)
+            self._io.seek(_pos)
+
         return getattr(self, '_m_entry_table', None)
 
     @property
-    def imported_names_table(self):
-        """Imported-names table. A sequence of length-prefixed module name
-        strings for every DLL this executable imports from. Terminated by
-        a zero-length string.
+    def imported_names_table_offset(self):
+        """Absolute file offset of the imported-names table, for consumers that
+        want the raw byte range. Follow module_reference_table[i].name to
+        read individual module names.
         """
-        if hasattr(self, '_m_imported_names_table'):
-            return self._m_imported_names_table
+        if hasattr(self, '_m_imported_names_table_offset'):
+            return self._m_imported_names_table_offset
 
-        _pos = self._io.pos()
-        self._io.seek(self.mz_stub.ofs_ne_header + self.ne_header.ofs_imported_names_table)
-        self._m_imported_names_table = WinNe.CountedStringTable(self._io, self, self._root)
-        self._io.seek(_pos)
-        return getattr(self, '_m_imported_names_table', None)
+        self._m_imported_names_table_offset = self.mz_stub.ofs_ne_header + self.ne_header.ofs_imported_names_table
+        return getattr(self, '_m_imported_names_table_offset', None)
 
     @property
     def module_reference_table(self):
-        """Array of offsets into the imported-names table, one per imported
-        module (DLL). Each value is a byte offset from the start of the
-        imported-names table.
+        """One entry per imported module (DLL). Each holds a byte offset into
+        the imported-names table, from which the module name is resolved.
         """
         if hasattr(self, '_m_module_reference_table'):
             return self._m_module_reference_table
@@ -567,7 +717,7 @@ class WinNe(KaitaiStruct):
         self._io.seek(self.mz_stub.ofs_ne_header + self.ne_header.ofs_module_ref_table)
         self._m_module_reference_table = []
         for i in range(self.ne_header.num_module_refs):
-            self._m_module_reference_table.append(self._io.read_u2le())
+            self._m_module_reference_table.append(WinNe.ModuleReference(self._io, self, self._root))
 
         self._io.seek(_pos)
         return getattr(self, '_m_module_reference_table', None)

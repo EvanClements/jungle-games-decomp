@@ -116,6 +116,16 @@ def insert_segments(con, file_id, ne) -> None:
     )
 
 
+def _res_name(entry) -> str | None:
+    """Resource type/resource name string, or None when the id is numeric.
+
+    Kaitai only generates the `name` instance when bit 15 of the id is
+    clear, so the attribute may be missing entirely.
+    """
+    name = getattr(entry, "name", None)
+    return None if name is None else name.value
+
+
 def insert_resources(con, file_id, ne) -> None:
     rt = ne.resource_table
     if rt is None:
@@ -126,15 +136,22 @@ def insert_resources(con, file_id, ne) -> None:
             continue
         is_integer_type = bool(block.type_id & 0x8000)
         type_id_val = block.type_id & 0x7FFF if is_integer_type else None
-        type_name = RESOURCE_TYPE_NAMES.get(type_id_val) if is_integer_type else None
+        # Numeric types have well-known names; string types (bit 15 clear)
+        # carry their own counted name string in the table.
+        if is_integer_type:
+            type_name = RESOURCE_TYPE_NAMES.get(type_id_val)
+        else:
+            type_name = _res_name(block)
 
         for res in block.resources:
             is_integer_id = bool(res.resource_id & 0x8000)
             res_id_val = res.resource_id & 0x7FFF if is_integer_id else None
+            # Named resources (bit 15 clear) point at a counted string.
+            resource_name = None if is_integer_id else _res_name(res)
             file_offset = res.data_offset_shifted << rt.align_shift
             length = res.data_length_shifted << rt.align_shift
             rows.append((
-                file_id, type_id_val, type_name, res_id_val, None,
+                file_id, type_id_val, type_name, res_id_val, resource_name,
                 file_offset, length, res.flags,
             ))
     if rows:
@@ -177,7 +194,8 @@ def insert_entry_points(con, file_id, ne) -> None:
 
     rows = []
     idx = 0
-    for bundle in ne.entry_table.bundles:
+    entry_table = getattr(ne, "entry_table", None)  # absent when len_entry_table == 0
+    for bundle in (entry_table.bundles if entry_table is not None else []):
         if bundle.num_entries == 0:
             continue
         if bundle.segment_indicator == 0x00:

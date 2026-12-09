@@ -90,21 +90,25 @@ instances:
 
   module_reference_table:
     pos: mz_stub.ofs_ne_header + ne_header.ofs_module_ref_table
-    type: u2
+    type: module_reference
     repeat: expr
     repeat-expr: ne_header.num_module_refs
     doc: |
-      Array of offsets into the imported-names table, one per imported
-      module (DLL). Each value is a byte offset from the start of the
-      imported-names table.
+      One entry per imported module (DLL). Each holds a byte offset into
+      the imported-names table, from which the module name is resolved.
 
-  imported_names_table:
-    pos: mz_stub.ofs_ne_header + ne_header.ofs_imported_names_table
-    type: counted_string_table
+  # NOTE: there is deliberately no parsed `imported_names_table` instance.
+  # The imported-names table is NOT a well-formed counted-string sequence:
+  # real linkers emit an empty string at offset 0 (so a sequential walk
+  # stops immediately) and names may be shared or separated by gaps. Names
+  # are resolved through module_reference_table offsets instead, which is
+  # what Windows itself does.
+  imported_names_table_offset:
+    value: mz_stub.ofs_ne_header + ne_header.ofs_imported_names_table
     doc: |
-      Imported-names table. A sequence of length-prefixed module name
-      strings for every DLL this executable imports from. Terminated by
-      a zero-length string.
+      Absolute file offset of the imported-names table, for consumers that
+      want the raw byte range. Follow module_reference_table[i].name to
+      read individual module names.
 
   nonresident_names_table:
     pos: ne_header.ofs_nonresident_names_table
@@ -119,7 +123,10 @@ instances:
     pos: mz_stub.ofs_ne_header + ne_header.ofs_entry_table
     size: ne_header.len_entry_table
     type: entry_table
-    doc: Entry table, composed of variable-length bundles.
+    if: ne_header.len_entry_table != 0
+    doc: |
+      Entry table, composed of variable-length bundles. Absent (not null)
+      when len_entry_table is 0.
 
 # =============================================================================
 types:
@@ -130,9 +137,16 @@ types:
   # ---------------------------------------------------------------------------
   mz_header:
     doc: |
-      The leading DOS MZ header. We parse only the fields needed to
-      locate the NE header. The field at offset 0x3C (e_lfanew) is the
-      32-bit file offset of the extended (NE/PE/LE) header.
+      The leading DOS header of the stub program. Parsed in full for
+      information, but note that in an NE file these DOS fields describe
+      only the stub: num_pages / last_page_extra_bytes do NOT delimit the
+      real image (the shipped JUNGLE.EXE claims 4 pages / 1763 bytes while
+      the file is 116480 bytes long and its NE header sits at 0x400).
+
+      The field at offset 0x3C (e_lfanew) is the 32-bit file offset of the
+      extended (NE/PE/LE) header. Field naming mostly follows the upstream
+      Kaitai `dos_mz` format, except for header_size_paras (called
+      `header_size` there) and the reserved-split around oem_id.
     seq:
       - id: magic
         size: 2
@@ -301,8 +315,12 @@ types:
       - id: ofs_imported_names_table
         type: u2
         doc: |
-          Offset of the imported-names table (array of counted strings,
-          terminated by a zero-length string), relative to the NE header.
+          Offset of the imported-names table, relative to the NE header.
+          It holds a series of counted strings, but it is NOT reliably
+          terminated by a zero-length string nor walkable sequentially:
+          linkers commonly emit an empty string at offset 0 and may leave
+          gaps between names. Resolve names through the
+          ofs_module_ref_table offsets instead.
 
       - id: ofs_nonresident_names_table
         type: u4
@@ -321,7 +339,12 @@ types:
           (1 << file_align_shift). 0 is treated as 9 (→ 512-byte sectors).
       - id: num_resource_table_entries
         type: u2
-        doc: Number of resource table entries.
+        doc: |
+          Number of entries in the resource table. UNRELIABLE: linkers often
+          write 0 here even when resources are present (the shipped
+          JUNGLE.EXE stores 0 and still has 29 resources). Windows ignores
+          this field and walks the table until a type_id of 0, which is
+          what this spec does too.
 
       - id: target_os
         type: u1
@@ -422,6 +445,26 @@ types:
         doc: |
           Minimum allocation size (bytes). 0 means 64 KiB.
 
+    instances:
+      has_file_data:
+        value: sector_base != 0
+        doc: |
+          True when the segment has an image in the file. sector_base == 0
+          marks a BSS-style segment with no on-disk data.
+      file_offset:
+        value: sector_base * _root.ne_header.sector_size
+        doc: |
+          Absolute file offset of the segment data. Only meaningful when
+          has_file_data is true (it is 0 otherwise).
+      file_size:
+        value: 'len_in_file != 0 ? len_in_file : 0x10000'
+        doc: |
+          Segment data length in bytes. A stored 0 means 64 KiB, the
+          maximum size of a 16-bit segment.
+      alloc_size:
+        value: 'min_alloc_size != 0 ? min_alloc_size : 0x10000'
+        doc: Minimum allocation size in bytes. A stored 0 means 64 KiB.
+
   # ---------------------------------------------------------------------------
   # Resource table
   # ---------------------------------------------------------------------------
@@ -471,8 +514,17 @@ types:
         repeat-expr: 'type_id != 0 ? num_resources : 0'
         doc: Array of resource entries for this type.
 
+    instances:
+      name:
+        pos: _root.mz_stub.ofs_ne_header + _root.ne_header.ofs_resource_table + type_id
+        type: counted_name
+        if: (type_id & 0x8000) == 0
+        doc: |
+          Type name string, resolved from type_id when bit 15 is clear.
+          Absent for predefined numeric resource types.
+
   resource_entry:
-    doc: One individual resource (8 bytes).
+    doc: One individual resource (12 bytes).
     seq:
       - id: data_offset_shifted
         type: u2
@@ -502,8 +554,18 @@ types:
         size: 4
         doc: Reserved (2 words, must be 0).
 
+    instances:
+      name:
+        pos: _root.mz_stub.ofs_ne_header + _root.ne_header.ofs_resource_table + resource_id
+        type: counted_name
+        if: (resource_id & 0x8000) == 0
+        doc: |
+          Name of this resource, resolved from resource_id. Only generated
+          when bit 15 of resource_id is clear; otherwise the resource has
+          an integer ID and this instance is absent.
+
   # ---------------------------------------------------------------------------
-  # Counted-string table (resident-names, imported-names, non-resident-names)
+  # Counted-string tables (resident-names, non-resident-names)
   # ---------------------------------------------------------------------------
   counted_string_table:
     doc: |
@@ -537,6 +599,38 @@ types:
           Export ordinal associated with this name. Present in the
           resident-names and non-resident-names tables. The first entry
           (module description string) uses ordinal 0.
+
+  counted_name:
+    doc: |
+      A length-prefixed (Pascal-style) string with no trailing ordinal, as
+      stored in the imported-names table and in the resource-table name
+      strings (resource type names and resource names). Unlike
+      counted_string_entry this is never a terminator, so `value` is always
+      generated (an empty string when length is 0).
+    seq:
+      - id: length
+        type: u1
+        doc: Length of the string in bytes.
+      - id: value
+        type: str
+        size: length
+        doc: The string data (not null-terminated).
+
+  module_reference:
+    doc: |
+      A module-reference table entry: a byte offset into the imported-names
+      table. Names are resolved from these offsets rather than by walking
+      the imported-names table, because that table may start with an empty
+      string and may contain unused gaps.
+    seq:
+      - id: name_offset
+        type: u2
+        doc: Byte offset from the start of the imported-names table.
+    instances:
+      name:
+        pos: _root.mz_stub.ofs_ne_header + _root.ne_header.ofs_imported_names_table + name_offset
+        type: counted_name
+        doc: The imported module (DLL) name at name_offset.
 
   # ---------------------------------------------------------------------------
   # Entry table (variable-length bundles)

@@ -185,6 +185,7 @@ def decode_list(blk, base, count):
     """
     if count < 1 or count > 0xFA or base < 2:
         return None
+    best = None
     for off in range(0, CTX_OFF_MAX + 1):
         wi = base - off                      # window index of DGROUP:base
         if wi < 0 or wi + 2 * count > len(blk):
@@ -201,9 +202,16 @@ def decode_list(blk, base, count):
                 keys = None
                 break
             keys.append(u16(blk, p))
-        if keys and all(a <= b for a, b in zip(keys, keys[1:])):
-            return off, offs, keys
-    return None
+        if not keys or any(a > b for a, b in zip(keys, keys[1:])):
+            continue
+        # A wrong offset can still land on an all-zero key column, and zeros
+        # sort vacuously -- prefer the candidate that finds real groups (the
+        # shipped scenes always have several, and ties are broken by how many
+        # distinct keys it exposes).
+        score = (sum(1 for k in keys if k), len(set(keys)))
+        if best is None or score > best[0]:
+            best = (score, off, offs, keys)
+    return (best[1], best[2], best[3]) if best else None
 
 
 def record(ctx, hdr, pal, want_hooks, want_objects=False):

@@ -2118,6 +2118,32 @@ for functions swallowed by the mega-blobs; wrote the 0x787C case bodies into
 segment-relative jump-table dispatchers themselves (`0x787C`, `0xD478`) —
 their semantics are captured in worked notes/disasm instead.
 
+### NE parser corrections (`win_ne.ksy`, 2026-12-09)
+
+Verified against all 6 shipped binaries — three things the naive NE reading
+gets wrong, now fixed in the spec:
+
+- **The imported-names table is not sequentially walkable.** JUNGLE.EXE's
+table starts with a `0x00` byte (an empty string at offset 0), so a
+counted-string walk with a zero-length terminator returns *zero* names. The
+module-reference table stores byte offsets into this table (`1, 9, 17, …`),
+and those offsets are authoritative — resolve names through them. Names may
+also be shared or separated by gaps.
+- **`NumResTableEntries` (NE header `0x34`) is unreliable** — it is `0` in
+JUNGLE.EXE despite 29 resources. Walk the table until `type_id == 0`, as
+Windows does.
+- **Resources can be named.** Bit 15 clear in `type_id`/`resource_id` means
+the value is an offset (from the resource-table start) to a counted string.
+JUNGLE.EXE has `ICON1`–`ICON5`; UNINSTAL.EXE has a custom type `PROG32`.
+Entry size is 12 bytes, not 8.
+
+Also modelled: `segment_entry.file_offset`/`file_size`/`alloc_size` (a stored
+`0` length or min-alloc means 64 KiB; `sector_base == 0` means no file image),
+and the entry table is absent rather than empty when `len_entry_table == 0`.
+The DOS MZ stub is parsed in full but its page counts describe only the stub
+(JUNGLE.EXE claims 4 pages / 1763 bytes; the file is 116 480 bytes with the NE
+header at `0x400`) — do not use them to bound the image.
+
 ### Static-analysis database: `ne_analysis.duckdb`
 
 DuckDB database with prior NE analysis of all 5 binaries. Two families of
