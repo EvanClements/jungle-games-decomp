@@ -420,7 +420,14 @@ end of this file.
       on the *return address* `14CC:5fb6` fires exactly on `5e9a`'s
       create-failure path, so no stack parsing is needed. `BP 14CC:56c2` alone
       is too broad (it also fires from `64b8`'s release path early in boot).
-      Detail and recipe: `findings/debugger.md`.
+      **Blocker: a click still does not reach the guest.** Keyboard does, and the
+      debugger runs the machine, but with the shipped `mouse_emulation = locked` /
+      `autolock = false` the pointer never moves (absolute and pin-then-delta
+      motion both ignored, and the menu's hover highlight shows no change), while
+      `mouse_emulation = integration` takes the guest cursor out of the frame so
+      the readback loop has nothing to measure. Next: `usesystemcursor = true`,
+      or `autolock = true` + click-to-capture with the oracle's
+      measure-the-scale relative loop. Detail: `findings/debugger.md` 3c.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;
