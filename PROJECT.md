@@ -2175,7 +2175,12 @@ settled today that matter beyond the immediate question:
 
 Consequence for the rewrite's verification path: "does this object exist on the
 device right now?" no longer needs the oracle's Lua sandbox (nor its 1 MB
-ceiling) -- it is two `EXEC` commands against the emulator's own memory.
+ceiling) -- it is two `EXEC` commands against the emulator's own memory, or one
+`tools/dbxy_ctx.py --container FILE.BIN --check-hooks --ldt` run (like the other
+`tools/`, it is outside ctest). Measured that way: menu **51** objects, the Bug Drop
+player-*logo* chooser **22** -- and on that screen the guest keeps ticking
+(walk cursor 2278 -> 2268, 36 bytes of animation state over 6 s), which retires
+the old "the pre-roll freezes" reading: the screen waits for a player choice.
 
 ### Dead ends / red herrings
 

@@ -445,7 +445,16 @@ end of this file.
       **New blocker:** the pre-roll freezes on its first frame -- time and
       synthetic keys do not move it -- most likely because `res32` is the *last*
       step of the click chain (`res551` -> step machine -> `res32`), so calling
-      it directly skips the setup. Next: enter via the click chain
+      it directly skips the setup. **CORRECTED 2026-12-08:** it does not freeze,
+      and that screen is not the pre-roll's first frame -- it is the player-*logo*
+      chooser (`PLAYER CHOOSE YOUR LOG`), one step past the rules card, and it
+      waits for a player choice while the guest keeps ticking (walk cursor
+      2278 -> 2268 and 36 bytes of animation state over 6 s; ~800-1100 of
+      307,200 pixels change per capture). The card is skipped because `res32` is
+      the *last* step of the click chain (`res551` -> step machine -> `res32`),
+      so calling it directly skips the setup -- `F1` on that screen builds
+      nothing either. So the open item is input, not timing.
+      Next: enter via the click chain
       (`res551`/`res575` with the BUG DROP object); then separate the two
       create-failure modes (`14CC:56C2` entry versus `S_009`'s allocation --
       `BP 14CC:5FB6` did not fire, which is not yet conclusive because an `S_009`
@@ -470,9 +479,12 @@ end of this file.
       `69e4:14cf` -- `S_035`/`S_050`/`S_059`, `0x14CF` = Code2 `14CC` at RPL 7).
       The reusable route is the GDT flat code selector **`28:`** --
       `MEMDUMP 28:<linear>` reads any address, so sixteen 1 MB dumps scan all of
-      RAM. Remaining: (a) the pre-roll run itself (22 vs 23); (b) only if needed,
+      RAM; `tools/dbxy_ctx.py --container FILE.BIN --check-hooks --ldt` does
+      exactly that in one command (it also proves the block by the three hook
+      far pointers). Measured with it: menu 51, the logo chooser 22 (see
+      `findings/bugdrop_intro_timeline.md` 12). Remaining: (b) only if needed,
       a `56C2` BP armed after the cinematic.
-      Detail: `findings/debugger.md` 3c-3e.
+      Detail: `findings/debugger.md` 3c-3f.
 
 ### Decisions / housekeeping
 - [x] Matching-decomp depth: **behavioral reference** (decided 2026-07-17;

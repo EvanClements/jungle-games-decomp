@@ -601,3 +601,38 @@ mechanism is a failed `RESLOADRESOURCE` (I/O or 16-bit heap) and nothing in the
 content selects it (`findings/create_gate.md` §3-§5), so it is a documented
 divergence or a heap model — not a resolve test. The two frames above are the
 number to gate either one on: **93.0 % pre-roll, 94.8 % settled card.**
+
+## 12. The screen after the patched entry is the logo chooser, and it ticks (2026-12-08)
+
+Section 8 recorded that dismissing the card advances the device to
+`PLAYER CHOOSE YOUR LOGO`. That is also where the **patched-entry** boot lands
+(`findings/debugger.md` 3d: the menu stream's `0xC40` record replaced by
+`01 00 EF 8A 00 01 D1 8A`, i.e. `res32(2)` called directly): the direct call
+skips the rules card and drops straight into the logo chooser.
+
+Measured on dosbox-y (the debugger instrument, `tools/dbxy_ctx.py`):
+
+| t | state | objects (`ctx+0x87C`) |
+|---|---|---|
+| menu, vanilla content | the sign menu | **51** |
+| ~30 s after the menu, patched | logo chooser, curtains closed | **22** |
+| 6 s later, same screen | same | **22** |
+
+Two things follow, and both correct earlier notes:
+
+* **"The pre-roll freezes on its first frame" is wrong on both counts.** The
+  screen is the logo chooser (one step *past* the card), and the guest keeps
+  ticking there: over 6 s the walk cursor moved 2278 -> 2268 and 36 bytes of the
+  context changed (the animation timers at `ctx+0x24..0x32`, two object fields),
+  while X11 captures 7 s apart differ in ~800-1100 of 307,200 pixels -- the same
+  idle animation the menu runs. Nothing is stuck; the screen is **waiting for a
+  player choice**, exactly like the card in section 8.
+* **The count cannot separate "pre-roll" from "logo chooser".** Both are 22;
+  22 vs 28 is *no card* vs *card*. This path never builds the card (F1 on this
+  screen changes nothing either), consistent with section 9's finding that the
+  card builder is the pre-roll/step-machine path that a direct `res32` call
+  skips.
+
+The palette in that state is JUNGBUGD's (`229/229` entries byte-exact at
+`ctx+0x462`), so the scene really is Bug Drop's -- the container swap on the
+scene switch works, and it is observable without the oracle.

@@ -215,10 +215,12 @@ the mouse problem is bypassed. So the whole "cannot click" obstacle is gone.
 **New problem, precisely:** the pre-roll then sits on its first frame (curtains
 closed, `PLAYER CHOOSE YOUR LOG`) and does not advance -- 17-23 of 4,800 sampled
 pixels change per capture, i.e. nothing -- even though the debugger reports the
-CPU running, and a synthetic key press does not move it either. The likely cause
-is that `res32` is the *last* step of the click chain (`res551` -> step machine
-`res556` -> `res32`), so calling it directly skips whatever the machine sets up
-first. The `BP 14CC:5FB6` (frame-load failure) did **not** fire during the load,
+CPU running, and a synthetic key press does not move it either. **Corrected in
+3f: the guest is not frozen, and that screen is not the pre-roll's first frame;
+it is the player-*logo* chooser, which waits for input and keeps animating.**
+The likely cause of the *card* being skipped is that `res32` is the *last* step
+of the click chain (`res551` -> step machine `res556` -> `res32`), so calling
+it directly skips whatever the machine sets up first. The `BP 14CC:5FB6` (frame-load failure) did **not** fire during the load,
 but that is not yet conclusive: the create can also fail earlier, at `S_009`'s
 object allocation, which returns without reaching `5fb6`.
 
@@ -345,6 +347,62 @@ EXEC MEMDUMPBIN 28:0 100000 LIN0.BIN       # + 15 more, 100000 .. F00000
 # offline: find the container palette signature at ctx+0x48A, then
 EXEC MEMDUMP 28:<ctx+0x87C> 2              # -> the object count
 ```
+
+`tools/dbxy_ctx.py` is all of that in one command (it dumps through `28:`,
+scans, validates, and reports the palette match, the list, the three hooks and
+the covering LDT selector):
+
+```
+tools/dbxy_ctx.py --container JUNGMAIN.BIN --dumpdir /tmp/dosbox-y/src \
+    --check-hooks --ldt --resume
+# -> ctx 0x7348a  objects 51  cursor 2356  base 2260  end 2362  frame 1
+#    palette 232/232 entries of JUNGMAIN.BIN match
+#    ctx+0x0C: c59e:14cf  message dispatch (S_035)
+#    ctx+0x10: 807c:14cf  animation stepper (S_050)
+#    ctx+0x14: 69e4:14cf  sprite load/release hook (S_059)
+#    LDT 1434: base 00073440 limit 000042BF type 13 dpl 3  (ctx at +0x4a)
+```
+
+It takes the socket from `tools/dbxy_debug.py` (stop that first; the engine is
+the client and reconnects), and `--reuse` rescans dumps already on disk so a
+second query costs no emulator time.
+
+### 3f. The "frozen pre-roll" is the player-logo chooser, and it ticks (2026-12-08)
+
+3d left a "new blocker": after the patched-entry boot the device "sits on its
+first frame" and never advances. Measured again on dosbox-y with the same
+content patch (`JUNGMAIN.BIN`'s `0xC40` record replaced by `01 00 EF 8A 00 01
+D1 8A`; vanilla md5 `a61e531f...`, patched `3f7447e5...`, restored afterwards):
+
+* The patched boot reaches **`PLAYER CHOOSE YOUR LOG`** (curtains closed, the
+  warthog and Timon above) about 30 s after the menu appears -- i.e. the direct
+  `res32` call *skips the rules card* and lands on the logo chooser, which is
+  the screen §8 of `bugdrop_intro_timeline.md` reaches only after clicking the
+  card's OK.
+* **It is not frozen.** Two stops 6 s apart (`MEMDUMPBIN 28:73440 42C0`) show
+  the walk cursor moving 2278 -> 2268 and **36 bytes** of the context changing
+  (animation timers at `ctx+0x24..0x32`, two object fields, a timer at
+  `0x19D4`/`0x1B0C`). X11 captures taken 7 s apart differ in ~800-1100 of
+  307,200 pixels, i.e. the same idle animation the menu shows.
+* **Its object count is 22**, with `base 2260`, `end 2304` (= base+2*22) and
+  `frame 0`, on the **same** linear address as the menu boot (`ctx 0x7348A`,
+  deterministic), and the palette is JUNGBUGD's **229/229**. 22 is also the
+  oracle's pre-roll number, so the count cannot distinguish "pre-roll" from
+  "logo chooser" -- it distinguishes *card* (28) from *no card* (22), and this
+  path has no card, exactly as `F1` at the pre-roll does on the oracle.
+* **`F1` does nothing on this screen** (1311 changed pixels = idle noise), so
+  the card builder is a pre-roll-only state, not a global help key.
+
+**Mouse: still broken on this engine too, and `BPINT 33` is not the probe.**
+An absolute XTest click on the BUG DROP banner (590,310) from the menu changed
+nothing (13,817 pixels = the character walk-in, no scene switch), so dosbox-y
+reproduces the oracle's host->guest break. `BPINT 33` -- armed, run, idle for
+6 s, then XTest moves -- **never fired**: Windows 3.1's PS/2 path goes through
+VMD and the controller's ports, not the BIOS mouse services, so INT 33h/INT 15h
+are not usable as delivery probes. A guest-side probe has to be the VMD callback
+(`INT 2Fh` device `VMD`) or the driver's own port reads.
+
+## 4. What is settled, and what is not
 
 ## 4. What is settled, and what is not
 
