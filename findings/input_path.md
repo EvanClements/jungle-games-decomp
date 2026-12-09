@@ -73,6 +73,34 @@ Every scene's `res0001` binds numpad `+`/`-` on slots 0, 1 and 2 to small
 audio toggles (handlers resolve to resources 4–9, e.g. BUGD res0001):
 `1008:3c…` data is uniform boilerplate.
 
+### 1.2a The menu's letters start the minigames (decoded 2026-12-08)
+
+JUNGMAIN `res0001` — the same boilerplate every scene carries — binds **single
+letters on slot 2**, and each handler is a one-record script that calls
+`res32(index)`, i.e. exactly the endpoint the mouse click chain reaches
+(`findings/scene_switch.md` §1):
+
+| VK | key | value uid | resolves to | script | scene |
+|---|---|---|---|---|---|
+| 66 | `B` | 0x8AE3 | 20 | `res20` | 1 `jungburp.bin` |
+| 68 | `D` | 0x8AE4 | 21 | `res21` | **2 `jungbugd.bin`** |
+| 72 | `H` | 0x8AE5 | 22 | `res22` | 3 `junghipp.bin` |
+| 80 | `P` | 0x8AE6 | 23 | `res23` | 4 `jungpinb.bin` |
+| 83 | `S` | 0x8AE7 | 24 | `res24` | 5 `jungshot.bin` |
+| 77 | `M` | 0x8AEB | 28 | `res28` | (menu/back: the ESC handler) |
+
+`res20..24` are each a single 8-byte record `{uid-of-res32, uid-of-index}` —
+`ef 8a 00 01 d0..d4 8a` — so `D` runs `res32(2)` and the scene switches to Bug
+Drop. The rest of the menu's table: numpad `+`/`-` on slots 0/1/2 (audio),
+numpad `*`, SPACE and ESC on slots 0/1.
+
+**There are no arrow-key, TAB or ENTER bindings in JUNGMAIN at all.** Scanning
+all 355 tag-0x0C records in the 13 containers finds no VK 0x25–0x28 anywhere;
+arrows, X/Z/C, `,`/`.`/`/` appear only in the *player control* chords written by
+builtin 107 (§4), which is gameplay input, not menu navigation. The menu is a
+pointer surface with letter shortcuts bolted on — so "navigate with arrows or
+TAB" does not exist in this game, but "press D for Bug Drop" does.
+
 ### 1.3 `value` resolution
 
 `value` is a uid word, not a raw resource index. `jg_runtime_var_get`

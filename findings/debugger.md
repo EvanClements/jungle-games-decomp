@@ -173,6 +173,17 @@ protocol`, `mouse reset`, `mouse device ID 0x00` (Windows 3.1's PS/2 driver is
 talking to the BIOS mouse services), and `[dos] biosps2 = true` by default. So
 the break is in host->guest forwarding, not in the guest driver.
 
+**The menu's letter shortcuts do not fire either.** JUNGMAIN binds `B`/`D`/`H`/
+`P`/`S` on the event table's slot 2, each one calling `res32(index)` — `D` is
+Bug Drop (`findings/input_path.md` §1.2a). Pressing `d` at the menu, with and
+without a preceding click to activate the window, changed nothing beyond the
+menu's idle animation (181-298 of 4,800 sampled pixels, same as no input), while
+`alt+F4` in the same session *does* reach Windows. Two candidate
+explanations, both testable: slot 2 is not the keyboard's source slot (the four
+slots may be input sources/players, with the keyboard on 0/1), or the game's
+event table needs its own activation state. This is a device-input question, not
+a debugger one.
+
 **Recommended way past it: do not drive the menu.** The click chain ends in
 `res32(index)` (`findings/scene_switch.md`), where BUG DROP is index **2** and
 the argument is simply `v139b`, so patching a *copy* of the container to run
